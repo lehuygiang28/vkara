@@ -6,3 +6,6 @@ node_modules
 
 # Tizen packaging output
 apps/tizen/dist/
+
+# Vite build output
+apps/client/dist/
