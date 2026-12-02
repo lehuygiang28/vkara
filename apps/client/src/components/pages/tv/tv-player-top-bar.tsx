@@ -4,6 +4,7 @@ import { isVideoLive } from '@vkara/tiktok';
 import { VideoChannels } from '@/components/video-channels';
 import { useScopedI18n } from '@/locales/client';
 import { useYouTubeStore } from '@/store/youtubeStore';
+import { useStablePlayingNow } from '@/store/use-stable-youtube';
 import { cn } from '@/lib/utils';
 
 type TvPlayerTopBarProps = {
@@ -15,7 +16,7 @@ export function TvPlayerTopBar({ className }: TvPlayerTopBarProps) {
     const tSearch = useScopedI18n('videoSearch');
     const tYoutube = useScopedI18n('youtubePage');
 
-    const playingNow = useYouTubeStore((s) => s.room?.playingNow);
+    const playingNow = useStablePlayingNow();
     const roomId = useYouTubeStore((s) => s.room?.id);
     const showQRInPlayer = useYouTubeStore((s) => s.room?.showQRInPlayer ?? true);
 
@@ -25,7 +26,8 @@ export function TvPlayerTopBar({ className }: TvPlayerTopBarProps) {
 
     const views = coerceViewCount(playingNow.views);
     const isLive = isVideoLive({ video: playingNow });
-    const viewsLabel = views > 0 && !isLive ? `${formatViewCount(views)} ${tSearch('views')}` : null;
+    const viewsLabel =
+        views > 0 && !isLive ? `${formatViewCount(views)} ${tSearch('views')}` : null;
 
     const reserveQrSpace = Boolean(showQRInPlayer && roomId);
 
@@ -37,9 +39,7 @@ export function TvPlayerTopBar({ className }: TvPlayerTopBarProps) {
                 className,
             )}
         >
-            <h1 className="tv-player-top-bar__title line-clamp-2">
-                {playingNow.title}
-            </h1>
+            <h1 className="tv-player-top-bar__title line-clamp-2">{playingNow.title}</h1>
             <div className="tv-player-top-bar__meta mt-2 min-w-0 max-w-full">
                 <div className="inline-flex min-w-0 max-w-full flex-wrap items-center gap-x-2 gap-y-1">
                     <VideoChannels

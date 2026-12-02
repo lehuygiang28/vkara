@@ -5,6 +5,7 @@ import { useScopedI18n } from '@/locales/client';
 import { pendingAutoPlayCandidate } from '@vkara/room';
 import type { YouTubeVideo } from '@vkara/youtube';
 import { useYouTubeStore } from '@/store/youtubeStore';
+import { useStableRoom } from '@/store/use-stable-youtube';
 import { usePlayerAction } from '@/hooks/use-player-action';
 
 import { CuratedPlaylistsPanel } from '@/components/curated-playlists/curated-playlists-panel';
@@ -24,7 +25,8 @@ import { VideoListEmptyState } from './video-list-empty-state';
 import { useCabinetSaveAction } from './use-cabinet-save-action';
 
 export function VideoQueue() {
-    const { room, setCurrentTab } = useYouTubeStore();
+    const room = useStableRoom();
+    const setCurrentTab = useYouTubeStore((s) => s.setCurrentTab);
     const {
         handleRemoveVideoFromQueue,
         handleMoveVideoToTop,

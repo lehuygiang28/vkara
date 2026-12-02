@@ -2,7 +2,7 @@ import { isVideoLive } from '@vkara/tiktok';
 
 import { usePlaybackDisplayTime } from '@/hooks/use-playback-display-time';
 import { formatPlaybackSeconds } from '@/lib/format-playback-time';
-import { useYouTubeStore } from '@/store/youtubeStore';
+import { useStablePlayingNow } from '@/store/use-stable-youtube';
 import { cn } from '@/lib/utils';
 
 type TvPlaybackProgressProps = {
@@ -12,7 +12,7 @@ type TvPlaybackProgressProps = {
 };
 
 export function TvPlaybackProgress({ className, enabled = true }: TvPlaybackProgressProps) {
-    const playingNow = useYouTubeStore((s) => s.room?.playingNow);
+    const playingNow = useStablePlayingNow();
     const displayTime = usePlaybackDisplayTime({ enabled: enabled && Boolean(playingNow) });
 
     if (!playingNow) {

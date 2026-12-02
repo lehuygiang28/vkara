@@ -43,12 +43,12 @@ export default function TvPage() {
 
     const tToast = useScopedI18n('toast');
     const locale = useCurrentLocale();
-    const { roomId, roomPassword, playingNow, showQRInPlayer, hasNextUp, tvSuppressAutoCreate } =
+    const { roomId, roomPassword, playingNowId, showQRInPlayer, hasNextUp, tvSuppressAutoCreate } =
         useYouTubeStore(
             useShallow((s) => ({
                 roomId: s.room?.id,
                 roomPassword: s.room?.password,
-                playingNow: s.room?.playingNow,
+                playingNowId: s.room?.playingNow?.id ?? null,
                 showQRInPlayer: s.room?.showQRInPlayer ?? true,
                 hasNextUp: Boolean(s.room?.videoQueue?.length || pendingAutoPlayCandidate(s.room)),
                 tvSuppressAutoCreate: s.tvSuppressAutoCreate,
@@ -58,7 +58,7 @@ export default function TvPage() {
 
     const showLobby = !roomId && tvSuppressAutoCreate;
     const inRoom = Boolean(roomId) && !showLobby;
-    const isPlayerActive = inRoom && Boolean(playingNow);
+    const isPlayerActive = inRoom && Boolean(playingNowId);
     const nextUpVisible = isPlayerActive && shouldShowNextUp && hasNextUp;
 
     const {
@@ -148,7 +148,7 @@ export default function TvPage() {
                         <>
                             <TvPlayerHost onOpenSettingsAction={openSettings} />
 
-                            {isPlayerActive && playingNow ? (
+                            {isPlayerActive && playingNowId ? (
                                 <TvEmbedFocusGuard
                                     controlsVisible={controlsVisible && !nextUpVisible}
                                 />
@@ -156,7 +156,7 @@ export default function TvPage() {
 
                             {isPlayerActive ? <TvNextUpGate /> : null}
 
-                            {playingNow && showQRInPlayer && roomId && !nextUpVisible ? (
+                            {playingNowId && showQRInPlayer && roomId && !nextUpVisible ? (
                                 <TvPlayerFixedQr
                                     roomId={roomId}
                                     roomPassword={roomPassword}
@@ -181,7 +181,7 @@ export default function TvPage() {
                                 <TvSettingsPanel onCloseAction={closeSettings} />
                             ) : null}
 
-                            {!controlsVisible && playingNow ? (
+                            {!controlsVisible && playingNowId ? (
                                 <div
                                     className="pointer-events-none absolute inset-x-0 bottom-0 z-20 h-28 bg-gradient-to-t from-black/60 to-transparent"
                                     aria-hidden

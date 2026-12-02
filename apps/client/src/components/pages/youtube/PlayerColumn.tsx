@@ -8,7 +8,12 @@ import { type CaptionTrack } from '@vkara/youtube';
 import { getVideoThumbnailSrcSet, getVideoThumbnailUrl } from '@vkara/tiktok';
 import { useYouTubeStore } from '@/store/youtubeStore';
 import { DEFAULT_CAPTION_LANGUAGE } from '@vkara/youtube';
-import { needsPlaybackSeekCorrection, pendingAutoPlayCandidate } from '@vkara/room';
+import { needsPlaybackSeekCorrection } from '@vkara/room';
+import {
+    useStableCaptionTracks,
+    useStableNextUp,
+    useStablePlayingNow,
+} from '@/store/use-stable-youtube';
 import { getOrCreateDeviceId } from '@/lib/device-id';
 import { actorMayControlPlayback } from '@/lib/playback-authority';
 import { useCurrentLocale, useScopedI18n } from '@/locales/client';
@@ -67,17 +72,21 @@ function PlayerColumnInner({
     onOpenSettingsAction,
     onSettingsPrefetchAction: onSettingsPrefetch,
 }: PlayerColumnProps) {
+    const playingNow = useStablePlayingNow();
+    const nextUpVideo = useStableNextUp();
+    const captionTracks = useStableCaptionTracks() ?? EMPTY_CAPTION_TRACKS;
+    const currentTime = useYouTubeStore((s) => {
+        const video = s.room?.playingNow;
+        if (!video || !isTikTokPlayback({ video })) return 0;
+        return s.room?.currentTime ?? 0;
+    });
     const {
-        playingNow,
         roomId,
         roomPassword,
         roomIsPlaying,
-        currentTime,
-        nextUpVideo,
         showQRInPlayer,
         captionsEnabled,
         captionsLanguage,
-        captionTracks,
         captionTracksVideoId,
         volume,
         tvSuppressAutoCreate,
@@ -87,16 +96,12 @@ function PlayerColumnInner({
         setIsPlaying,
     } = useYouTubeStore(
         useShallow((s) => ({
-            playingNow: s.room?.playingNow,
             roomId: s.room?.id,
             roomPassword: s.room?.password,
             roomIsPlaying: s.room?.isPlaying ?? false,
-            currentTime: s.room?.currentTime ?? 0,
-            nextUpVideo: s.room?.videoQueue[0] ?? pendingAutoPlayCandidate(s.room),
             showQRInPlayer: s.room?.showQRInPlayer ?? true,
             captionsEnabled: s.room?.captionsEnabled ?? false,
             captionsLanguage: s.room?.captionsLanguage ?? DEFAULT_CAPTION_LANGUAGE,
-            captionTracks: s.room?.captionTracks ?? EMPTY_CAPTION_TRACKS,
             captionTracksVideoId: s.room?.captionTracksVideoId,
             volume: s.volume,
             tvSuppressAutoCreate: s.tvSuppressAutoCreate,

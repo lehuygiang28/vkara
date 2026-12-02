@@ -5,6 +5,7 @@ import { ChevronDown, Users } from 'lucide-react';
 import { ParticipantsPanel, useSortedParticipants } from '@/components/room/participants-panel';
 import { TvFocusable } from '@/components/pages/tv/tv-focusable';
 import { useYouTubeStore } from '@/store/youtubeStore';
+import { useStableParticipants } from '@/store/use-stable-youtube';
 import { useScopedI18n } from '@/locales/client';
 import { TV_FOCUS_KEYS } from '@/lib/tv-spatial-nav';
 import { peekTvSettingsScrollUp } from '@/lib/tv-settings-scroll';
@@ -31,7 +32,7 @@ export function TvParticipantsPanel({
 }: TvParticipantsPanelProps) {
     const tRoom = useScopedI18n('roomSettings');
     const [open, setOpen] = useState(false);
-    const participants = useYouTubeStore((s) => s.room?.participants);
+    const participants = useStableParticipants();
     const hostDeviceId = useYouTubeStore((s) => s.room?.hostDeviceId);
     const list = useSortedParticipants(participants, hostDeviceId);
     const focusKey = TV_FOCUS_KEYS.settingsParticipants;

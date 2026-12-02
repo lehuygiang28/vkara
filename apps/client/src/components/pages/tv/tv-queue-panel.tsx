@@ -4,7 +4,7 @@ import type { YouTubeVideo } from '@vkara/youtube';
 
 import { useScopedI18n } from '@/locales/client';
 import { usePlayerAction } from '@/hooks/use-player-action';
-import { useYouTubeStore } from '@/store/youtubeStore';
+import { useStableRoom } from '@/store/use-stable-youtube';
 import { TV_FOCUS_KEYS } from '@/lib/tv-spatial-nav';
 import { cn } from '@/lib/utils';
 
@@ -30,9 +30,10 @@ export function TvQueuePanel({
 }: TvQueuePanelProps) {
     const t = useScopedI18n('tvPage');
     const tSearch = useScopedI18n('videoSearch');
-    const playingNow = useYouTubeStore((s) => s.room?.playingNow);
-    const videoQueue = useYouTubeStore((s) => s.room?.videoQueue ?? EMPTY_VIDEO_QUEUE);
-    const autoPlayCandidate = useYouTubeStore((s) => pendingAutoPlayCandidate(s.room));
+    const room = useStableRoom();
+    const playingNow = room?.playingNow;
+    const videoQueue = room?.videoQueue ?? EMPTY_VIDEO_QUEUE;
+    const autoPlayCandidate = pendingAutoPlayCandidate(room);
     const { handlePlayVideoNow } = usePlayerAction();
 
     const allItems = useMemo(

@@ -19,6 +19,7 @@ import { beginVolumeGesture, endVolumeGesture } from '@/lib/remote-gesture-sync'
 import { useWebSocket } from '@/providers/websocket-provider';
 import { isTikTokVideo, isTikTokPhotoPost } from '@vkara/tiktok';
 import { useYouTubeStore } from '@/store/youtubeStore';
+import { useStableRoom } from '@/store/use-stable-youtube';
 import { getOrCreateDeviceId } from '@/lib/device-id';
 import { actorMayControlPlayback } from '@/lib/playback-authority';
 import { CaptionsMenu } from '@/components/pages/youtube/captions-menu';
@@ -71,7 +72,8 @@ export function PlayerControls({ variant = 'bar', className }: PlayerControlsPro
     const t = useScopedI18n('youtubePage');
     const tToast = useI18n();
     const { ensureConnectedAndSend } = useWebSocket();
-    const { volume, room } = useYouTubeStore();
+    const volume = useYouTubeStore((s) => s.volume);
+    const room = useStableRoom();
     const captionsEnabled = room?.captionsEnabled ?? false;
     const captionsLanguage = room?.captionsLanguage ?? DEFAULT_CAPTION_LANGUAGE;
     const captionTracks = room?.captionTracks ?? [];

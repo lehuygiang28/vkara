@@ -5,9 +5,9 @@ import { useScopedI18n } from '@/locales/client';
 import type { YouTubeVideo } from '@vkara/youtube';
 import { usePersonalizationStore } from '@/store/personalizationStore';
 import { useYouTubeStore } from '@/store/youtubeStore';
-import { usePlayerAction } from '@/hooks/use-player-action';
-import { getOrCreateDeviceId } from '@/lib/device-id';
 import { actorMayControlPlayback } from '@/lib/playback-authority';
+import { getOrCreateDeviceId } from '@/lib/device-id';
+import { usePlayerAction } from '@/hooks/use-player-action';
 
 import { VideoListActionBar } from './video-list-action-bar';
 import type { VideoListActionHelpers } from './VideoList';
@@ -18,8 +18,9 @@ export function useVideoSearchListActions() {
     const recordEngagement = usePersonalizationStore((state) => state.recordEngagement);
     const { handlePlayVideoNow, handleAddVideoToQueue, handleAddVideoAndMoveToTop } =
         usePlayerAction();
-    const room = useYouTubeStore((state) => state.room);
-    const canControl = actorMayControlPlayback(room, getOrCreateDeviceId());
+    const canControl = useYouTubeStore((state) =>
+        actorMayControlPlayback(state.room, getOrCreateDeviceId()),
+    );
     const cabinetSaveAction = useCabinetSaveAction();
 
     return useCallback(

@@ -41,7 +41,7 @@ function getFinePointerSnapshot() {
 }
 
 export default function YoutubePlayerPage() {
-    const playingNow = useYouTubeStore((s) => s.room?.playingNow);
+    const hasPlayingNow = useYouTubeStore((s) => Boolean(s.room?.playingNow));
     const setCurrentTab = useYouTubeStore((s) => s.setCurrentTab);
 
     const t_Toast = useScopedI18n('toast');
@@ -79,11 +79,9 @@ export default function YoutubePlayerPage() {
             if (!state.lastMessage) {
                 return;
             }
-            useYouTubeStore
-                .getState()
-                .handleServerMessage(state.lastMessage, t_Toast, {
-                    isTvLayout: isTvLayoutRef.current,
-                });
+            useYouTubeStore.getState().handleServerMessage(state.lastMessage, t_Toast, {
+                isTvLayout: isTvLayoutRef.current,
+            });
         });
     }, [t_Toast]);
 
@@ -102,7 +100,7 @@ export default function YoutubePlayerPage() {
 
     const isRemoteOnly = effectiveLayoutMode === 'remote';
     const showsPlayer = effectiveLayoutMode === 'player' || effectiveLayoutMode === 'both';
-    const isTvPlayerIdle = Boolean(isTvViewport && showsPlayer && !playingNow);
+    const isTvPlayerIdle = Boolean(isTvViewport && showsPlayer && !hasPlayingNow);
     const useTvIdleShell = needsLayoutBootstrap || isTvPlayerIdle;
 
     if (needsLayoutBootstrap) {

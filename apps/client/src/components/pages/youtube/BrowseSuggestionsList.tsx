@@ -10,7 +10,7 @@ import { isTikTokProviderActive } from '@/lib/video-provider';
 import { useShowCuratedStarters } from '@/hooks/use-curated-starter-visibility';
 import { usePersonalizationStore } from '@/store/personalizationStore';
 import { useSearchStore } from '@/store/searchStore';
-import { useYouTubeStore } from '@/store/youtubeStore';
+import { useStableHistoryQueue, useStablePlayingNow } from '@/store/use-stable-youtube';
 import type { YouTubeVideo } from '@vkara/youtube';
 import { VideoSkeletonListForViewport } from '@/components/video-skeleton';
 import { cn } from '@/lib/utils';
@@ -38,8 +38,8 @@ export function BrowseSuggestionsList({ className }: BrowseSuggestionsListProps)
             recentVideos: state.recentVideos,
         })),
     );
-    const playingNow = useYouTubeStore((state) => state.room?.playingNow ?? null);
-    const historyQueue = useYouTubeStore((state) => state.room?.historyQueue ?? EMPTY_HISTORY_QUEUE);
+    const playingNow = useStablePlayingNow() ?? null;
+    const historyQueue = useStableHistoryQueue() ?? EMPTY_HISTORY_QUEUE;
 
     const profile = useMemo(
         () => ({

@@ -3,6 +3,7 @@ import { Search, SlidersVertical } from 'lucide-react';
 import { getVideoThumbnailUrl } from '@vkara/tiktok';
 import { useScopedI18n } from '@/locales/client';
 import { useYouTubeStore } from '@/store/youtubeStore';
+import { useStableRoom } from '@/store/use-stable-youtube';
 
 import { Button } from '@/components/ui/button';
 import { ControlsAmbientBackdrop } from './ControlsAmbientBackdrop';
@@ -12,7 +13,9 @@ import { useNowPlayingLayoutPhase } from './remote-chrome';
 
 export function PlayerControlsTabs() {
     const t = useScopedI18n('youtubePage');
-    const { room, setCurrentTab, currentTab } = useYouTubeStore();
+    const room = useStableRoom();
+    const setCurrentTab = useYouTubeStore((s) => s.setCurrentTab);
+    const currentTab = useYouTubeStore((s) => s.currentTab);
     const playing = room?.playingNow;
     const isActive = currentTab === 'controls';
     const layoutPhase = useNowPlayingLayoutPhase();
