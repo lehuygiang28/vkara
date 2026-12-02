@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import type { PlaylistDetailsResponse } from '@vkara/youtube';
 
+import { queryKeys } from '@/query/keys';
 import { fetchPlaylistDetails } from '@/services/youtube-api';
 
 type UsePlaylistDetailsOptions = {
@@ -10,37 +11,23 @@ type UsePlaylistDetailsOptions = {
 
 export function usePlaylistDetails(listId: string, options?: UsePlaylistDetailsOptions) {
     const videoLimit = options?.videoLimit;
-    const fetchAll = options?.fetchAll;
-    const [details, setDetails] = useState<PlaylistDetailsResponse | undefined>();
-    const [error, setError] = useState<string | undefined>();
-    const [isLoading, setIsLoading] = useState(true);
+    const fetchAll = options?.fetchAll ?? false;
+    const query = useQuery({
+        queryKey: queryKeys.playlist(listId, videoLimit ?? null, fetchAll),
+        enabled: listId.length > 0,
+        queryFn: ({ signal }) => fetchPlaylistDetails(listId, { videoLimit, fetchAll }, signal),
+    });
 
-    useEffect(() => {
-        let cancelled = false;
-        setIsLoading(true);
-        setError(undefined);
+    let error: string | undefined;
+    if (query.error instanceof Error) {
+        error = query.error.message;
+    } else if (query.error) {
+        error = 'Failed to load playlist';
+    }
 
-        void fetchPlaylistDetails(listId, { videoLimit, fetchAll })
-            .then((data) => {
-                if (!cancelled) {
-                    setDetails(data);
-                }
-            })
-            .catch((err: unknown) => {
-                if (!cancelled) {
-                    setError(err instanceof Error ? err.message : 'Failed to load playlist');
-                }
-            })
-            .finally(() => {
-                if (!cancelled) {
-                    setIsLoading(false);
-                }
-            });
-
-        return () => {
-            cancelled = true;
-        };
-    }, [listId, videoLimit, fetchAll]);
-
-    return { details, error, isLoading };
+    return {
+        details: query.data as PlaylistDetailsResponse | undefined,
+        error,
+        isLoading: listId.length > 0 && query.isLoading,
+    };
 }

@@ -1,15 +1,12 @@
-import { getVideoSource } from '@vkara/youtube';
-
 import { isExperimentsEnabled } from '@/lib/experiments';
+import { queryClient } from '@/query/client';
 import { useAppSettingsStore } from '@/store/appSettingsStore';
 import { useSearchStore } from '@/store/searchStore';
 
 function hasStaleTikTokSearchSession(): boolean {
-    const { searchResults, tiktokSearchId } = useSearchStore.getState();
-    if (tiktokSearchId) {
-        return true;
-    }
-    return searchResults.some((video) => getVideoSource(video) === 'tiktok');
+    return queryClient
+        .getQueriesData({ queryKey: ['search', 'tiktok'] })
+        .some(([, data]) => data != null);
 }
 
 /**

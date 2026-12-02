@@ -16,6 +16,7 @@ import {
 import { ErrorCode, type ServerMessage } from '@vkara/room';
 
 import type { createRoomActor } from './actor';
+import { experimentsEnabledFromEnv } from './config';
 import { videoIsEmbeddable } from './embed';
 import { createSlidingWindow } from './rate-limit';
 import { playlistVideos, relatedVideos, searchVideos, suggestQueries } from './youtube';
@@ -45,6 +46,8 @@ export function createApp(
     });
 
     app.get('/health', (c) => c.json({ ok: true }));
+
+    app.get('/config', (c) => c.json({ experimentsEnabled: experimentsEnabledFromEnv() }));
 
     app.post('/search', async (c) => {
         const body = youtubeSearchBodySchema.safeParse(await c.req.json());

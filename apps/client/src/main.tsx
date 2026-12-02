@@ -1,5 +1,6 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
+import { QueryClientProvider } from '@tanstack/react-query';
 import { BrowserRouter, Navigate, Route, Routes, useParams } from 'react-router';
 import Locale from 'intl-locale-textinfo-polyfill';
 
@@ -9,6 +10,7 @@ import YoutubePlayerPage from '@/components/pages/youtube';
 import TvPage from '@/components/pages/tv/tv-page';
 import { Toaster } from '@/components/ui/toaster';
 import { isAppLocale } from '@/lib/locale-path';
+import { queryClient } from '@/query/client';
 import { I18nProvider } from '@/providers/i18n-provider';
 import { ThemeProvider } from '@/providers/theme-provider';
 import { WebSocketProvider } from '@/providers/websocket-provider';
@@ -58,12 +60,14 @@ function Tv() {
 
 createRoot(document.getElementById('root')!).render(
     <StrictMode>
-        <BrowserRouter>
-            <Routes>
-                <Route path="/" element={<Navigate to="/vi" replace />} />
-                <Route path="/:locale" element={<Home />} />
-                <Route path="/:locale/tv" element={<Tv />} />
-            </Routes>
-        </BrowserRouter>
+        <QueryClientProvider client={queryClient}>
+            <BrowserRouter>
+                <Routes>
+                    <Route path="/" element={<Navigate to="/vi" replace />} />
+                    <Route path="/:locale" element={<Home />} />
+                    <Route path="/:locale/tv" element={<Tv />} />
+                </Routes>
+            </BrowserRouter>
+        </QueryClientProvider>
     </StrictMode>,
 );

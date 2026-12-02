@@ -1,20 +1,15 @@
 import { useEffect } from 'react';
 
+import { useExperimentsConfigQuery } from '@/lib/experiments';
 import { reconcileVideoProviderWithExperiments } from '@/lib/reconcile-experiments-provider';
-import { useExperimentsConfigStore } from '@/store/experimentsConfigStore';
 
-/** Fetch API config, then reconcile provider when experiments deploy flag is known. */
+/** Read the room config, then drop a TikTok provider when experiments are off. */
 export function useExperimentsProviderReconciliation(): void {
-    const status = useExperimentsConfigStore((state) => state.status);
-    const experimentsEnabled = useExperimentsConfigStore((state) => state.experimentsEnabled);
+    const config = useExperimentsConfigQuery();
 
     useEffect(() => {
-        void useExperimentsConfigStore.getState().fetchExperimentsConfig();
-    }, []);
-
-    useEffect(() => {
-        if (status === 'ready' || status === 'error') {
+        if (config.isSuccess || config.isError) {
             reconcileVideoProviderWithExperiments();
         }
-    }, [status, experimentsEnabled]);
+    }, [config.isSuccess, config.isError, config.data?.experimentsEnabled]);
 }

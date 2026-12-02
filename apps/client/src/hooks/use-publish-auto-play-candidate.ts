@@ -4,7 +4,7 @@ import { isTikTokVideo, isVideoLive } from '@vkara/tiktok';
 import type { YouTubeVideo } from '@vkara/youtube';
 
 import { ensureConnectedAndSend } from '@/lib/ensure-ws-send';
-import { checkEmbeddableStatus, getRelatedVideos } from '@/services/youtube-api';
+import { fetchEmbeddableStatus, fetchRelatedPage } from '@/query/fetch';
 import { useYouTubeStore } from '@/store/youtubeStore';
 
 const RELATED_ATTEMPTS = 2;
@@ -42,7 +42,7 @@ export async function publishRelatedCandidate(
         }
         const current = startAttempt(parent, timeoutMs);
         try {
-            const { items } = await getRelatedVideos(forVideoId, null, current.signal);
+            const { items } = await fetchRelatedPage(forVideoId, null, current.signal);
             if (parent.aborted) {
                 return;
             }
@@ -82,7 +82,7 @@ async function sendFirstEmbeddable(
     }
     let video = eligible[0];
     try {
-        const statuses = await checkEmbeddableStatus(
+        const statuses = await fetchEmbeddableStatus(
             eligible.map((item) => item.id),
             signal,
         );

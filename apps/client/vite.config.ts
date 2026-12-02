@@ -25,6 +25,7 @@ export default defineConfig({
             '/playlist': 'http://localhost:3000',
             '/check-embeddable': 'http://localhost:3000',
             '/health': 'http://localhost:3000',
+            '/config': 'http://localhost:3000',
         },
     },
 });

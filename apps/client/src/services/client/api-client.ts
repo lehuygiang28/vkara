@@ -8,10 +8,8 @@ export function resolveApiBaseUrl(override?: string | null): string {
     return 'http://localhost:3000';
 }
 
-const API_URL = resolveApiBaseUrl();
-
 function buildApiUrl(path: string, baseUrl?: string | null): string {
-    const apiUrl = baseUrl !== undefined ? resolveApiBaseUrl(baseUrl) : API_URL;
+    const apiUrl = resolveApiBaseUrl(baseUrl);
     const normalizedPath = path.startsWith('/') ? path : `/${path}`;
     if (apiUrl.startsWith('/')) {
         return `${apiUrl}${normalizedPath}`;

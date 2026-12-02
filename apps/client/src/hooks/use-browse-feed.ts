@@ -11,7 +11,7 @@ import {
 
 import type { YouTubeVideo } from '@vkara/youtube';
 import { isTikTokProviderActive } from '@/lib/video-provider';
-import { getRelatedVideos, searchYoutube } from '@/services/youtube-api';
+import { fetchBrowseSearchPage, fetchRelatedPage } from '@/query/fetch';
 
 type SourceCursor = {
     source: BrowseFeedSource;
@@ -27,15 +27,10 @@ const fetchSourcePage = async (
     const token = continuation ?? null;
 
     if (source.kind === 'related') {
-        return getRelatedVideos(source.videoId, token);
+        return fetchRelatedPage(source.videoId, token, signal);
     }
 
-    return searchYoutube({
-        query: source.query,
-        isKaraoke: source.isKaraoke,
-        continuation: token,
-        signal,
-    });
+    return fetchBrowseSearchPage(source.query, source.isKaraoke, token, signal);
 };
 
 export function useBrowseFeed(profile: PersonalizationProfile, room: BrowseRoomContext) {
@@ -63,6 +58,7 @@ export function useBrowseFeed(profile: PersonalizationProfile, room: BrowseRoomC
     const videosRef = useRef<YouTubeVideo[]>([]);
     const generationRef = useRef(0);
     const loadingRef = useRef(false);
+    const loadAbortRef = useRef<AbortController | null>(null);
     const fetchFailedRef = useRef(false);
 
     const computeHasMore = useCallback((): boolean => {
@@ -143,7 +139,8 @@ export function useBrowseFeed(profile: PersonalizationProfile, room: BrowseRoomC
                         signal,
                     ));
                 } catch (error) {
-                    if (error instanceof Error && error.name === 'AbortError') {
+                    const name = error instanceof Error ? error.name : '';
+                    if (name === 'AbortError' || name === 'CancelledError') {
                         return [];
                     }
                     console.warn('Browse feed source failed:', cursor.source, error);
@@ -207,7 +204,9 @@ export function useBrowseFeed(profile: PersonalizationProfile, room: BrowseRoomC
             fetchFailedRef.current = false;
 
             const generation = generationRef.current;
+            loadAbortRef.current?.abort();
             const controller = new AbortController();
+            loadAbortRef.current = controller;
 
             try {
                 let batch = await fetchNextBatch(generation, controller.signal);
@@ -244,7 +243,8 @@ export function useBrowseFeed(profile: PersonalizationProfile, room: BrowseRoomC
                     setHasMore(computeHasMore());
                 }
             } catch (error) {
-                if (error instanceof Error && error.name === 'AbortError') {
+                const name = error instanceof Error ? error.name : '';
+                if (name === 'AbortError' || name === 'CancelledError') {
                     return;
                 }
                 console.error('Browse feed error:', error);
@@ -296,6 +296,7 @@ export function useBrowseFeed(profile: PersonalizationProfile, room: BrowseRoomC
             if (generation === generationRef.current) {
                 generationRef.current += 1;
             }
+            loadAbortRef.current?.abort();
         };
     }, [feedKey, resetPager, runLoad]);
 

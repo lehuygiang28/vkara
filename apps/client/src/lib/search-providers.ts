@@ -67,12 +67,14 @@ export async function searchNextPage({
     continuation,
     existingIds,
     tiktokSearchId,
+    signal,
 }: {
     query: string;
     isKaraoke: boolean;
     continuation: string;
     existingIds: Set<string>;
     tiktokSearchId: string | null;
+    signal?: AbortSignal;
 }): Promise<SearchPageResult> {
     if (isTikTokProviderActive()) {
         const result = await searchTikTok({
@@ -80,6 +82,7 @@ export async function searchNextPage({
             isKaraoke,
             continuation,
             searchId: tiktokSearchId,
+            signal,
         });
         return {
             items: result.items.filter((video) => !existingIds.has(video.id)),
@@ -88,26 +91,11 @@ export async function searchNextPage({
         };
     }
 
-    const result = await searchYoutube({ query, isKaraoke, continuation });
+    const result = await searchYoutube({ query, isKaraoke, continuation, signal });
     const newItems = result.items.filter((video) => !existingIds.has(video.id));
     return {
         items: personalizeYoutubeResults({ items: newItems, query, isKaraoke }),
         continuation: result.continuation,
         searchId: null,
     };
-}
-
-export function canLoadMoreSearchPages({
-    tiktokSearchId,
-}: {
-    tiktokSearchId: string | null;
-}): boolean {
-    if (!isTikTokProviderActive()) {
-        return true;
-    }
-    return Boolean(tiktokSearchId);
-}
-
-export function supportsSearchSuggestions(): boolean {
-    return !isTikTokProviderActive();
 }

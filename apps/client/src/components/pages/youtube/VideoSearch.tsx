@@ -6,6 +6,7 @@ import { BrowseSearchHeader, ResultsSearchHeader } from '@/components/search/sea
 import { SearchPageOverlay } from '@/components/search/search-page-overlay';
 import { VoiceSearchOverlay } from '@/components/search/voice-search-overlay';
 import { useScopedI18n, useCurrentLocale } from '@/locales/client';
+import { useSearchResults, useSearchSuggestions } from '@/hooks/use-youtube-search';
 import { useSearchStore } from '@/store/searchStore';
 import { usePersonalizationStore } from '@/store/personalizationStore';
 import { useVoiceSearchSession } from '@/hooks/use-voice-search-session';
@@ -23,62 +24,46 @@ export function VideoSearch() {
 
     const [searchOverlayOpen, setSearchOverlayOpen] = useState(false);
     const [overlayInitialQuery, setOverlayInitialQuery] = useState<string | undefined>(undefined);
+    const [suggestionInput, setSuggestionInput] = useState('');
     const skeletonScrollRef = useRef<HTMLDivElement>(null);
 
+    const searchQuery = useSearchStore((state) => state.searchQuery);
+    const isKaraoke = useSearchStore((state) => state.isKaraoke);
+    const searchOverlayRequestId = useSearchStore((state) => state.searchOverlayRequestId);
+    const setIsKaraoke = useSearchStore((state) => state.setIsKaraoke);
+    const performSearch = useSearchStore((state) => state.performSearch);
     const {
-        searchQuery,
-        isKaraoke,
+        searchResults,
         isLoading,
         isLoadingMore,
-        isLoadingSuggestions,
-        searchResults,
-        suggestions,
-        nextToken,
         error,
         loadMoreFailed,
-        searchOverlayRequestId,
-        setIsKaraoke,
-        performSearch,
+        hasMore,
         loadMore,
-        retryLoadMore,
         refreshSearch,
-        fetchSuggestions,
-        clearSuggestions,
-    } = useSearchStore(
-        useShallow((state) => ({
-            searchQuery: state.searchQuery,
-            isKaraoke: state.isKaraoke,
-            isLoading: state.isLoading,
-            isLoadingMore: state.isLoadingMore,
-            isLoadingSuggestions: state.isLoadingSuggestions,
-            searchResults: state.searchResults,
-            suggestions: state.suggestions,
-            nextToken: state.nextToken,
-            error: state.error,
-            loadMoreFailed: state.loadMoreFailed,
-            searchOverlayRequestId: state.searchOverlayRequestId,
-            setIsKaraoke: state.setIsKaraoke,
-            performSearch: state.performSearch,
-            loadMore: state.loadMore,
-            retryLoadMore: state.retryLoadMore,
-            refreshSearch: state.refreshSearch,
-            fetchSuggestions: state.fetchSuggestions,
-            clearSuggestions: state.clearSuggestions,
-        })),
-    );
+    } = useSearchResults();
 
     const removeSearchHistory = usePersonalizationStore((state) => state.removeSearchHistory);
     const localSuggestionQueries = usePersonalizationStore(
         useShallow((state) => state.searchHistory.map((entry) => entry.query)),
     );
+    const { suggestions, isLoadingSuggestions } = useSearchSuggestions(
+        suggestionInput,
+        localSuggestionQueries,
+    );
     const renderActions = useVideoSearchListActions();
+
+    const clearSuggestions = useCallback(() => {
+        setSuggestionInput('');
+    }, []);
 
     const handleSearch = useCallback(
         (query: string) => {
             setSearchOverlayOpen(false);
-            void performSearch(query);
+            clearSuggestions();
+            performSearch(query);
         },
-        [performSearch],
+        [clearSuggestions, performSearch],
     );
 
     const voiceSession = useVoiceSearchSession({
@@ -88,12 +73,9 @@ export function VideoSearch() {
         suspendWhen: isLoading,
     });
 
-    const handleDebouncedQuery = useCallback(
-        (query: string) => {
-            void fetchSuggestions(query);
-        },
-        [fetchSuggestions],
-    );
+    const handleDebouncedQuery = useCallback((query: string) => {
+        setSuggestionInput(query);
+    }, []);
 
     const handleRemoveLocalSuggestion = useCallback(
         (query: string) => {
@@ -107,7 +89,7 @@ export function VideoSearch() {
     const showResults = Boolean(searchQuery) || searchResults.length > 0 || isLoading;
 
     const handleBackFromResults = useCallback(() => {
-        void performSearch('');
+        performSearch('');
         clearSuggestions();
     }, [performSearch, clearSuggestions]);
 
@@ -127,12 +109,8 @@ export function VideoSearch() {
     }, [openSearchOverlay]);
 
     const handleLoadMore = useCallback(() => {
-        if (loadMoreFailed) {
-            void retryLoadMore();
-            return;
-        }
         void loadMore();
-    }, [loadMoreFailed, loadMore, retryLoadMore]);
+    }, [loadMore]);
 
     const showNoResults = Boolean(searchQuery) && searchResults.length === 0 && !isLoading;
 
@@ -221,7 +199,7 @@ export function VideoSearch() {
                     }
                     renderActions={renderActions}
                     onLoadMore={handleLoadMore}
-                    hasMore={Boolean(nextToken) || loadMoreFailed}
+                    hasMore={hasMore || loadMoreFailed}
                     isLoading={isLoadingMore}
                     loadError={loadMoreFailed ? t('loadMoreFailed') : null}
                     onRefresh={() => void refreshSearch()}

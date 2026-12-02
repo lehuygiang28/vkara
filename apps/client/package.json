@@ -22,6 +22,7 @@
         "@radix-ui/react-switch": "^1.1.2",
         "@radix-ui/react-tabs": "^1.1.2",
         "@radix-ui/react-tooltip": "^1.1.6",
+        "@tanstack/react-query": "^5.108.4",
         "@tanstack/react-virtual": "^3.13.26",
         "@vkara/curated-playlists": "workspace:*",
         "@vkara/personalization": "workspace:*",
