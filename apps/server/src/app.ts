@@ -1,6 +1,9 @@
 import { createServer } from 'node:http';
 import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
 import { getRequestListener } from '@hono/node-server';
+import { serveStatic } from '@hono/node-server/serve-static';
 import { Hono } from 'hono';
 import { WebSocketServer } from 'ws';
 import {
@@ -21,13 +24,19 @@ type Actor = ReturnType<typeof createRoomActor>;
 
 export function createApp(
     actor: Actor,
-    options?: { origin?: string; requests?: ReturnType<typeof createSlidingWindow> },
+    options?: {
+        origin?: string;
+        requests?: ReturnType<typeof createSlidingWindow>;
+        clientRoot?: string;
+    },
 ) {
     const app = new Hono();
     const requests = options?.requests ?? createSlidingWindow(20, 1000);
     const origin = options?.origin ?? 'http://localhost:3000';
+    const clientRoot = options?.clientRoot ?? 'apps/client/dist';
 
     app.use('*', async (c, next) => {
+        if (c.req.method !== 'POST') return next();
         const ip = c.req.header('cf-connecting-ip') ?? c.req.header('x-forwarded-for')?.split(',')[0]?.trim() ?? 'local';
         if (!requests.allow(ip, Date.now())) {
             return c.json({ code: 'invalidMessage' }, 429);
@@ -79,6 +88,26 @@ export function createApp(
             })),
         );
         return c.json(checks);
+    });
+
+    app.use(
+        '*',
+        serveStatic({
+            root: clientRoot,
+            onFound(found, c) {
+                if (found.endsWith('.html')) {
+                    c.header('Cache-Control', 'no-store, must-revalidate');
+                    return;
+                }
+                c.header('Cache-Control', 'public, max-age=31536000, immutable');
+            },
+        }),
+    );
+
+    app.get('*', async (c) => {
+        const html = await readFile(path.join(clientRoot, 'index.html'), 'utf8');
+        c.header('Cache-Control', 'no-store, must-revalidate');
+        return c.html(html);
     });
 
     return { app, requests };

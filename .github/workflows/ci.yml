@@ -38,8 +38,8 @@ jobs:
             - name: Install dependencies
               run: pnpm install --frozen-lockfile
 
-            - name: Test and typecheck the v1 server
-              run: pnpm test && pnpm --filter @vkara/server typecheck
+            - name: Test and typecheck v1
+              run: pnpm test && pnpm --filter @vkara/server typecheck && pnpm --filter @vkara/client typecheck && pnpm --filter @vkara/client build
               env:
                   NODE_ENV: production
                   NEXT_PUBLIC_APP_URL: https://example.com

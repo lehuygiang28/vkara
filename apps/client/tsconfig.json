@@ -1,0 +1,23 @@
+{
+    "compilerOptions": {
+        "target": "ES2017",
+        "lib": ["DOM", "DOM.Iterable", "ES2022"],
+        "module": "ESNext",
+        "moduleResolution": "Bundler",
+        "jsx": "react-jsx",
+        "strict": true,
+        "skipLibCheck": true,
+        "noEmit": true,
+        "types": ["vite/client", "@types/youtube"],
+        "paths": {
+            "@/*": ["./src/*"],
+            "next/navigation": ["./src/compat/navigation.tsx"],
+            "next/image": ["./src/compat/image.tsx"],
+            "next/dynamic": ["./src/compat/dynamic.tsx"],
+            "next/script": ["./src/compat/script.tsx"],
+            "next/font/google": ["./src/compat/font.ts"],
+            "@sentry/nextjs": ["./src/compat/sentry.ts"]
+        }
+    },
+    "include": ["src/**/*.ts", "src/**/*.tsx", "vite.config.ts"]
+}
