@@ -90,6 +90,7 @@ export function createRoomActor(deps: ActorDeps) {
     const memory = new Map<string, Room>();
     const seen = new Map<string, string[]>();
     const ttlRefreshedAt = new Map<string, number>();
+    const snapshotAt = new Map<string, number>();
     const failedJoins = createSlidingWindow(FAILED_JOIN_LIMIT, FAILED_JOIN_WINDOW_MS);
 
     function enqueue<T>(key: string, run: () => Promise<T>): Promise<T> {
@@ -142,14 +143,14 @@ export function createRoomActor(deps: ActorDeps) {
         return ids;
     }
 
+    function ttlDue(roomId: string): boolean {
+        const refreshedAt = ttlRefreshedAt.get(roomId) ?? 0;
+        return now() - refreshedAt >= ROOM_TTL_REFRESH_MS;
+    }
+
     async function ensureTtl(roomId: string): Promise<void> {
         if (ttlRefreshedAt.has(roomId)) return;
-        try {
-            await deps.store.expire(roomKey(roomId), ROOM_TTL_SECONDS);
-            ttlRefreshedAt.set(roomId, now());
-        } catch {
-            // The next read tries again. A missing expiry must not hide the room.
-        }
+        await touchTtl(roomId, true);
     }
 
     async function load(roomId: string): Promise<Room | null> {
@@ -167,33 +168,44 @@ export function createRoomActor(deps: ActorDeps) {
         return room;
     }
 
+    function markDurable(roomId: string): void {
+        const stamp = now();
+        ttlRefreshedAt.set(roomId, stamp);
+        snapshotAt.set(roomId, stamp);
+    }
+
     async function commit(room: Room): Promise<void> {
         await deps.store.set(roomKey(room.id), serialize(room), ROOM_TTL_SECONDS);
         memory.set(room.id, structuredClone(room));
-        ttlRefreshedAt.set(room.id, now());
+        markDurable(room.id);
     }
 
     async function rememberClock(room: Room): Promise<void> {
         memory.set(room.id, room);
-        const refreshedAt = ttlRefreshedAt.get(room.id) ?? 0;
-        if (now() - refreshedAt < ROOM_TTL_REFRESH_MS) return;
+        const savedAt = snapshotAt.get(room.id) ?? 0;
+        if (now() - savedAt < ROOM_TTL_REFRESH_MS) return;
         try {
             await deps.store.set(roomKey(room.id), serialize(room), ROOM_TTL_SECONDS);
             memory.set(room.id, structuredClone(room));
-            ttlRefreshedAt.set(room.id, now());
+            markDurable(room.id);
         } catch {
             // The live room stays in memory. The next tick retries the snapshot.
         }
     }
 
-    async function touchTtl(roomId: string): Promise<void> {
-        const refreshedAt = ttlRefreshedAt.get(roomId) ?? 0;
-        if (now() - refreshedAt < ROOM_TTL_REFRESH_MS) return;
+    async function touchTtl(roomId: string, force = false): Promise<void> {
+        if (!force && !ttlDue(roomId)) return;
+        const live = memory.get(roomId);
         try {
-            await deps.store.expire(roomKey(roomId), ROOM_TTL_SECONDS);
+            const kept = await deps.store.expire(roomKey(roomId), ROOM_TTL_SECONDS);
+            if (kept === false) {
+                if (!live) return;
+                await commit(live);
+                return;
+            }
             ttlRefreshedAt.set(roomId, now());
         } catch {
-            // The next message retries. Chat still reaches the other members.
+            // The next message or sweep retries. Chat still reaches the other members.
         }
     }
 
@@ -288,7 +300,7 @@ export function createRoomActor(deps: ActorDeps) {
             const reserved = await deps.store.setNx(roomKey(id), serialize(room), ROOM_TTL_SECONDS);
             if (!reserved) continue;
             memory.set(id, structuredClone(room));
-            ttlRefreshedAt.set(id, now());
+            markDurable(id);
             return true;
         }
         return false;
@@ -472,6 +484,7 @@ export function createRoomActor(deps: ActorDeps) {
             await deps.store.del(roomKey(room.id));
             memory.delete(room.id);
             ttlRefreshedAt.delete(room.id);
+            snapshotAt.delete(room.id);
             markSeen(room.id, message.id);
             for (const other of sessions.values()) {
                 if (other.roomId === room.id) {
@@ -616,8 +629,22 @@ export function createRoomActor(deps: ActorDeps) {
             if (!session) return [];
             if (messageType(raw) === 'ping') {
                 return enqueue(`ping:${id}`, async () => {
-                    if (!sessions.has(id)) return [];
-                    return send(id, new Set(), [{ target: 'self', message: { type: 'pong' } }]);
+                    const current = sessions.get(id);
+                    if (!current) return [];
+                    const parsed = wsClientMessageSchema.safeParse(raw);
+                    if (!parsed.success || parsed.data.type !== 'ping') {
+                        return send(id, new Set(), [
+                            { target: 'self', message: error(ErrorCode.INVALID_MESSAGE) },
+                        ]);
+                    }
+                    const deliveries = send(id, new Set(), [
+                        { target: 'self', message: { type: 'pong' } },
+                    ]);
+                    const roomId = current.roomId;
+                    if (roomId && ttlDue(roomId)) {
+                        void enqueue(`room:${roomId}`, () => touchTtl(roomId));
+                    }
+                    return deliveries;
                 });
             }
             return enqueue(`socket:${id}`, async () => {
@@ -650,6 +677,7 @@ export function createRoomActor(deps: ActorDeps) {
             const stamp = now();
             for (const [id] of [...memory.entries()]) {
                 await enqueue(`room:${id}`, async () => {
+                    await touchTtl(id);
                     const live = memory.get(id);
                     if (!live) return;
                     const pruned = pruneStaleMembers(live, { now: stamp, online: online(id) });
@@ -660,6 +688,7 @@ export function createRoomActor(deps: ActorDeps) {
                         await deps.store.del(roomKey(id));
                         memory.delete(id);
                         ttlRefreshedAt.delete(id);
+                        snapshotAt.delete(id);
                         return;
                     }
                     if (pruned.ok && pruned.changed) {

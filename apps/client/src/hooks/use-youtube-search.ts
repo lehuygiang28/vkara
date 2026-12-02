@@ -63,22 +63,22 @@ export function useSearchResults() {
         getNextPageParam: (last) => nextSearchCursor(provider, last),
     });
 
-    const recordedSearch = useRef<string | null>(null);
+    const recordedAt = useRef<number | null>(null);
     useEffect(() => {
         if (
             !shouldRecordSearch({
                 fetchedAfterMount: query.isFetchedAfterMount,
                 pageCount: query.data?.pages.length ?? 0,
                 trimmed,
+                dataUpdatedAt: query.dataUpdatedAt,
+                recordedAt: recordedAt.current,
             })
         ) {
             return;
         }
-        const key = `${provider}:${trimmed}:${isKaraoke}`;
-        if (recordedSearch.current === key) return;
-        recordedSearch.current = key;
+        recordedAt.current = query.dataUpdatedAt;
         usePersonalizationStore.getState().recordSearch(trimmed, isKaraoke);
-    }, [isKaraoke, provider, query.data, query.isFetchedAfterMount, trimmed]);
+    }, [isKaraoke, provider, query.data, query.dataUpdatedAt, query.isFetchedAfterMount, trimmed]);
 
     const searchResults = useMemo(() => pagesToVideos(query.data?.pages), [query.data]);
     const firstPageFailed = query.isError && searchResults.length === 0;

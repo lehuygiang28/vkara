@@ -70,10 +70,27 @@ describe('youtube HTTP routes', () => {
 
     it('serves a repeated search from the cache', async () => {
         let calls = 0;
+        const page = {
+            items: [
+                {
+                    id: 'song-1',
+                    duration: 30,
+                    duration_formatted: '0:30',
+                    title: 'Song',
+                    type: 'video',
+                    uploadedAt: '',
+                    url: 'https://www.youtube.com/watch?v=song-1',
+                    views: 1,
+                    channels: [{ name: 'Channel', verified: false }],
+                    thumbnails: [{ url: 'https://i.ytimg.com/vi/song-1/default.jpg' }],
+                },
+            ],
+            continuation: null,
+        };
         const app = testApp({
             search: async () => {
                 calls += 1;
-                return { items: [], continuation: null };
+                return page;
             },
         });
         const request = () =>
@@ -83,8 +100,10 @@ describe('youtube HTTP routes', () => {
                 body: JSON.stringify({ query: 'karaoke' }),
             });
 
-        expect((await request()).status).toBe(200);
-        expect((await request()).status).toBe(200);
+        const first = await request();
+        const second = await request();
+        expect(await first.json()).toEqual(page);
+        expect(await second.json()).toEqual(page);
         expect(calls).toBe(1);
     });
 
@@ -108,7 +127,8 @@ describe('youtube HTTP routes', () => {
 
         await request();
         await request('next');
-        expect(calls).toBe(2);
+        await request('next');
+        expect(calls).toBe(3);
     });
 
     it('does not cache a first page that still has a continuation', async () => {

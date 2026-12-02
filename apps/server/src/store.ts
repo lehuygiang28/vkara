@@ -4,8 +4,11 @@ export type RoomStore = {
     get(key: string): Promise<string | null>;
     set(key: string, value: string, ttlSeconds?: number): Promise<void>;
     setNx(key: string, value: string, ttlSeconds?: number): Promise<boolean>;
-    /** Refresh a key's lifetime without rewriting its value. */
-    expire(key: string, ttlSeconds: number): Promise<void>;
+    /**
+     * Refresh a key's lifetime without rewriting its value.
+     * Returns false when the key is already gone.
+     */
+    expire(key: string, ttlSeconds: number): Promise<boolean>;
     del(key: string): Promise<void>;
 };
 
@@ -23,7 +26,9 @@ export function memoryRoomStore(): RoomStore {
             data.set(key, value);
             return true;
         },
-        async expire() {},
+        async expire(key) {
+            return data.has(key);
+        },
         async del(key) {
             data.delete(key);
         },
@@ -50,7 +55,8 @@ export function redisRoomStore(redis: Redis): RoomStore {
             return result === 'OK';
         },
         async expire(key, ttlSeconds) {
-            await redis.expire(key, ttlSeconds);
+            const updated = await redis.expire(key, ttlSeconds);
+            return updated === 1;
         },
         async del(key) {
             await redis.del(key);

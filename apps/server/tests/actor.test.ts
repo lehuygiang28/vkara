@@ -538,6 +538,7 @@ describe('room actor', () => {
             },
             async expire(key, ttlSeconds) {
                 expires.push([key, ttlSeconds]);
+                return true;
             },
         };
         const rooms = createRoomActor({
@@ -579,6 +580,7 @@ describe('room actor', () => {
             ...store,
             async expire(key, ttlSeconds) {
                 expires.push([key, ttlSeconds]);
+                return true;
             },
         };
         const first = actor({ store: wrapped });
@@ -587,5 +589,125 @@ describe('room actor', () => {
         const second = actor({ store: wrapped });
         expect((await second.readRoom('1234'))?.id).toBe('1234');
         expect(expires).toEqual([['room:1234', ROOM_TTL_SECONDS]]);
+    });
+
+    it('still snapshots playback when chat refreshed the ttl earlier', async () => {
+        let clock = now;
+        const sets: string[] = [];
+        const store = memoryRoomStore();
+        const wrapped: RoomStore = {
+            ...store,
+            async set(key, value, ttlSeconds) {
+                sets.push(value);
+                await store.set(key, value, ttlSeconds);
+            },
+        };
+        const rooms = createRoomActor({
+            store: wrapped,
+            now: () => clock,
+            mint: () => {
+                const secret = 'secret-value-snap'.padEnd(20, 'x');
+                return { deviceId: 'device-snap', secret, secretHash: hashSecret(secret) };
+            },
+            roomCode: () => '1234',
+        });
+        rooms.attach('tv', '1.1.1.1');
+        await rooms.handle('tv', { id: 'c1', timestamp: clock, type: 'createRoom' });
+        await rooms.handle('tv', {
+            id: 'a1',
+            timestamp: clock,
+            type: 'addVideo',
+            video: video('okvideoid01'),
+        });
+        const writesAfterQueue = sets.length;
+        clock += ROOM_TTL_REFRESH_MS - 1;
+        await rooms.handle('tv', {
+            id: 'm1',
+            timestamp: clock,
+            type: 'sendMessage',
+            message: 'hello',
+        });
+        expect(sets).toHaveLength(writesAfterQueue);
+        clock += 1;
+        await rooms.handle('tv', {
+            id: 't1',
+            timestamp: clock,
+            type: 'syncPlaybackPosition',
+            time: 40,
+            videoId: 'okvideoid01',
+        });
+        expect(sets).toHaveLength(writesAfterQueue + 1);
+        expect(sets.at(-1)).toContain('"currentTime":40');
+    });
+
+    it('writes the live room when a ttl refresh finds the key gone', async () => {
+        let clock = now;
+        const sets: string[] = [];
+        const store = memoryRoomStore();
+        const wrapped: RoomStore = {
+            ...store,
+            async set(key, value, ttlSeconds) {
+                sets.push(value);
+                await store.set(key, value, ttlSeconds);
+            },
+            async expire() {
+                return false;
+            },
+        };
+        const rooms = createRoomActor({
+            store: wrapped,
+            now: () => clock,
+            mint: () => {
+                const secret = 'secret-value-gone'.padEnd(20, 'x');
+                return { deviceId: 'device-gone', secret, secretHash: hashSecret(secret) };
+            },
+            roomCode: () => '1234',
+        });
+        rooms.attach('tv', '1.1.1.1');
+        await rooms.handle('tv', { id: 'c1', timestamp: clock, type: 'createRoom' });
+        const writesAfterCreate = sets.length;
+        clock += ROOM_TTL_REFRESH_MS;
+        await rooms.handle('tv', {
+            id: 'm1',
+            timestamp: clock,
+            type: 'sendMessage',
+            message: 'hello',
+        });
+        expect(sets).toHaveLength(writesAfterCreate + 1);
+    });
+
+    it('rejects an invalid ping and refreshes a due room after a valid one', async () => {
+        let clock = now;
+        const expires: string[] = [];
+        const store = memoryRoomStore();
+        const wrapped: RoomStore = {
+            ...store,
+            async expire(key) {
+                expires.push(key);
+                return true;
+            },
+        };
+        const rooms = createRoomActor({
+            store: wrapped,
+            now: () => clock,
+            mint: () => {
+                const secret = 'secret-value-ping'.padEnd(20, 'x');
+                return { deviceId: 'device-ping', secret, secretHash: hashSecret(secret) };
+            },
+            roomCode: () => '1234',
+        });
+        rooms.attach('tv', '1.1.1.1');
+        await rooms.handle('tv', { id: 'c1', timestamp: clock, type: 'createRoom' });
+        const invalid = await rooms.handle('tv', { type: 'ping' });
+        expect(invalid[0]?.message).toEqual({
+            type: 'errorWithCode',
+            code: ErrorCode.INVALID_MESSAGE,
+        });
+        clock += ROOM_TTL_REFRESH_MS;
+        const pong = await rooms.handle('tv', { id: 'p1', timestamp: clock, type: 'ping' });
+        expect(pong[0]?.message).toEqual({ type: 'pong' });
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(expires).toEqual(['room:1234']);
     });
 });
