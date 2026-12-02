@@ -3,12 +3,21 @@ import { fileURLToPath } from 'node:url';
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
 
+import { vendorChunk } from './src/lib/vendor-chunk';
+
 const root = path.dirname(fileURLToPath(import.meta.url));
 
 export default defineConfig({
     build: {
         target: 'chrome76',
         cssTarget: 'chrome76',
+        rollupOptions: {
+            output: {
+                manualChunks(id) {
+                    return vendorChunk(id);
+                },
+            },
+        },
     },
     resolve: {
         alias: {
