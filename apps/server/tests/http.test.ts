@@ -1,0 +1,72 @@
+import { describe, expect, it } from 'vitest';
+
+import { createRoomActor } from '../src/actor';
+import { createApp } from '../src/app';
+import { readJsonBody } from '../src/http';
+import { memoryRoomStore } from '../src/store';
+
+function testApp(
+    options?: Parameters<typeof createApp>[1],
+) {
+    const actor = createRoomActor({ store: memoryRoomStore() });
+    return createApp(actor, options).app;
+}
+
+describe('readJsonBody', () => {
+    it('rejects text that is not JSON', async () => {
+        await expect(readJsonBody(async () => JSON.parse('nope'))).resolves.toEqual({ ok: false });
+    });
+
+    it('returns a parsed object', async () => {
+        await expect(readJsonBody(async () => JSON.parse('{"query":"a"}'))).resolves.toEqual({
+            ok: true,
+            value: { query: 'a' },
+        });
+    });
+});
+
+describe('youtube HTTP routes', () => {
+    it('returns 400 when the search body is not JSON', async () => {
+        const response = await testApp().request('http://localhost/search', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: 'nope',
+        });
+
+        expect(response.status).toBe(400);
+        expect(await response.json()).toEqual({ code: 'invalidMessage' });
+    });
+
+    it('returns 502 when the search provider fails', async () => {
+        const app = testApp({
+            search: async () => {
+                throw new Error('down');
+            },
+        });
+        const response = await app.request('http://localhost/search', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ query: 'karaoke' }),
+        });
+
+        expect(response.status).toBe(502);
+        expect(await response.json()).toEqual({ code: 'upstream' });
+    });
+
+    it('returns the playlist title from the provider', async () => {
+        const app = testApp({
+            playlist: async () => ({
+                playlist: { id: 'P1', title: 'Night', videoCount: 0 },
+                videos: [],
+            }),
+        });
+        const response = await app.request('http://localhost/playlist', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ playlistUrlOrId: 'P1' }),
+        });
+
+        expect(response.status).toBe(200);
+        expect(await response.json()).toMatchObject({ playlist: { title: 'Night' } });
+    });
+});

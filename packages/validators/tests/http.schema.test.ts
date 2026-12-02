@@ -37,6 +37,32 @@ describe('youtube HTTP body schemas', () => {
         expect(youtubeCheckEmbeddableBodySchema.safeParse({}).success).toBe(false);
     });
 
+    it('rejects a blank search, suggestion, or related id', () => {
+        expect(youtubeSearchBodySchema.safeParse({ query: '   ' }).success).toBe(false);
+        expect(youtubeSearchSuggestionsBodySchema.safeParse({ query: '' }).success).toBe(false);
+        expect(youtubeRelatedBodySchema.safeParse({ videoId: ' ' }).success).toBe(false);
+    });
+
+    it('rejects an embed list that is empty or longer than 20', () => {
+        expect(youtubeCheckEmbeddableBodySchema.safeParse({ videoIds: [] }).success).toBe(false);
+        expect(
+            youtubeCheckEmbeddableBodySchema.safeParse({
+                videoIds: Array.from({ length: 21 }, (_, index) => `v${index}`),
+            }).success,
+        ).toBe(false);
+        expect(youtubeCheckEmbeddableBodySchema.safeParse({ videoIds: ['abc'] }).success).toBe(true);
+    });
+
+    it('rejects a playlist id or limit that cannot be fetched', () => {
+        expect(youtubePlaylistDetailsBodySchema.safeParse({ playlistUrlOrId: '   ' }).success).toBe(
+            false,
+        );
+        expect(
+            youtubePlaylistDetailsBodySchema.safeParse({ playlistUrlOrId: 'P1', videoLimit: 0 })
+                .success,
+        ).toBe(false);
+    });
+
     it('rejects wrong types', () => {
         expect(youtubeSearchBodySchema.safeParse({ query: 1 }).success).toBe(false);
         expect(youtubeCheckEmbeddableBodySchema.safeParse({ videoIds: 'x' }).success).toBe(false);

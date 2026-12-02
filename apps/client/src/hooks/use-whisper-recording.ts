@@ -1,7 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { localeToSpeechLanguage } from '@/lib/speech-recognition';
-
 const MAX_RECORDING_MS = 15_000;
 
 type UseWhisperRecordingOptions = {
@@ -21,23 +19,18 @@ function pickMimeType(): string | undefined {
 }
 
 export function useWhisperRecording({
-    locale,
-    onTranscript,
+    locale: _locale,
+    onTranscript: _onTranscript,
     onError,
     enabled = true,
 }: UseWhisperRecordingOptions) {
     const [isListening, setIsListening] = useState(false);
-    const [isProcessing, setIsProcessing] = useState(false);
+    const isProcessing = false;
     const mediaRecorderRef = useRef<MediaRecorder | null>(null);
     const mediaStreamRef = useRef<MediaStream | null>(null);
     const chunksRef = useRef<Blob[]>([]);
     const stopTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-    const onTranscriptRef = useRef(onTranscript);
     const onErrorRef = useRef(onError);
-
-    useEffect(() => {
-        onTranscriptRef.current = onTranscript;
-    }, [onTranscript]);
 
     useEffect(() => {
         onErrorRef.current = onError;
@@ -55,40 +48,9 @@ export function useWhisperRecording({
         }
     }, []);
 
-    const transcribeBlob = useCallback(
-        async (blob: Blob) => {
-            setIsProcessing(true);
-            try {
-                const formData = new FormData();
-                const extension = blob.type.includes('mp4') ? 'm4a' : 'webm';
-                formData.append('file', blob, `recording.${extension}`);
-                formData.append('language', localeToSpeechLanguage(locale));
-
-                const response = await fetch('/api/speech/transcribe', {
-                    method: 'POST',
-                    body: formData,
-                });
-
-                const payload = (await response.json()) as { text?: string; error?: string };
-                if (!response.ok) {
-                    onErrorRef.current?.(payload.error ?? 'Transcription failed');
-                    return;
-                }
-
-                const text = payload.text?.trim();
-                if (text) {
-                    onTranscriptRef.current(text);
-                } else {
-                    onErrorRef.current?.('no-speech');
-                }
-            } catch {
-                onErrorRef.current?.('network');
-            } finally {
-                setIsProcessing(false);
-            }
-        },
-        [locale],
-    );
+    const transcribeBlob = useCallback(async (_blob: Blob) => {
+        onErrorRef.current?.('Transcription is not available');
+    }, []);
 
     const stopListening = useCallback(() => {
         clearStopTimer();

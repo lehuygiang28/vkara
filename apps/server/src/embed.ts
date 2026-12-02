@@ -1,3 +1,5 @@
+import { createResultCache } from './result-cache.ts';
+
 const PLAYABLE = new Set(['OK', 'LIVE_STREAM']);
 
 const BLOCKED = [
@@ -21,8 +23,13 @@ export function embedHtmlBlocksPlayback(html: string): boolean {
 
 const BASES = ['https://www.youtube-nocookie.com/embed/', 'https://www.youtube.com/embed/'] as const;
 let cursor = 0;
+const embeds = createResultCache<boolean>(200);
 
 export async function videoIsEmbeddable(videoId: string, origin: string): Promise<boolean> {
+    return embeds.get(`${origin}\n${videoId}`, () => loadEmbed(videoId, origin));
+}
+
+async function loadEmbed(videoId: string, origin: string): Promise<boolean> {
     const base = BASES[cursor % BASES.length]!;
     cursor += 1;
     const url = `${base}${videoId}?origin=${encodeURIComponent(origin)}&enablejsapi=1&playsinline=1`;

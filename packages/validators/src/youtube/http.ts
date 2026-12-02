@@ -1,25 +1,27 @@
 import { z } from 'zod';
 
+const nonBlank = z.string().trim().min(1);
+
 export const youtubeSearchBodySchema = z.object({
-    query: z.string(),
-    continuation: z.string().optional(),
+    query: nonBlank,
+    continuation: nonBlank.optional(),
 });
 
 export const youtubeSearchSuggestionsBodySchema = z.object({
-    query: z.string(),
+    query: nonBlank,
 });
 
 export const youtubePlaylistDetailsBodySchema = z.object({
-    playlistUrlOrId: z.string(),
-    videoLimit: z.number().optional(),
+    playlistUrlOrId: nonBlank,
+    videoLimit: z.number().int().positive().max(200).optional(),
     fetchAll: z.boolean().optional(),
 });
 
 export const youtubeRelatedBodySchema = z.object({
-    videoId: z.string(),
-    continuation: z.string().optional(),
+    videoId: nonBlank,
+    continuation: nonBlank.optional(),
 });
 
 export const youtubeCheckEmbeddableBodySchema = z.object({
-    videoIds: z.array(z.string()),
+    videoIds: z.array(nonBlank).min(1).max(20),
 });

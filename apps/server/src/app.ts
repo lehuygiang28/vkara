@@ -15,13 +15,26 @@ import {
 } from '@vkara/validators/youtube/http';
 import { ErrorCode, type ServerMessage } from '@vkara/room';
 
-import type { createRoomActor } from './actor';
-import { experimentsEnabledFromEnv } from './config';
-import { videoIsEmbeddable } from './embed';
-import { createSlidingWindow } from './rate-limit';
-import { playlistVideos, relatedVideos, searchVideos, suggestQueries } from './youtube';
+import type { createRoomActor } from './actor.ts';
+import { clientIp } from './client-ip.ts';
+import { experimentsEnabledFromEnv } from './config.ts';
+import { videoIsEmbeddable } from './embed.ts';
+import { readJsonBody } from './http.ts';
+import { createSlidingWindow } from './rate-limit.ts';
+import { playlistDetails, relatedVideos, searchVideos, suggestQueries, type PlaylistPayload } from './youtube.ts';
 
 type Actor = ReturnType<typeof createRoomActor>;
+
+async function fromUpstream(
+    c: { json: (body: unknown, status?: number) => Response },
+    run: () => Promise<unknown>,
+) {
+    try {
+        return c.json(await run());
+    } catch {
+        return c.json({ code: 'upstream' }, 502);
+    }
+}
 
 export function createApp(
     actor: Actor,
@@ -29,6 +42,13 @@ export function createApp(
         origin?: string;
         requests?: ReturnType<typeof createSlidingWindow>;
         clientRoot?: string;
+        search?: typeof searchVideos;
+        suggest?: typeof suggestQueries;
+        related?: typeof relatedVideos;
+        playlist?: (
+            playlistUrlOrId: string,
+            limits?: { videoLimit?: number; fetchAll?: boolean },
+        ) => Promise<PlaylistPayload>;
     },
 ) {
     const app = new Hono();
@@ -38,7 +58,10 @@ export function createApp(
 
     app.use('*', async (c, next) => {
         if (c.req.method !== 'POST') return next();
-        const ip = c.req.header('cf-connecting-ip') ?? c.req.header('x-forwarded-for')?.split(',')[0]?.trim() ?? 'local';
+        const ip = clientIp({
+            cfConnectingIp: c.req.header('cf-connecting-ip'),
+            forwardedFor: c.req.header('x-forwarded-for'),
+        });
         if (!requests.allow(ip, Date.now())) {
             return c.json({ code: 'invalidMessage' }, 429);
         }
@@ -50,47 +73,60 @@ export function createApp(
     app.get('/config', (c) => c.json({ experimentsEnabled: experimentsEnabledFromEnv() }));
 
     app.post('/search', async (c) => {
-        const body = youtubeSearchBodySchema.safeParse(await c.req.json());
-        if (!body.success) return c.json({ code: 'invalidMessage' }, 400);
-        return c.json(await searchVideos(body.data.query, body.data.continuation));
+        const body = await readJsonBody(() => c.req.json());
+        if (!body.ok) return c.json({ code: 'invalidMessage' }, 400);
+        const parsed = youtubeSearchBodySchema.safeParse(body.value);
+        if (!parsed.success) return c.json({ code: 'invalidMessage' }, 400);
+        return fromUpstream(c, () =>
+            (options?.search ?? searchVideos)(parsed.data.query, parsed.data.continuation),
+        );
     });
 
     app.post('/suggestions', async (c) => {
-        const body = youtubeSearchSuggestionsBodySchema.safeParse(await c.req.json());
-        if (!body.success) return c.json({ code: 'invalidMessage' }, 400);
-        return c.json(await suggestQueries(body.data.query));
+        const body = await readJsonBody(() => c.req.json());
+        if (!body.ok) return c.json({ code: 'invalidMessage' }, 400);
+        const parsed = youtubeSearchSuggestionsBodySchema.safeParse(body.value);
+        if (!parsed.success) return c.json({ code: 'invalidMessage' }, 400);
+        return fromUpstream(c, () => (options?.suggest ?? suggestQueries)(parsed.data.query));
     });
 
     app.post('/related', async (c) => {
-        const body = youtubeRelatedBodySchema.safeParse(await c.req.json());
-        if (!body.success) return c.json({ code: 'invalidMessage' }, 400);
-        return c.json(await relatedVideos(body.data.videoId, body.data.continuation));
+        const body = await readJsonBody(() => c.req.json());
+        if (!body.ok) return c.json({ code: 'invalidMessage' }, 400);
+        const parsed = youtubeRelatedBodySchema.safeParse(body.value);
+        if (!parsed.success) return c.json({ code: 'invalidMessage' }, 400);
+        return fromUpstream(c, () =>
+            (options?.related ?? relatedVideos)(parsed.data.videoId, parsed.data.continuation),
+        );
     });
 
     app.post('/playlist', async (c) => {
-        const body = youtubePlaylistDetailsBodySchema.safeParse(await c.req.json());
-        if (!body.success) return c.json({ code: 'invalidMessage' }, 400);
-        const videos = await playlistVideos(body.data.playlistUrlOrId);
-        return c.json({
-            playlist: {
-                id: body.data.playlistUrlOrId,
-                title: body.data.playlistUrlOrId,
-                videoCount: videos.length,
-            },
-            videos,
-        });
+        const body = await readJsonBody(() => c.req.json());
+        if (!body.ok) return c.json({ code: 'invalidMessage' }, 400);
+        const parsed = youtubePlaylistDetailsBodySchema.safeParse(body.value);
+        if (!parsed.success) return c.json({ code: 'invalidMessage' }, 400);
+        return fromUpstream(c, () =>
+            (options?.playlist ?? playlistDetails)(parsed.data.playlistUrlOrId, {
+                videoLimit: parsed.data.videoLimit,
+                fetchAll: parsed.data.fetchAll,
+            }),
+        );
     });
 
     app.post('/check-embeddable', async (c) => {
-        const body = youtubeCheckEmbeddableBodySchema.safeParse(await c.req.json());
-        if (!body.success) return c.json({ code: 'invalidMessage' }, 400);
-        const checks = await Promise.all(
-            body.data.videoIds.slice(0, 20).map(async (videoId) => ({
-                videoId,
-                canEmbed: await videoIsEmbeddable(videoId, origin),
-            })),
-        );
-        return c.json(checks);
+        const body = await readJsonBody(() => c.req.json());
+        if (!body.ok) return c.json({ code: 'invalidMessage' }, 400);
+        const parsed = youtubeCheckEmbeddableBodySchema.safeParse(body.value);
+        if (!parsed.success) return c.json({ code: 'invalidMessage' }, 400);
+        return fromUpstream(c, async () => {
+            const checks = await Promise.all(
+                parsed.data.videoIds.map(async (videoId) => ({
+                    videoId,
+                    canEmbed: await videoIsEmbeddable(videoId, origin),
+                })),
+            );
+            return checks;
+        });
     });
 
     app.use(
@@ -125,11 +161,12 @@ export function startServer(actor: Actor, port: number) {
     sockets.on('connection', (socket, request) => {
         const id = randomUUID();
         const forwarded = request.headers['x-forwarded-for'];
-        const ip =
-            request.headers['cf-connecting-ip']?.toString() ??
-            (Array.isArray(forwarded) ? forwarded[0] : forwarded)?.split(',')[0]?.trim() ??
-            request.socket.remoteAddress ??
-            'local';
+        const cf = request.headers['cf-connecting-ip'];
+        const ip = clientIp({
+            cfConnectingIp: Array.isArray(cf) ? cf[0] : cf,
+            forwardedFor: Array.isArray(forwarded) ? forwarded[0] : forwarded,
+            socketAddress: request.socket.remoteAddress,
+        });
         const send = (message: ServerMessage) => {
             if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(message));
         };
