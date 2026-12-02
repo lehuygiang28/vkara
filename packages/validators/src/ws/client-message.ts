@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { youtubeVideoSchema } from '../youtube/video';
+import { youtubeVideoSchema } from '../youtube/video.ts';
 
 const messageBaseSchema = z.object({
     id: z.string(),

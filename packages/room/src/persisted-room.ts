@@ -1,5 +1,5 @@
 import { DEFAULT_CAPTION_LANGUAGE } from '@vkara/youtube';
-import type { AutoPlayCandidate, Participant, Room } from './websocket';
+import type { AutoPlayCandidate, Participant, Room } from './websocket.ts';
 
 /** Room snapshot persisted in the browser (no `clients`). */
 export type PersistedRoom = Omit<Room, 'clients'>;

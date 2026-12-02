@@ -1,7 +1,7 @@
 import type { ClientMessage } from '@vkara/validators/ws/client-message';
 import type { CaptionTrack, YouTubeVideo } from '@vkara/youtube';
 
-import type { ErrorCode } from './errors';
+import type { ErrorCode } from './errors.ts';
 
 export interface ClientInfo {
     id: string;

@@ -1,6 +1,6 @@
 import type { YouTubeVideo } from '@vkara/youtube';
 
-import type { Room } from './websocket';
+import type { Room } from './websocket.ts';
 
 type AutoPlayRoom = Pick<Room, 'autoPlayNext' | 'videoQueue' | 'playingNow' | 'autoPlayCandidate'>;
 

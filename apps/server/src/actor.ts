@@ -14,9 +14,9 @@ import {
 import type { YouTubeVideo } from '@vkara/youtube';
 import type { ClientMessage } from '@vkara/validators/ws/client-message';
 
-import { hashSecret, mintDevice, randomRoomCode, secretsMatch, type DeviceCredential } from './identity';
-import { createSlidingWindow } from './rate-limit';
-import { roomKey, type RoomStore } from './store';
+import { hashSecret, mintDevice, randomRoomCode, secretsMatch, type DeviceCredential } from './identity.ts';
+import { createSlidingWindow } from './rate-limit.ts';
+import { roomKey, type RoomStore } from './store.ts';
 
 const FAILED_JOIN_LIMIT = 10;
 const FAILED_JOIN_WINDOW_MS = 60_000;

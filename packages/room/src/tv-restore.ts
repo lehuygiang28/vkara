@@ -1,7 +1,7 @@
 import type { TvRoomRestoreState } from '@vkara/validators/ws/client-message';
 
-import { reconcileAutoPlay } from './auto-play';
-import type { Room } from './websocket';
+import { reconcileAutoPlay } from './auto-play.ts';
+import type { Room } from './websocket.ts';
 
 const MAX_RESTORE_QUEUE_LENGTH = 200;
 const MAX_RESTORE_CAPTION_TRACKS = 64;

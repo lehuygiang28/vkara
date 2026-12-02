@@ -1,4 +1,4 @@
-import type { YouTubeThumbnailVariant, YouTubeVideo } from './youtube';
+import type { YouTubeThumbnailVariant, YouTubeVideo } from './youtube.ts';
 
 export type YoutubePlaylistMetadata = {
     id: string;

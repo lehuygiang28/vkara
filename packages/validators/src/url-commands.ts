@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { displayNameSchema } from './ws/client-message';
+import { displayNameSchema } from './ws/client-message.ts';
 
 export const urlCommandRoomIdSchema = z.string().regex(/^\d{4}$/);
 

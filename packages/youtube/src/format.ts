@@ -25,7 +25,7 @@ export function formatSeconds(durationInSeconds?: number | null): string {
     return `${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
 }
 
-import { coerceViewCount } from './parse-view-count';
+import { coerceViewCount } from './parse-view-count.ts';
 
 /**
  * Format view counts with K/M/B/T suffixes (e.g. 1.2M).

@@ -1,4 +1,4 @@
-import type { YouTubeThumbnailVariant } from './youtube';
+import type { YouTubeThumbnailVariant } from './youtube.ts';
 
 /** Known YouTube static thumbnail slots on i.ytimg.com. */
 export const YOUTUBE_THUMBNAIL_SLOTS = [

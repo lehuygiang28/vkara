@@ -1,10 +1,10 @@
 import type { ClientMessage } from '@vkara/validators/ws/client-message';
 import type { YouTubeVideo } from '@vkara/youtube';
 
-import { acceptAutoPlayCandidate, autoPlayVideoToPromote, reconcileAutoPlay } from './auto-play';
-import { ErrorCode } from './errors';
-import { acceptSyncPlaybackPositionTime, isPlaybackPositionForActiveVideo } from './playback-sync';
-import type { Participant, Room } from './websocket';
+import { acceptAutoPlayCandidate, autoPlayVideoToPromote, reconcileAutoPlay } from './auto-play.ts';
+import { ErrorCode } from './errors.ts';
+import { acceptSyncPlaybackPositionTime, isPlaybackPositionForActiveVideo } from './playback-sync.ts';
+import type { Participant, Room } from './websocket.ts';
 
 /** Offline participants older than this are removed when the room is unlocked. */
 export const STALE_PARTICIPANT_TTL_MS = 5 * 60 * 1000;

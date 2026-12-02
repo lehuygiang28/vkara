@@ -1,4 +1,4 @@
-import { isValidYoutubeVideoId } from './youtube-id';
+import { isValidYoutubeVideoId } from './youtube-id.ts';
 
 const PLAYLIST_ID_PATTERN = /(PL|FL|UU|LL|RD|OL)[a-zA-Z0-9-_]{11,41}/;
 const ALBUM_PATTERN = /(RDC|O)LAK5uy_[a-zA-Z0-9-_]{33}/;

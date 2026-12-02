@@ -1,4 +1,4 @@
-import { isValidYoutubeVideoId } from './youtube-id';
+import { isValidYoutubeVideoId } from './youtube-id.ts';
 
 export const WATCH_VIDEOS_ID_LIMIT = 50;
 

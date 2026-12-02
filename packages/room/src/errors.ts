@@ -1,18 +1,20 @@
-export enum ErrorCode {
-    INTERNAL_ERROR = 'internalError',
-    INVALID_MESSAGE = 'invalidMessage',
-    ROOM_NOT_FOUND = 'roomNotFound',
-    NOT_IN_ROOM = 'notInRoom',
-    INCORRECT_PASSWORD = 'incorrectPassword',
-    ROOM_CLOSED = 'roomClosed',
-    NOT_CREATOR_OF_ROOM = 'notCreatorOfRoom',
-    ALREADY_IN_QUEUE = 'alreadyInQueue',
-    VIDEO_NOT_FOUND = 'videoNotFound',
-    VIDEO_NOT_EMBEDDABLE = 'videoNotEmbeddable',
-    REJOIN_ROOM_NOT_FOUND = 'rejoinRoomNotFound',
-    ROOM_LOCKED = 'roomLocked',
-    NOT_HOST = 'notHost',
-}
+export const ErrorCode = {
+    INTERNAL_ERROR: 'internalError',
+    INVALID_MESSAGE: 'invalidMessage',
+    ROOM_NOT_FOUND: 'roomNotFound',
+    NOT_IN_ROOM: 'notInRoom',
+    INCORRECT_PASSWORD: 'incorrectPassword',
+    ROOM_CLOSED: 'roomClosed',
+    NOT_CREATOR_OF_ROOM: 'notCreatorOfRoom',
+    ALREADY_IN_QUEUE: 'alreadyInQueue',
+    VIDEO_NOT_FOUND: 'videoNotFound',
+    VIDEO_NOT_EMBEDDABLE: 'videoNotEmbeddable',
+    REJOIN_ROOM_NOT_FOUND: 'rejoinRoomNotFound',
+    ROOM_LOCKED: 'roomLocked',
+    NOT_HOST: 'notHost',
+} as const;
+
+export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];
 
 export interface ErrorResponse {
     type: 'error' | 'errorWithCode';
@@ -21,12 +23,12 @@ export interface ErrorResponse {
 }
 
 export class RoomError extends Error {
-    constructor(
-        public code: ErrorCode,
-        message?: string,
-    ) {
+    code: ErrorCode;
+
+    constructor(code: ErrorCode, message?: string) {
         super(message || getDefaultErrorMessage(code));
         this.name = 'RoomError';
+        this.code = code;
     }
 }
 
