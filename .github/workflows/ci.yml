@@ -42,10 +42,6 @@ jobs:
               run: pnpm --filter @vkara/client typecheck && pnpm --filter @vkara/client build && pnpm test && pnpm --filter @vkara/server typecheck
               env:
                   NODE_ENV: production
-                  NEXT_PUBLIC_APP_URL: https://example.com
-                  NEXT_PUBLIC_WS_URL: wss://api.example.com
-                  NEXT_PUBLIC_API_URL: https://api.example.com
-                  NEXT_PUBLIC_TIKTOK_API_URL: https://api.example.com
 
     runtime-images:
         runs-on: ubuntu-latest
@@ -53,10 +49,10 @@ jobs:
             - name: Checkout code
               uses: actions/checkout@v7
 
-            - name: Setup Bun
-              uses: oven-sh/setup-bun@v2
+            - name: Setup Node
+              uses: actions/setup-node@v5
               with:
-                  bun-version: 1.4.4
+                  node-version: 26.14.0
 
             - name: Prove container runtime pins
-              run: bun scripts/prove-container-runtimes.mjs
+              run: node --experimental-strip-types scripts/prove-container-runtimes.mjs

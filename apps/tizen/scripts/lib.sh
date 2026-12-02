@@ -77,5 +77,5 @@ PY
 }
 
 tizen_ensure_stage_dir() {
-    [[ -d "$TIZEN_STAGE_DIR" ]] || tizen_die "missing staged tree at $TIZEN_STAGE_DIR — run: bun run --cwd apps/tizen stage"
+    [[ -d "$TIZEN_STAGE_DIR" ]] || tizen_die "missing staged tree at $TIZEN_STAGE_DIR — run: pnpm --filter @vkara/tizen stage"
 }

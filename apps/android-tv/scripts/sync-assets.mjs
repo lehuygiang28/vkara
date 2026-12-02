@@ -9,8 +9,8 @@ const root = join(__dirname, '..');
 const repoRoot = join(root, '../..');
 const require = createRequire(import.meta.url);
 
-const iconSrc = join(repoRoot, 'apps/web/public/icons/icon-512.png');
-const webBanner = join(repoRoot, 'apps/web/public/icons/tv-banner-320x180.png');
+const iconSrc = join(repoRoot, 'apps/client/public/icons/icon-512.png');
+const webBanner = join(repoRoot, 'apps/client/public/icons/tv-banner-320x180.png');
 const outDir = join(root, 'assets');
 const iconOut = join(outDir, 'icon.png');
 const bannerOut = join(outDir, 'tv-banner.png');
@@ -35,7 +35,7 @@ if (await exists(webBanner)) {
     try {
         sharp = require(join(repoRoot, 'node_modules/sharp'));
     } catch {
-        sharp = require(join(repoRoot, 'apps/web/node_modules/sharp'));
+        sharp = require(join(repoRoot, 'apps/client/node_modules/sharp'));
     }
     const size = Math.round(180 * 0.72);
     const left = Math.round((320 - size) / 2);

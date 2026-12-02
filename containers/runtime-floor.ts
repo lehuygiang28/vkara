@@ -211,17 +211,11 @@ function workflowSteps(source: string): WorkflowStep[] {
     return steps;
 }
 
-const REQUIRED_BUN_DOCKERFILES = [
-    'apps/api/Dockerfile',
-    'apps/web/Dockerfile',
-    'containers/aio/Dockerfile',
-    'containers/api-redis/Dockerfile',
-];
+const APP_DOCKERFILE = 'containers/vkara/Dockerfile';
 
 /**
- * Executable runtime pins: Dockerfiles, the packageManager field (local and CI
- * compiles), and each setup-bun / setup-node step. Docs must name every
- * patched Node line, because `Node.js ≥ 22.23.4` reads as any later major.
+ * v1 ships one Node 26 image. Bun images, Bun CI steps, and a packageManager
+ * other than pnpm are violations. Docs name the Node 26 floor.
  */
 export function collectFloorViolations(repoRoot: string): FloorViolation[] {
     const violations: FloorViolation[] = [];
@@ -229,24 +223,24 @@ export function collectFloorViolations(repoRoot: string): FloorViolation[] {
 
     for (const file of dockerfiles) {
         const pins = pinsFromDockerfile(file, readText(repoRoot, file));
-        for (const pin of pins) pushPinError(violations, pin);
-        if (REQUIRED_BUN_DOCKERFILES.includes(file) && !pins.some((pin) => pin.image === 'bun')) {
-            violations.push({ file, detail: 'missing an oven/bun image pin' });
+        for (const pin of pins) {
+            if (pin.image === 'bun') {
+                violations.push({ file, detail: 'v1 does not ship a Bun image' });
+                continue;
+            }
+            pushPinError(violations, pin);
+            if (pin.image === 'node' && pin.version && !pin.version.startsWith('26.')) {
+                violations.push({ file, detail: `node tag ${pin.tag} is not Node 26` });
+            }
         }
     }
 
-    if (!dockerfiles.some((file) => file === 'apps/web/Dockerfile')) {
-        violations.push({ file: 'apps/web/Dockerfile', detail: 'web image is missing' });
+    if (!dockerfiles.some((file) => file === APP_DOCKERFILE)) {
+        violations.push({ file: APP_DOCKERFILE, detail: 'app image is missing' });
     } else {
-        const webPins = pinsFromDockerfile(
-            'apps/web/Dockerfile',
-            readText(repoRoot, 'apps/web/Dockerfile'),
-        );
-        if (!webPins.some((pin) => pin.image === 'node')) {
-            violations.push({
-                file: 'apps/web/Dockerfile',
-                detail: 'production web image has no node pin',
-            });
+        const appPins = pinsFromDockerfile(APP_DOCKERFILE, readText(repoRoot, APP_DOCKERFILE));
+        if (!appPins.some((pin) => pin.image === 'node' && pin.version?.startsWith('26.'))) {
+            violations.push({ file: APP_DOCKERFILE, detail: 'app image has no Node 26 pin' });
         }
     }
 
@@ -255,34 +249,17 @@ export function collectFloorViolations(repoRoot: string): FloorViolation[] {
     };
     const packageManager = packageJson.packageManager ?? '';
     const pnpmVersion = /^pnpm@(\d+\.\d+\.\d+)$/.exec(packageManager)?.[1] ?? null;
-    const bunVersion = /^bun@(\d+\.\d+\.\d+)$/.exec(packageManager)?.[1] ?? null;
-    if (pnpmVersion) {
-        if (compareSemver(pnpmVersion, '10.34.9') < 0) {
-            violations.push({
-                file: 'package.json',
-                detail: `packageManager ${packageManager}: ${pnpmVersion} is below pnpm 10.34.9`,
-            });
-        }
-    } else {
-        const packageManagerError = bunPinError(bunVersion);
-        if (packageManagerError) {
-            violations.push({
-                file: 'package.json',
-                detail: `packageManager ${packageManager || '(missing)'}: ${packageManagerError}`,
-            });
-        }
+    if (!pnpmVersion || compareSemver(pnpmVersion, '10.34.9') < 0) {
+        violations.push({
+            file: 'package.json',
+            detail: `packageManager ${packageManager || '(missing)'} must be pnpm@x.y.z at or above 10.34.9`,
+        });
     }
 
     for (const file of workflowFiles(repoRoot)) {
         for (const step of workflowSteps(readText(repoRoot, file))) {
             if (step.uses.startsWith('oven-sh/setup-bun')) {
-                const raw = step.inputs.get('bun-version');
-                if (!raw) {
-                    violations.push({ file, detail: 'setup-bun has no bun-version pin' });
-                    continue;
-                }
-                const error = bunPinError(semverFromTag(raw));
-                if (error) violations.push({ file, detail: `bun-version ${raw}: ${error}` });
+                violations.push({ file, detail: 'v1 CI does not install Bun' });
             }
             if (step.uses.startsWith('actions/setup-node')) {
                 const raw = step.inputs.get('node-version');
@@ -290,8 +267,12 @@ export function collectFloorViolations(repoRoot: string): FloorViolation[] {
                     violations.push({ file, detail: 'setup-node has no node-version pin' });
                     continue;
                 }
-                const error = nodePinError(semverFromTag(raw));
+                const version = semverFromTag(raw);
+                const error = nodePinError(version);
                 if (error) violations.push({ file, detail: `node-version ${raw}: ${error}` });
+                else if (version && !version.startsWith('26.')) {
+                    violations.push({ file, detail: `node-version ${raw} is not Node 26` });
+                }
             }
         }
     }
@@ -304,18 +285,6 @@ export function collectFloorViolations(repoRoot: string): FloorViolation[] {
     const tvSource = tryRead(repoRoot, tvPath);
     if (tvSource !== null) pushDocErrors(violations, tvPath, tvSource, false);
 
-    const vercelPath = 'apps/web/vercel.json';
-    const vercelSource = tryRead(repoRoot, vercelPath);
-    if (vercelSource !== null) {
-        const vercel = JSON.parse(vercelSource) as { bunVersion?: string };
-        if (vercel.bunVersion !== '1.4.x') {
-            violations.push({
-                file: vercelPath,
-                detail: `bunVersion ${vercel.bunVersion ?? '(missing)'} must be 1.4.x (Vercel does not accept an exact 1.4.4 pin)`,
-            });
-        }
-    }
-
     return violations;
 }
 
@@ -326,19 +295,16 @@ function pushDocErrors(
     requireNodeFloors: boolean,
 ): void {
     const bunDoc = /Bun(?:\]\([^)]+\))?\s*≥\s*(\d+\.\d+\.\d+)/.exec(source);
-    const bunError = bunPinError(bunDoc?.[1] ?? null);
-    if (bunError) {
+    if (bunDoc) {
         violations.push({
             file,
-            detail: `documented Bun minimum ${bunDoc?.[1] ?? '(missing)'}: ${bunError}`,
+            detail: 'v1 docs do not name Bun as a requirement',
         });
     }
     if (!requireNodeFloors) return;
-    const requiredNodeDocs = Object.values(NODE_FLOOR_BY_MAJOR);
-    const missingNodeDocs = requiredNodeDocs.filter((version) => !source.includes(version));
-    if (missingNodeDocs.length === 0) return;
+    if (source.includes('26.12.1')) return;
     violations.push({
         file,
-        detail: `documented Node releases must name ${requiredNodeDocs.join(', ')} (missing ${missingNodeDocs.join(', ')})`,
+        detail: 'documented Node release must name 26.12.1',
     });
 }

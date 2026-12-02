@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="apps/web/public/icons/vkara-icon.svg" alt="vkara logo" width="72" height="72" />
+  <img src="apps/client/public/icons/vkara-icon.svg" alt="vkara logo" width="72" height="72" />
 </p>
 
 <h1 align="center">vkara</h1>
@@ -137,23 +137,15 @@ Copyright complaints, takedown requests, and support: [lehuygiang28@gmail.com](m
 
 ## Self-host
 
-The easiest way to run vkara yourself is the **all-in-one Docker image** (`vkara-aio`). It runs the web app and backend together on **port 3000**, with the default setup handled for you.
+One Docker Compose file runs the site and the room socket on **port 3000**. Redis stays on the compose network.
 
 ```bash
-cp containers/aio/.env.example containers/aio/.env
-docker compose --profile aio up --build
+docker compose up --build
 ```
 
 Open http://localhost:3000
 
-Pre-built image from Docker Hub:
-
-```bash
-docker pull lehuygiang28/vkara-aio:latest
-docker run --rm -p 3000:3000 lehuygiang28/vkara-aio:latest
-```
-
-Split web/API, production env, and other profiles: **[containers/README.md](containers/README.md)**.
+Details: **[containers/README.md](containers/README.md)**.
 
 ---
 
@@ -162,32 +154,24 @@ Split web/API, production env, and other profiles: **[containers/README.md](cont
 <details>
 <summary><strong>Local development</strong></summary>
 
-**Requirements:** [Bun](https://bun.sh) ≥ 1.4.4, Redis, Node.js 22.23.4 for production web builds (24.22.1 on Node 24, 26.12.1 on Node 26).
+**Requirements:** Node.js 26.14.0 (patched floor 26.12.1), pnpm 10.34.9, Redis.
 
 ```bash
 git clone https://github.com/lehuygiang28/vkara.git
 cd vkara
-bun install
+pnpm install
 ```
-
-Copy env files:
-
-- `apps/api/.env.example` → `apps/api/.env`
-- `apps/web/.env.example` → `apps/web/.env.local`
 
 Start Redis (example):
 
 ```bash
-docker run -d --name vkara-redis -p 6379:6379 redis:7-alpine \
-  redis-server --requirepass giang
+docker run -d --name vkara-redis -p 6379:6379 redis:7-alpine
 ```
 
-Run:
+Run the Vite client on port 5173 and the Node server on port 3000:
 
 ```bash
-bun run dev          # web :3000 + API :8000
-bun run dev:web
-bun run dev:api
+pnpm dev
 ```
 
 </details>
@@ -195,28 +179,23 @@ bun run dev:api
 <details>
 <summary><strong>Docker images</strong></summary>
 
-| Image                          | Port | Notes                                                |
-| ------------------------------ | ---- | ---------------------------------------------------- |
-| `lehuygiang28/vkara-aio`       | 3000 | Full stack (recommended)                             |
-| `lehuygiang28/vkara-web`       | 3000 | Frontend only                                        |
-| `lehuygiang28/vkara-api`       | 8000 | API only (bring your own Redis)                      |
-| `lehuygiang28/vkara-api-redis` | 8000 | API + Redis in one container; Redis is internal only |
+| Image                    | Port | Notes                                      |
+| ------------------------ | ---- | ------------------------------------------ |
+| `lehuygiang28/vkara`     | 3000 | Site, room socket, and search              |
 
-Compose profiles: `aio`, `web`, `api`, `bundle`, `whisper`. See [containers/README.md](containers/README.md).
+Redis is the compose service next to that image and is not published. See [containers/README.md](containers/README.md).
 
 </details>
 
 <details>
 <summary><strong>Tech stack</strong></summary>
 
-| Layer    | Stack                          |
-| -------- | ------------------------------ |
-| Frontend | Next.js 15, React 19, Tailwind |
-| Backend  | Bun, Elysia                    |
-| State    | Redis                          |
-| Repo     | Bun workspaces, Turborepo      |
-
-Optional voice search: [Whisper STT](containers/whisper-stt/README.md).
+| Layer    | Stack                                |
+| -------- | ------------------------------------ |
+| Frontend | Vite, React 19, Tailwind             |
+| Backend  | Node 26, Hono, WebSocket             |
+| State    | Redis                                |
+| Repo     | pnpm workspaces, Turborepo           |
 
 </details>
 
@@ -226,8 +205,8 @@ Optional voice search: [Whisper STT](containers/whisper-stt/README.md).
 ```text
 vkara/
 ├── apps/
-│   ├── web/                 frontend
-│   ├── api/                 backend
+│   ├── client/              Vite phone and TV UI
+│   ├── server/              Hono room process
 │   ├── tizen/               Samsung TV shell (WGT + TizenBrew)
 │   └── android-tv/          Android TV shell (Expo + EAS APK sideload)
 ├── packages/
@@ -236,12 +215,9 @@ vkara/
 │   ├── youtube/             YouTube types + utils
 │   ├── room/                room / WS server types
 │   ├── personalization/     browse ranking profile
-│   ├── redis/               Redis options factory
-│   └── cache-redis/         Redis cache helpers
+│   └── redis/               Redis options factory
 ├── containers/
-│   ├── aio/                 all-in-one Docker image
-│   ├── api-redis/           API + Redis bundle
-│   └── whisper-stt/         optional voice search
+│   └── vkara/               Node 26 image
 └── docker-compose.yml
 ```
 
@@ -251,9 +227,9 @@ Realtime message shapes live in `packages/validators` (zod); room/YouTube domain
 
 **Android TV packaging:** Expo + `react-native-tvos` shell in `apps/android-tv` builds a sideload **APK** via EAS (no Google Play for now; no local Gradle required). See [apps/android-tv/README.md](apps/android-tv/README.md) and [standalone TV deployment](docs/standalone-tv-deployment.md). Shell releases use tags `android-v*` (not Docker `v*` / `tizen-v*`).
 
-**Scripts:** `bun run dev` · `bun run test` · `bun run typecheck` · `bun run lint` · `bun run build` · `bun run build:tizen` · `bun run build:android-tv` · `bun run format`
+**Scripts:** `pnpm dev` · `pnpm test` · `pnpm typecheck` · `pnpm lint` · `pnpm build` · `pnpm build:tizen` · `pnpm build:android-tv` · `pnpm format`
 
-**Docs:** [Monorepo architecture](docs/monorepo-architecture.md) · [URL commands / agents](docs/agents/url-commands.md)
+**Docs:** [Self-host](containers/README.md) · [TV shells](docs/standalone-tv-deployment.md)
 
 </details>
 

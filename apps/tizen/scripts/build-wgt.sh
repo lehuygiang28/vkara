@@ -2,8 +2,8 @@
 # Package unsigned WGT from dist/stage/ (zip only — no URL bake here).
 #
 # Usage:
-#   bun run build:tizen:wgt          # stage + check + zip
-#   SKIP_STAGE=1 bun run build:tizen:wgt   # zip existing stage (build:all)
+#   pnpm run build:tizen:wgt          # stage + check + zip
+#   SKIP_STAGE=1 pnpm run build:tizen:wgt   # zip existing stage (build:all)
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

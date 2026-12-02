@@ -55,6 +55,7 @@ const env = {
 };
 
 const args = [
+    'dlx',
     'eas-cli',
     'build',
     '--platform',
@@ -66,11 +67,11 @@ const args = [
 ];
 
 console.log(`EAS profile env: ${JSON.stringify(patched.build[profileName].env)}`);
-console.log(`Running: bunx ${args.join(' ')} (cwd=${root})`);
+console.log(`Running: pnpm ${args.join(' ')} (cwd=${root})`);
 // eas-cli reads ./eas.json from cwd — temporarily replace then restore
 const liveEas = join(root, 'eas.json');
 const backup = readFileSync(liveEas, 'utf8');
 writeFileSync(liveEas, JSON.stringify(patched, null, 2));
-const result = spawnSync('bunx', args, { cwd: root, env, stdio: 'inherit' });
+const result = spawnSync('pnpm', args, { cwd: root, env, stdio: 'inherit' });
 writeFileSync(liveEas, backup);
 process.exit(result.status ?? 1);

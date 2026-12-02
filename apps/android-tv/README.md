@@ -5,7 +5,7 @@ Thin Expo TV app that hands off to the hosted `/tv` karaoke experience via WebVi
 | | |
 |--|--|
 | SDK | Expo **56** |
-| RN | `react-native-tvos@0.85.3-3` (pin exact; Bun cannot resolve `0.85-stable`) |
+| RN | `react-native-tvos@0.85.3-3` (pin exact) |
 | Package id | `app.vkara.tv` (frozen) |
 | Branding | `assets/icon.png` + `assets/tv-banner.png` (synced from web `icon-512`) |
 | Native SoT | CNG — **do not commit** `android/` / `ios/` |
@@ -22,13 +22,13 @@ Android Studio / local Gradle are **not** required for the happy path. See [Buil
 
 ```sh
 # official / default bake
-bun run check:bake
+pnpm run check:bake
 
 # self-host
-VKARA_TV_URL=https://your-host.example.com/tv bun run check:bake
+VKARA_TV_URL=https://your-host.example.com/tv pnpm run check:bake
 
 # LAN HTTP (not used by official CI)
-VKARA_TV_URL=http://192.168.1.10:3000/tv VKARA_ALLOW_CLEARTEXT=1 bun run check:bake
+VKARA_TV_URL=http://192.168.1.10:3000/tv VKARA_ALLOW_CLEARTEXT=1 pnpm run check:bake
 ```
 
 Committed `App.tsx` must not hardcode a production host — bake lands in `expo.extra.vkaraTvUrl`.
@@ -36,23 +36,23 @@ Committed `App.tsx` must not hardcode a production host — bake lands in `expo.
 ## Scripts
 
 ```sh
-bun run sync:assets          # icon + Leanback 320×180 banner
-bun run check:bake           # URL / package id / cleartext contracts
-bun run prebuild:tv          # EXPO_TV=1 expo prebuild --clean (local debug only)
-bun run build:eas production # EAS APK (needs EXPO_TOKEN + eas project)
-bun run package:release path/to.apk
+pnpm run sync:assets          # icon + Leanback 320×180 banner
+pnpm run check:bake           # URL / package id / cleartext contracts
+pnpm run prebuild:tv          # EXPO_TV=1 expo prebuild --clean (local debug only)
+pnpm run build:eas production # EAS APK (needs EXPO_TOKEN + eas project)
+pnpm run package:release path/to.apk
 ```
 
 Root:
 
 ```sh
-bun run check:android-tv
-bun run build:android-tv     # sync:assets + EAS production
+pnpm run check:android-tv
+pnpm run build:android-tv     # sync:assets + EAS production
 ```
 
 ## EAS setup (maintainers)
 
-1. `cd apps/android-tv && bunx eas-cli login && bunx eas init`
+1. `cd apps/android-tv && pnpm dlx eas-cli login && pnpm dlx eas init`
 2. Paste `projectId` into `app.config.js` → `extra.eas.projectId` (or set `EAS_PROJECT_ID`).
 3. Configure Android credentials for `app.vkara.tv` (`eas credentials`).
 4. Add GitHub secret `EXPO_TOKEN`.

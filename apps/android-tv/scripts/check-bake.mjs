@@ -60,10 +60,10 @@ if (appTsx.includes('vkara.vercel.app')) {
 }
 
 if (!existsSync(join(root, 'assets/tv-banner.png'))) {
-    fail('missing assets/tv-banner.png (run bun run sync:assets)');
+    fail('missing assets/tv-banner.png (run pnpm run sync:assets)');
 }
 if (!existsSync(join(root, 'assets/icon.png'))) {
-    fail('missing assets/icon.png (run bun run sync:assets)');
+    fail('missing assets/icon.png (run pnpm run sync:assets)');
 }
 
 console.log(

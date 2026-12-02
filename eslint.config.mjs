@@ -1,16 +1,5 @@
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-
 import js from '@eslint/js';
-import { FlatCompat } from '@eslint/eslintrc';
 import tseslint from 'typescript-eslint';
-
-const repoRoot = path.dirname(fileURLToPath(import.meta.url));
-const webRoot = path.join(repoRoot, 'apps/web');
-
-const compat = new FlatCompat({
-    baseDirectory: webRoot,
-});
 
 export const sharedLegacyImports = {
     paths: [
@@ -35,59 +24,18 @@ export const sharedLegacyImports = {
     ],
 };
 
-/** @param {string} [fileRoot] Path prefix for globs (`apps/web` from repo root, `` from apps/web). */
-export function createWebEslintConfigs(fileRoot = 'apps/web') {
-    const prefix = fileRoot ? `${fileRoot.replace(/\/$/, '')}/` : '';
-
-    return [
-        ...compat.extends('next/core-web-vitals', 'next/typescript').map((config) => ({
-            ...config,
-            files: [`${prefix}**/*.{ts,tsx}`],
-        })),
-        {
-            files: [`${prefix}next.config.ts`],
-            rules: {
-                '@typescript-eslint/no-require-imports': 'off',
-            },
-        },
-        {
-            files: [`${prefix}**/*.{ts,tsx}`],
-            rules: {
-                'no-restricted-imports': [
-                    'error',
-                    {
-                        ...sharedLegacyImports,
-                        patterns: [
-                            ...sharedLegacyImports.patterns,
-                            {
-                                group: ['../../api/**', '../api/**', '@/../api/**'],
-                                message:
-                                    'Do not import from apps/api. Move shared code to packages/*.',
-                            },
-                        ],
-                    },
-                ],
-            },
-        },
-    ];
-}
-
 export default tseslint.config(
     {
         ignores: [
             '**/node_modules/**',
-            '**/.next/**',
             '**/dist/**',
             '**/coverage/**',
             '**/.turbo/**',
-            '**/bun.lock',
             'openspec/**',
-            'apps/web/next-env.d.ts',
-            'apps/web/.next/**',
         ],
     },
     {
-        files: ['apps/api/**/*.ts', 'packages/**/*.ts'],
+        files: ['apps/server/**/*.ts', 'apps/client/**/*.{ts,tsx}', 'packages/**/*.ts'],
         extends: [js.configs.recommended, ...tseslint.configs.recommended],
         languageOptions: {
             ecmaVersion: 'latest',
@@ -136,5 +84,4 @@ export default tseslint.config(
             ],
         },
     },
-    ...createWebEslintConfigs('apps/web'),
 );

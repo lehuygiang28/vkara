@@ -34,10 +34,10 @@ Committed `src/js/main.js` uses placeholder `__VKARA_TV_URL__` — **no host in 
 
 ```sh
 # official / default bake (uses vkara.defaultTvUrl)
-bun run build:tizen
+pnpm run build:tizen
 
 # self-host / fork
-VKARA_TV_URL=https://your-host.example.com/tv bun run build:tizen
+VKARA_TV_URL=https://your-host.example.com/tv pnpm run build:tizen
 ```
 
 Change the fallback for all default builds by editing `vkara.defaultTvUrl` in
@@ -47,17 +47,16 @@ Change the fallback for all default builds by editing `vkara.defaultTvUrl` in
 ## Web TV runtime dependency
 
 The shell only launches `/tv`. Hosted-app Chrome 76 downlevel / polyfills /
-`Cache-Control: no-store` live in `apps/web` (see OpenSpec `tv-chrome76-runtime`
-and [#6](https://github.com/lehuygiang28/vkara/issues/6)).
+`Cache-Control: no-store` live in `apps/client` and the Node server.
 
 ## Build
 
 Requirements: `bash`, `zip`, `python3`, `npm`.
 
 ```sh
-bun run build:tizen                 # stage once → WGT + TizenBrew
-bun run build:tizen:wgt             # unsigned dist/vKara.wgt
-bun run build:tizen:tizenbrew       # dist/tizenbrew + vkara-tv-<ver>.tgz
+pnpm run build:tizen                 # stage once → WGT + TizenBrew
+pnpm run build:tizen:wgt             # unsigned dist/vKara.wgt
+pnpm run build:tizen:tizenbrew       # dist/tizenbrew + vkara-tv-<ver>.tgz
 ```
 
 ### Pipeline (stage mutates once; adapters only package)
@@ -83,7 +82,7 @@ src/  ──stage-shell.sh──►  dist/stage/  ──check-stage.sh──► 
 | `scripts/build-all.sh` | Orchestrate stage → check → both adapters |
 
 Version SoT: `package.json` `"version"`. WGT ids: `VkaraApp01` / `VkaraApp01.vkara`.
-Icon: `src/icon.png` (= `apps/web/public/icons/icon-512.png`).
+Icon: `src/icon.png` (= `apps/client/public/icons/icon-512.png`).
 
 ## Sideload WGT
 

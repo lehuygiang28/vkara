@@ -1,14 +1,14 @@
 /**
- * Re-runnable proof that the Bun and Node image tags pinned by the Dockerfiles
- * are the patched releases, read from the registry image config (not from the
- * Dockerfile text alone).
+ * Re-runnable proof that the Node image tag pinned by the Dockerfile is the
+ * patched release, read from the registry image config.
  *
- *   bun scripts/prove-container-runtimes.mjs
+ *   node --experimental-strip-types scripts/prove-container-runtimes.mjs
  *
  * Exits non-zero when a pin is below the floor or the published image config
  * does not advertise that same release.
  */
 import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -31,7 +31,7 @@ const ACCEPT = [
 ].join(', ');
 
 function readDockerfile(relativePath) {
-    return Bun.file(path.join(repoRoot, relativePath)).text();
+    return readFileSync(path.join(repoRoot, relativePath), 'utf8');
 }
 
 async function registryToken(repository) {
@@ -107,7 +107,7 @@ async function imageVersion(repository, tag) {
 async function collectPins() {
     const pins = [];
     for (const file of listDockerfiles(repoRoot)) {
-        const source = await readDockerfile(file);
+        const source = readDockerfile(file);
         for (const pin of pinsFromDockerfile(file, source)) {
             pins.push(pin);
         }
@@ -171,11 +171,7 @@ for (const pin of pins) {
     if (!matches) failures.push(`${key} advertises ${live.version}, expected ${expected}`);
 }
 
-const previousTags = [
-    ['oven/bun', '1.3.13'],
-    ['oven/bun', '1.3.13-alpine'],
-    ['library/node', '22-alpine'],
-];
+const previousTags = [['library/node', '22-alpine']];
 for (const [repository, tag] of previousTags) {
     const live = await imageVersion(repository, tag);
     console.log(
@@ -202,12 +198,9 @@ if (!runtime) {
             failures.push(`${pin.image}:${pin.tag} has no release version to run`);
             continue;
         }
-        const image =
-            pin.image === 'bun'
-                ? `docker.io/oven/bun:${pin.tag}`
-                : `docker.io/library/node:${pin.tag}`;
-        const args = pin.image === 'bun' ? ['bun', '--version'] : ['node', '-p', 'process.version'];
-        const expectedOutput = pin.image === 'bun' ? pin.version : `v${pin.version}`;
+        const image = `docker.io/library/node:${pin.tag}`;
+        const args = ['node', '-p', 'process.version'];
+        const expectedOutput = `v${pin.version}`;
         const result = run(runtime, ['run', '--rm', image, ...args]);
         const stdout = result.stdout.split('\n').at(-1) ?? '';
         console.log(result.ok ? `ran ${image} -> ${stdout}` : `FAILED ${image}: ${result.stderr}`);
@@ -218,32 +211,6 @@ if (!runtime) {
         }
     }
 
-    const compileScript =
-        'printf "%s\\n" "console.log(Bun.version)" > /tmp/v.ts && bun build /tmp/v.ts --compile --target bun --outfile /tmp/v && /tmp/v';
-    for (const pin of uniquePins) {
-        if (pin.image !== 'bun' || !pin.version) continue;
-        const image = `docker.io/oven/bun:${pin.tag}`;
-        const result = run(runtime, [
-            'run',
-            '--rm',
-            '--entrypoint',
-            'sh',
-            image,
-            '-c',
-            compileScript,
-        ]);
-        const embedded = result.stdout.split('\n').at(-1) ?? '';
-        console.log(
-            result.ok
-                ? `compile ${image} embeds ${embedded}`
-                : `FAILED compile ${image}: ${result.stderr}`,
-        );
-        if (!result.ok || embedded !== pin.version) {
-            failures.push(
-                `${image} compiled binary embedded ${embedded || result.stderr}, expected ${pin.version}`,
-            );
-        }
-    }
 }
 
 if (failures.length > 0) {

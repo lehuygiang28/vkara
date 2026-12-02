@@ -66,16 +66,20 @@ describe('runtime version floor', () => {
         ]);
     });
 
-    it('reports a below-floor pin from a fixture tree', () => {
+    it('reports a Bun image and a below-floor Node pin from a fixture tree', () => {
         const root = mkdtempSync(path.join(tmpdir(), 'vkara-floor-'));
         try {
-            writeFloorFixture(root, { bunImage: 'oven/bun:1.3.13' });
+            writeFloorFixture(root, { nodeImage: 'node:26.12.0-bookworm-slim', includeBun: true });
             const violations = collectFloorViolations(root);
             expect(violations).toEqual(
                 expect.arrayContaining([
                     {
-                        file: 'apps/api/Dockerfile',
-                        detail: 'bun tag 1.3.13: 1.3.13 is below the patched Bun floor 1.4.4',
+                        file: 'containers/vkara/Dockerfile',
+                        detail: 'node tag 26.12.0-bookworm-slim: 26.12.0 is below the patched Node floor 26.12.1',
+                    },
+                    {
+                        file: 'containers/old/Dockerfile',
+                        detail: 'v1 does not ship a Bun image',
                     },
                 ]),
             );
@@ -84,20 +88,20 @@ describe('runtime version floor', () => {
         }
     });
 
-    it('accepts a fixture tree pinned to the patched floors', () => {
+    it('accepts a fixture tree pinned to Node 26 and pnpm', () => {
         const root = mkdtempSync(path.join(tmpdir(), 'vkara-floor-'));
         try {
-            writeFloorFixture(root, { bunImage: 'oven/bun:1.4.4' });
+            writeFloorFixture(root, { nodeImage: 'node:26.14.0-bookworm-slim' });
             expect(collectFloorViolations(root)).toEqual([]);
         } finally {
             rmSync(root, { recursive: true, force: true });
         }
     });
 
-    it('requires every setup-bun step and a full setup-node release', () => {
+    it('rejects Bun CI and a floating setup-node release', () => {
         const root = mkdtempSync(path.join(tmpdir(), 'vkara-floor-'));
         try {
-            writeFloorFixture(root, { bunImage: 'oven/bun:1.4.4' });
+            writeFloorFixture(root, { nodeImage: 'node:26.14.0-bookworm-slim' });
             writeFileSync(
                 path.join(root, '.github/workflows/ci.yml'),
                 [
@@ -107,10 +111,9 @@ describe('runtime version floor', () => {
                     '      - uses: oven-sh/setup-bun@v2',
                     '        with:',
                     '          bun-version: 1.4.4',
-                    '      - uses: oven-sh/setup-bun@v2',
                     '      - uses: actions/setup-node@v7',
                     '        with:',
-                    "          node-version: '24'",
+                    "          node-version: '26'",
                     '',
                 ].join('\n'),
             );
@@ -120,11 +123,11 @@ describe('runtime version floor', () => {
             expect(violations).toEqual([
                 {
                     file: '.github/workflows/ci.yml',
-                    detail: 'setup-bun has no bun-version pin',
+                    detail: 'v1 CI does not install Bun',
                 },
                 {
                     file: '.github/workflows/ci.yml',
-                    detail: expect.stringContaining('node-version 24:'),
+                    detail: expect.stringContaining('node-version 26:'),
                 },
             ]);
         } finally {
@@ -137,40 +140,33 @@ describe('runtime version floor', () => {
     });
 });
 
-function writeFloorFixture(root: string, options: { bunImage: string }): void {
+function writeFloorFixture(
+    root: string,
+    options: { nodeImage: string; includeBun?: boolean },
+): void {
     const write = (relativePath: string, contents: string) => {
         const full = path.join(root, relativePath);
         mkdirSync(path.dirname(full), { recursive: true });
         writeFileSync(full, contents);
     };
-    write(
-        'apps/api/Dockerfile',
-        `FROM ${options.bunImage} AS build\nFROM gcr.io/distroless/base AS production\n`,
-    );
-    write(
-        'apps/web/Dockerfile',
-        'FROM oven/bun:1.4.4 AS build\nFROM node:22.23.4-alpine AS production\n',
-    );
-    write('containers/aio/Dockerfile', 'FROM oven/bun:1.4.4-alpine AS base\n');
-    write('containers/api-redis/Dockerfile', 'FROM oven/bun:1.4.4-alpine AS build\n');
-    write('package.json', JSON.stringify({ packageManager: 'bun@1.4.4' }));
+    write('containers/vkara/Dockerfile', `FROM ${options.nodeImage}\n`);
+    if (options.includeBun) {
+        write('containers/old/Dockerfile', 'FROM oven/bun:1.4.4-alpine AS base\n');
+    }
+    write('package.json', JSON.stringify({ packageManager: 'pnpm@10.34.9' }));
     write(
         '.github/workflows/ci.yml',
         [
             'jobs:',
             '  ci:',
             '    steps:',
-            '      - uses: oven-sh/setup-bun@v2',
+            '      - uses: actions/setup-node@v5',
             '        with:',
-            '          bun-version: 1.4.4',
-            '      - uses: actions/setup-node@v7',
-            '        with:',
-            "          node-version: '24.22.1'",
+            "          node-version: '26.14.0'",
             '',
         ].join('\n'),
     );
-    const requirements =
-        '**Requirements:** [Bun](https://bun.sh) ≥ 1.4.4, Redis, Node.js 22.23.4 for production web builds (24.22.1 on Node 24, 26.12.1 on Node 26).\n';
+    const requirements = 'Node.js 26.14.0. The patched Node floor is 26.12.1.\n';
     write('README.md', requirements);
     write('docs/vi/README.md', requirements);
 }

@@ -11,7 +11,7 @@
 
 ## Verification
 
-- [ ] `bun run test`
-- [ ] `bun run typecheck`
-- [ ] `bun run lint`
-- [ ] `bun run build`
+- [ ] `pnpm test`
+- [ ] `pnpm typecheck`
+- [ ] `pnpm lint`
+- [ ] `pnpm build`

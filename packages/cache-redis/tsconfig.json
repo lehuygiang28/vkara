@@ -1,4 +1,0 @@
-{
-    "extends": "../../tooling/typescript/library.json",
-    "include": ["src", "tests"]
-}

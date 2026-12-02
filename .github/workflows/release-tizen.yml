@@ -16,27 +16,27 @@ jobs:
             - name: Checkout
               uses: actions/checkout@v7
 
-            - name: Setup Bun
-              uses: oven-sh/setup-bun@v2
+            - name: Setup pnpm
+              uses: pnpm/action-setup@v4
               with:
-                  bun-version: 1.4.4
+                  version: 10.34.9
 
-            - name: Setup Node (npm publish + provenance)
-              uses: actions/setup-node@v7
+            - name: Setup Node
+              uses: actions/setup-node@v5
               with:
-                  node-version: '24.22.1'
+                  node-version: 26.14.0
                   registry-url: 'https://registry.npmjs.org'
-                  package-manager-cache: false
+                  cache: pnpm
 
             - name: Install zip
               run: sudo apt-get update && sudo apt-get install -y zip
 
             - name: Install dependencies
-              run: bun install --frozen-lockfile
+              run: pnpm install --frozen-lockfile
 
             # Leave VKARA_TV_URL unset — bake package.json vkara.defaultTvUrl for official releases.
             - name: Build WGT + TizenBrew pack
-              run: bun run build:tizen
+              run: pnpm run build:tizen
 
             - name: Gate tag semver, baked default URL, no placeholder
               run: |

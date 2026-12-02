@@ -15,20 +15,26 @@ jobs:
             - name: Checkout
               uses: actions/checkout@v7
 
-            - name: Setup Bun
-              uses: oven-sh/setup-bun@v2
+            - name: Setup pnpm
+              uses: pnpm/action-setup@v4
               with:
-                  bun-version: 1.4.4
+                  version: 10.34.9
+
+            - name: Setup Node
+              uses: actions/setup-node@v5
+              with:
+                  node-version: 26.14.0
+                  cache: pnpm
 
             - name: Install dependencies
-              run: bun install --frozen-lockfile
+              run: pnpm install --frozen-lockfile
 
             - name: Sync Leanback assets
-              run: bun run --cwd apps/android-tv sync:assets
+              run: pnpm --filter @vkara/android-tv sync:assets
 
             # Leave VKARA_TV_URL unset — bake package.json vkara.defaultTvUrl for official releases.
             - name: Contract checks (default URL)
-              run: bun run check:android-tv
+              run: pnpm run check:android-tv
 
             - name: Gate tag semver
               run: |
@@ -47,7 +53,7 @@ jobs:
               env:
                   EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
                   EXPO_TV: '1'
-              run: bunx eas-cli build --platform android --profile production --non-interactive --wait --json > /tmp/eas-build.json
+              run: pnpm dlx eas-cli build --platform android --profile production --non-interactive --wait --json > /tmp/eas-build.json
 
             - name: Download APK + package release assets
               working-directory: apps/android-tv

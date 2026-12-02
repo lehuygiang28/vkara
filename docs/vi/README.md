@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="../../apps/web/public/icons/vkara-icon.svg" alt="logo vkara" width="72" height="72" />
+  <img src="../../apps/client/public/icons/vkara-icon.svg" alt="logo vkara" width="72" height="72" />
 </p>
 
 <h1 align="center">vkara</h1>
@@ -137,27 +137,15 @@ Khiếu nại bản quyền, yêu cầu gỡ bỏ và hỗ trợ: [lehuygiang28@
 
 <h2 id="tu-chay-vkara">Tự chạy vkara</h2>
 
-Cách đơn giản nhất là dùng image **all-in-one** (`vkara-aio`). Image này chạy cả web app và backend trên **cổng 3000**, với cấu hình mặc định đã chuẩn bị sẵn.
+Một file Docker Compose chạy site và socket phòng trên **cổng 3000**. Redis ở trong mạng compose, không publish ra ngoài.
 
 ```bash
-cp containers/aio/.env.example containers/aio/.env
-docker compose --profile aio up --build
+docker compose up --build
 ```
 
-Sau đó mở:
+Sau đó mở http://localhost:3000
 
-```text
-http://localhost:3000
-```
-
-Hoặc dùng image có sẵn trên Docker Hub:
-
-```bash
-docker pull lehuygiang28/vkara-aio:latest
-docker run --rm -p 3000:3000 lehuygiang28/vkara-aio:latest
-```
-
-Nếu muốn tách web/API, cấu hình production, hoặc dùng các profile khác, xem thêm tại **[containers/README.md](../../containers/README.md)**.
+Chi tiết tại **[containers/README.md](../../containers/README.md)**.
 
 ---
 
@@ -166,32 +154,24 @@ Nếu muốn tách web/API, cấu hình production, hoặc dùng các profile kh
 <details>
 <summary><strong>Chạy local</strong></summary>
 
-**Yêu cầu:** [Bun](https://bun.sh) ≥ 1.4.4, Redis, Node.js 22.23.4 nếu cần build web production (24.22.1 trên Node 24, 26.12.1 trên Node 26).
+**Yêu cầu:** Node.js 26.14.0 (mức vá 26.12.1), pnpm 10.34.9, Redis.
 
 ```bash
 git clone https://github.com/lehuygiang28/vkara.git
 cd vkara
-bun install
+pnpm install
 ```
-
-Copy file môi trường:
-
-- `apps/api/.env.example` → `apps/api/.env`
-- `apps/web/.env.example` → `apps/web/.env.local`
 
 Chạy Redis, ví dụ:
 
 ```bash
-docker run -d --name vkara-redis -p 6379:6379 redis:7-alpine \
-  redis-server --requirepass giang
+docker run -d --name vkara-redis -p 6379:6379 redis:7-alpine
 ```
 
-Chạy môi trường dev:
+Client Vite ở cổng 5173, server Node ở cổng 3000:
 
 ```bash
-bun run dev          # web :3000 + API :8000
-bun run dev:web
-bun run dev:api
+pnpm dev
 ```
 
 </details>
@@ -201,14 +181,9 @@ bun run dev:api
 
 | Image | Port | Ghi chú |
 |-------|------|---------|
-| `lehuygiang28/vkara-aio` | 3000 | Chạy cả web và backend, khuyến nghị dùng thử trước |
-| `lehuygiang28/vkara-web` | 3000 | Chỉ frontend |
-| `lehuygiang28/vkara-api` | 8000 | Chỉ API, cần tự chuẩn bị Redis |
-| `lehuygiang28/vkara-api-redis` | 8000 | API + Redis trong cùng container; Redis không publish ra ngoài |
+| `lehuygiang28/vkara` | 3000 | Site, socket phòng, và tìm kiếm |
 
-Compose profiles: `aio`, `web`, `api`, `bundle`, `whisper`.
-
-Chi tiết xem tại [containers/README.md](../../containers/README.md).
+Redis là service cạnh image đó và không được publish. Chi tiết tại [containers/README.md](../../containers/README.md).
 
 </details>
 
@@ -217,12 +192,10 @@ Chi tiết xem tại [containers/README.md](../../containers/README.md).
 
 | Layer | Stack |
 |-------|-------|
-| Frontend | Next.js 15, React 19, Tailwind |
-| Backend | Bun, Elysia |
+| Frontend | Vite, React 19, Tailwind |
+| Backend | Node 26, Hono, WebSocket |
 | State | Redis |
-| Repo | Bun workspaces, Turborepo |
-
-Tìm kiếm bằng giọng nói, nếu cần: [Whisper STT](../../containers/whisper-stt/README.md).
+| Repo | pnpm workspaces, Turborepo |
 
 </details>
 
@@ -232,8 +205,8 @@ Tìm kiếm bằng giọng nói, nếu cần: [Whisper STT](../../containers/whi
 ```text
 vkara/
 ├── apps/
-│   ├── web/                 frontend
-│   ├── api/                 backend
+│   ├── client/              giao diện Vite cho điện thoại và TV
+│   ├── server/              process Hono
 │   ├── tizen/               shell Samsung TV (WGT + TizenBrew)
 │   └── android-tv/          shell Android TV (Expo + EAS APK sideload)
 ├── packages/
@@ -241,9 +214,7 @@ vkara/
 │   ├── youtube/             YouTube types + utils
 │   └── room/                room / realtime server types
 ├── containers/
-│   ├── aio/                 all-in-one Docker image
-│   ├── api-redis/           API + Redis bundle
-│   └── whisper-stt/         optional voice search
+│   └── vkara/               image Node 26
 └── docker-compose.yml
 ```
 
@@ -253,9 +224,9 @@ Contract realtime nằm trong `packages/validators` (zod). Khi đổi message WS
 
 **Android TV:** xem [apps/android-tv/README.md](../../apps/android-tv/README.md). Sideload APK qua EAS; release dùng tag `android-v*` (không Play Store trong giai đoạn này; không cần Gradle local).
 
-**Scripts:** `bun run dev` · `bun run build` · `bun run build:tizen` · `bun run build:android-tv` · `bun run format`
+**Scripts:** `pnpm dev` · `pnpm test` · `pnpm typecheck` · `pnpm build` · `pnpm build:tizen` · `pnpm build:android-tv` · `pnpm format`
 
-**Docs:** [Monorepo architecture](../monorepo-architecture.md) bằng tiếng Anh.
+**Docs:** [Self-host](../../containers/README.md) · [TV shells](../standalone-tv-deployment.md)
 
 </details>
 

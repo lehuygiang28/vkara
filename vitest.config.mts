@@ -17,39 +17,6 @@ export default defineConfig({
             },
             {
                 test: {
-                    name: '@vkara/api',
-                    root: path.join(repoRoot, 'apps/api'),
-                    include: ['tests/**/*.test.ts'],
-                    environment: 'node',
-                },
-                resolve: {
-                    alias: [
-                        {
-                            find: '@/redis',
-                            replacement: path.join(repoRoot, 'apps/api/tests/mocks/redis.ts'),
-                        },
-                        {
-                            find: '@',
-                            replacement: path.join(repoRoot, 'apps/api/src'),
-                        },
-                    ],
-                },
-            },
-            {
-                test: {
-                    name: '@vkara/web',
-                    root: path.join(repoRoot, 'apps/web'),
-                    include: ['tests/**/*.test.ts'],
-                    environment: 'node',
-                },
-                resolve: {
-                    alias: {
-                        '@': path.join(repoRoot, 'apps/web/src'),
-                    },
-                },
-            },
-            {
-                test: {
                     name: '@vkara/youtube',
                     root: path.join(repoRoot, 'packages/youtube'),
                     include: ['tests/**/*.test.ts'],
@@ -107,14 +74,6 @@ export default defineConfig({
                 test: {
                     name: '@vkara/env',
                     root: path.join(repoRoot, 'packages/env'),
-                    include: ['tests/**/*.test.ts'],
-                    environment: 'node',
-                },
-            },
-            {
-                test: {
-                    name: '@vkara/cache-redis',
-                    root: path.join(repoRoot, 'packages/cache-redis'),
                     include: ['tests/**/*.test.ts'],
                     environment: 'node',
                 },

@@ -2,15 +2,11 @@
     "$schema": "https://turborepo.com/schema.json",
     "globalEnv": [
         "NODE_ENV",
-        "VKARA_AIO",
-        "NEXT_PUBLIC_API_URL",
-        "NEXT_PUBLIC_TIKTOK_API_URL",
-        "NEXT_PUBLIC_WS_URL",
-        "NEXT_PUBLIC_APP_URL",
-        "NEXT_PUBLIC_GOOGLE_ANALYTICS_ID",
-        "NEXT_PUBLIC_CLOUDFLARE_WEB_ANALYTICS_TOKEN",
-        "WHISPER_URL",
-        "HF_TOKEN",
+        "PORT",
+        "REDIS_HOST",
+        "REDIS_PORT",
+        "REDIS_PASSWORD",
+        "PUBLIC_ORIGIN",
         "VKARA_TV_URL",
         "VKARA_ALLOW_CLEARTEXT",
         "EXPO_TOKEN",
@@ -20,7 +16,7 @@
     "tasks": {
         "build": {
             "dependsOn": ["^build"],
-            "outputs": [".next/**", "dist/**", "!.next/cache/**"]
+            "outputs": ["dist/**"]
         },
         "lint": {
             "dependsOn": ["^lint"],

@@ -1,12 +1,7 @@
 .git
-.github
-.turbo
 node_modules
 **/node_modules
-**/.next
-**/dist
-**/.env
-**/.env.*
-*.log
-**/*.md
-!apps/web/public/**
+**/.turbo
+apps/client/dist
+coverage
+.audit

@@ -30,28 +30,28 @@ jobs:
             - name: Checkout
               uses: actions/checkout@v7
 
-            - name: Setup Bun
-              uses: oven-sh/setup-bun@v2
+            - name: Setup pnpm
+              uses: pnpm/action-setup@v4
               with:
-                  bun-version: 1.4.4
+                  version: 10.34.9
 
-            - name: Setup Node (npm pack)
-              uses: actions/setup-node@v7
+            - name: Setup Node
+              uses: actions/setup-node@v5
               with:
-                  node-version: '24.22.1'
-                  package-manager-cache: false
+                  node-version: 26.14.0
+                  cache: pnpm
 
             - name: Install zip
               run: sudo apt-get update && sudo apt-get install -y zip
 
             - name: Install dependencies
-              run: bun install --frozen-lockfile
+              run: pnpm install --frozen-lockfile
 
             - name: Build with default URL (vkara.defaultTvUrl)
-              run: bun run build:tizen
+              run: pnpm run build:tizen
 
             - name: Contract checks (default stage)
-              run: bun run --cwd apps/tizen check:stage
+              run: pnpm --filter @vkara/tizen check:stage
 
             - name: Assert source keeps placeholder
               run: grep -q '__VKARA_TV_URL__' apps/tizen/src/js/main.js
@@ -86,8 +86,8 @@ jobs:
             - name: Override bake smoke
               run: |
                   set -euo pipefail
-                  VKARA_TV_URL='https://example.com/tv' bun run --cwd apps/tizen stage
-                  VKARA_TV_URL='https://example.com/tv' bun run --cwd apps/tizen check:stage
+                  VKARA_TV_URL='https://example.com/tv' pnpm --filter @vkara/tizen stage
+                  VKARA_TV_URL='https://example.com/tv' pnpm --filter @vkara/tizen check:stage
                   python3 - <<'PY'
                   import json, re
                   text = open("apps/tizen/dist/stage/js/main.js", encoding="utf-8").read()
@@ -100,7 +100,7 @@ jobs:
                   PY
 
             - name: Rebuild default artifacts for upload
-              run: bun run build:tizen
+              run: pnpm run build:tizen
 
             - name: Upload packaging artifacts
               uses: actions/upload-artifact@v7

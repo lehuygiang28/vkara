@@ -37,7 +37,7 @@ export const tvRoomRestoreSchema = z.object({
 /**
  * Display-name schema shared between create/join/rejoin/setDisplayName.
  * Trim whitespace then cap length; `optional()` only for join/create messages.
- * The runtime guard in apps/api/src/modules/room/room-service.ts drops empty results
+ * The room actor drops empty results
  * (so a whitespace-only `displayName` is treated as "use the auto-generated fallback").
  */
 export const displayNameSchema = z.string().trim().max(40);

@@ -2,8 +2,8 @@
 # Package TizenBrew app module from dist/stage/ (no URL bake here).
 #
 # Usage:
-#   bun run build:tizen:tizenbrew
-#   SKIP_STAGE=1 bun run build:tizen:tizenbrew
+#   pnpm run build:tizen:tizenbrew
+#   SKIP_STAGE=1 pnpm run build:tizen:tizenbrew
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
