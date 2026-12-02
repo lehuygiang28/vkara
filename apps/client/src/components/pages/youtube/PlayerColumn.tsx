@@ -9,6 +9,8 @@ import { getVideoThumbnailSrcSet, getVideoThumbnailUrl } from '@vkara/tiktok';
 import { useYouTubeStore } from '@/store/youtubeStore';
 import { DEFAULT_CAPTION_LANGUAGE } from '@vkara/youtube';
 import { needsPlaybackSeekCorrection, pendingAutoPlayCandidate } from '@vkara/room';
+import { getOrCreateDeviceId } from '@/lib/device-id';
+import { actorMayControlPlayback } from '@/lib/playback-authority';
 import { useCurrentLocale, useScopedI18n } from '@/locales/client';
 import { NEXT_VIDEO_COUNTDOWN_SECONDS, useCountdownStore } from '@/store/countdownTimersStore';
 import { useWebSocket } from '@/providers/websocket-provider';
@@ -320,7 +322,12 @@ function PlayerColumnInner({
     const onPlayerStateChange = (event: YT.PlayerEvent) => {
         const playerState = event.target.getPlayerState();
 
-        if (effectiveLayoutMode !== 'remote' && roomId && !shouldSuppressPlaybackBroadcast()) {
+        if (
+            effectiveLayoutMode !== 'remote' &&
+            roomId &&
+            !shouldSuppressPlaybackBroadcast() &&
+            actorMayControlPlayback(useYouTubeStore.getState().room, getOrCreateDeviceId())
+        ) {
             const serverPlaying = useYouTubeStore.getState().room?.isPlaying ?? false;
 
             if (isYoutubePlaybackIntentState(playerState)) {
@@ -377,6 +384,9 @@ function PlayerColumnInner({
         if (skippedUnplayableRef.current === currentVideoId) {
             return;
         }
+        if (!actorMayControlPlayback(useYouTubeStore.getState().room, getOrCreateDeviceId())) {
+            return;
+        }
         skippedUnplayableRef.current = currentVideoId;
 
         ensureConnectedAndSend({ type: 'skipUnplayableVideo', videoId: currentVideoId });
@@ -394,11 +404,14 @@ function PlayerColumnInner({
 
         endedForVideoIdRef.current = null;
 
-        if (currentRoom) {
-            ensureConnectedAndSend({ type: 'videoFinished', videoId: endedForId });
-        } else {
+        if (!currentRoom) {
             nextVideo();
+            return;
         }
+        if (!actorMayControlPlayback(currentRoom, getOrCreateDeviceId())) {
+            return;
+        }
+        ensureConnectedAndSend({ type: 'videoFinished', videoId: endedForId });
     }, [cancelCountdown, ensureConnectedAndSend, nextVideo]);
 
     const handleEmbedEnded = useCallback(() => {

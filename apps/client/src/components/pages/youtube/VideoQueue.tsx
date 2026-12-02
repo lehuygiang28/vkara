@@ -12,6 +12,8 @@ import { TooltipButton } from '@/components/tooltip-button';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { ensureConnectedAndSend } from '@/lib/ensure-ws-send';
+import { getOrCreateDeviceId } from '@/lib/device-id';
+import { actorMayControlPlayback } from '@/lib/playback-authority';
 import { isTikTokProviderActive } from '@/lib/video-provider';
 import { useCuratedStore } from '@/store/curatedStore';
 import { VideoList, type VideoListActionHelpers } from './VideoList';
@@ -35,38 +37,43 @@ export function VideoQueue() {
     const cabinetSaveAction = useCabinetSaveAction();
     const setImportPlaylistPanelOpen = useCuratedStore((state) => state.setImportPlaylistPanelOpen);
     const hideYoutubeOnlyActions = isTikTokProviderActive();
+    const canControl = actorMayControlPlayback(room, getOrCreateDeviceId());
 
     const renderActions = useCallback(
         (video: YouTubeVideo, { closeMenu }: VideoListActionHelpers) => (
             <VideoListActionBar
                 actions={[
-                    {
-                        id: 'priority',
-                        label: t('moveToTop'),
-                        buttonText: t('moveToTopShort'),
-                        icon: <MoveUp />,
-                        tone: 'priority',
-                        onClick: () => {
-                            closeMenu();
-                            handleMoveVideoToTop(video);
-                        },
-                    },
-                    {
-                        id: 'remove',
-                        label: t('remove'),
-                        buttonText: t('remove'),
-                        icon: <Trash2 />,
-                        tone: 'destructive',
-                        onClick: () => {
-                            closeMenu();
-                            handleRemoveVideoFromQueue(video);
-                        },
-                    },
+                    ...(canControl
+                        ? [
+                              {
+                                  id: 'priority',
+                                  label: t('moveToTop'),
+                                  buttonText: t('moveToTopShort'),
+                                  icon: <MoveUp />,
+                                  tone: 'priority' as const,
+                                  onClick: () => {
+                                      closeMenu();
+                                      handleMoveVideoToTop(video);
+                                  },
+                              },
+                              {
+                                  id: 'remove',
+                                  label: t('remove'),
+                                  buttonText: t('remove'),
+                                  icon: <Trash2 />,
+                                  tone: 'destructive' as const,
+                                  onClick: () => {
+                                      closeMenu();
+                                      handleRemoveVideoFromQueue(video);
+                                  },
+                              },
+                          ]
+                        : []),
                     cabinetSaveAction(video, { closeMenu }),
                 ]}
             />
         ),
-        [t, handleMoveVideoToTop, handleRemoveVideoFromQueue, cabinetSaveAction],
+        [t, canControl, handleMoveVideoToTop, handleRemoveVideoFromQueue, cabinetSaveAction],
     );
 
     return (
@@ -82,7 +89,7 @@ export function VideoQueue() {
                                 onConfirm={() => setImportPlaylistPanelOpen(true)}
                             />
                         ) : null}
-                        {(room?.videoQueue?.length || 0) > 2 ? (
+                        {(room?.videoQueue?.length || 0) > 2 && canControl ? (
                             <TooltipButton
                                 tooltipContent={t('shuffle')}
                                 buttonText={t('shuffle')}
@@ -93,7 +100,7 @@ export function VideoQueue() {
                     </>
                 }
                 trailing={
-                    (room?.videoQueue?.length || 0) > 0 ? (
+                    (room?.videoQueue?.length || 0) > 0 && canControl ? (
                         <TooltipButton
                             tooltipContent={t('clearQueue')}
                             buttonText={t('clearQueue')}
@@ -106,7 +113,7 @@ export function VideoQueue() {
                     ) : null
                 }
             />
-            {room ? (
+            {room && canControl ? (
                 <div className="flex shrink-0 items-center justify-between gap-3 border-b px-page-gutter py-2.5">
                     <div className="min-w-0 space-y-1">
                         <Label htmlFor="auto-play-next">{t('autoPlayNext')}</Label>

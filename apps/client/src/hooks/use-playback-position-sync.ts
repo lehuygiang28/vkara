@@ -3,6 +3,8 @@ import { useCallback, useEffect, useRef } from 'react';
 import { useYouTubeStore } from '@/store/youtubeStore';
 import { useEffectiveLayoutMode } from '@/hooks/use-viewport-layout';
 import { ensureConnectedAndSend } from '@/lib/ensure-ws-send';
+import { getOrCreateDeviceId } from '@/lib/device-id';
+import { actorMayControlPlayback } from '@/lib/playback-authority';
 import { readPlaybackPositionSeconds } from '@/lib/active-playback';
 import { shouldSuppressPlaybackBroadcast } from '@/lib/youtube-playback-sync';
 import {
@@ -46,6 +48,9 @@ export function usePlaybackPositionSync(): void {
 
     const sendSync = useCallback(
         (seconds: number, force = false) => {
+            if (!actorMayControlPlayback(useYouTubeStore.getState().room, getOrCreateDeviceId())) {
+                return;
+            }
             if (!roomId || !isRoomSessionReady || !playingNowId) return;
             if (shouldSuppressPlaybackBroadcast()) return;
 

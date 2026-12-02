@@ -8,6 +8,8 @@ import {
     isTikTokPlayerReady,
 } from '@/lib/tiktok-playback-sync';
 import { markServerPlaybackCommand } from '@/lib/youtube-playback-sync';
+import { getOrCreateDeviceId } from '@/lib/device-id';
+import { actorMayControlPlayback } from '@/lib/playback-authority';
 import { useYouTubeStore } from '@/store/youtubeStore';
 
 /** Wait for iframe to settle after rapid tab hide/show before play+seek. */
@@ -65,6 +67,9 @@ export function broadcastTikTokPauseToRoom({
 }): number {
     const room = useYouTubeStore.getState().room;
     const seconds = anchorSeconds ?? captureTikTokPausePosition();
+    if (!actorMayControlPlayback(room, getOrCreateDeviceId())) {
+        return seconds;
+    }
 
     if (resumeWhenVisible) {
         markBackgroundResume(videoId);
@@ -125,6 +130,9 @@ function performTikTokVisibilityResume({
     ensureConnectedAndSend: (message: RawClientMessage) => void;
 }): void {
     if (isPlayerPageHidden()) {
+        return;
+    }
+    if (!actorMayControlPlayback(useYouTubeStore.getState().room, getOrCreateDeviceId())) {
         return;
     }
 

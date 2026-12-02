@@ -5,6 +5,8 @@ import { useEffectiveLayoutMode } from '@/hooks/use-viewport-layout';
 import { useWaitForRoomSession } from '@/hooks/use-room-session-ready';
 import { registerPendingQueueAdd } from '@/lib/queue-action-feedback';
 import { isCurrentlyPlaying, isVideoInRoom } from '@/lib/room-queue';
+import { getOrCreateDeviceId } from '@/lib/device-id';
+import { actorMayControlPlayback } from '@/lib/playback-authority';
 import { toastSessionNotReady } from '@/lib/session-toast';
 import { captureTvRoomSnapshot, recoverTvRoom } from '@/lib/tv-room-recovery';
 import { useI18n, useScopedI18n } from '@/locales/client';
@@ -80,6 +82,18 @@ export const usePlayerAction = (): PlayerAction => {
         actionCooldownRef.current.set(key, Date.now() + ACTION_COOLDOWN_MS);
     }, []);
 
+    const refusePlaybackControl = useCallback((): boolean => {
+        const room = useYouTubeStore.getState().room;
+        if (actorMayControlPlayback(room, getOrCreateDeviceId())) return false;
+        toast({
+            id: 'not-host',
+            title: t('toast.notHost'),
+            description: t('toast.notHostDescription'),
+            variant: 'error',
+        });
+        return true;
+    }, [t]);
+
     const notifySessionNotReady = useCallback(() => {
         toastSessionNotReady({
             title: t('toast.sessionNotReady'),
@@ -145,6 +159,7 @@ export const usePlayerAction = (): PlayerAction => {
 
     const handlePlayVideoNow = useCallback(
         async (video: YouTubeVideo) => {
+            if (refusePlaybackControl()) return;
             if (!(await ensureRoomReady())) return;
 
             const currentRoom = useYouTubeStore.getState().room;
@@ -167,7 +182,7 @@ export const usePlayerAction = (): PlayerAction => {
                 duration: ACTION_FEEDBACK_DURATION_MS,
             });
         },
-        [ensureConnectedAndSend, ensureRoomReady, t],
+        [ensureConnectedAndSend, ensureRoomReady, refusePlaybackControl, t],
     );
 
     const handleAddVideoToQueue = useCallback(
@@ -200,6 +215,7 @@ export const usePlayerAction = (): PlayerAction => {
     );
 
     const handlePlayNextVideo = useCallback(async () => {
+        if (refusePlaybackControl()) return;
         if (!(await ensureRoomReady())) return;
         ensureConnectedAndSend({ type: 'nextVideo' });
         toast({
@@ -207,10 +223,11 @@ export const usePlayerAction = (): PlayerAction => {
             variant: 'info',
             duration: ACTION_FEEDBACK_DURATION_MS,
         });
-    }, [ensureRoomReady, ensureConnectedAndSend, t]);
+    }, [ensureRoomReady, ensureConnectedAndSend, refusePlaybackControl, t]);
 
     const handleRemoveVideoFromQueue = useCallback(
         async (video: YouTubeVideo) => {
+            if (refusePlaybackControl()) return;
             if (!(await ensureRoomReady())) return;
             ensureConnectedAndSend({ type: 'removeVideoFromQueue', videoId: video.id });
             toast({
@@ -219,11 +236,12 @@ export const usePlayerAction = (): PlayerAction => {
                 duration: ACTION_FEEDBACK_DURATION_MS,
             });
         },
-        [ensureRoomReady, ensureConnectedAndSend, t],
+        [ensureRoomReady, ensureConnectedAndSend, refusePlaybackControl, t],
     );
 
     const handleSetVideoVolume = useCallback(
         async (volume: number) => {
+            if (refusePlaybackControl()) return;
             const clamped = Math.min(100, Math.max(0, volume));
             const { setVolume, player, room } = useYouTubeStore.getState();
             setVolume(clamped);
@@ -235,10 +253,11 @@ export const usePlayerAction = (): PlayerAction => {
             if (!(await ensureRoomReady())) return;
             ensureConnectedAndSend({ type: 'setVolume', volume: clamped });
         },
-        [ensureRoomReady, ensureConnectedAndSend],
+        [ensureRoomReady, ensureConnectedAndSend, refusePlaybackControl],
     );
 
     const handlePlayerPlay = useCallback(async () => {
+        if (refusePlaybackControl()) return;
         if (!(await ensureRoomReady())) return;
         markServerPlaybackCommand();
         const { room, player, setIsPlaying } = useYouTubeStore.getState();
@@ -249,9 +268,10 @@ export const usePlayerAction = (): PlayerAction => {
         });
         setIsPlaying(true);
         ensureConnectedAndSend({ type: 'play' });
-    }, [ensureRoomReady, ensureConnectedAndSend]);
+    }, [ensureRoomReady, ensureConnectedAndSend, refusePlaybackControl]);
 
     const handlePlayerPause = useCallback(async () => {
+        if (refusePlaybackControl()) return;
         if (!(await ensureRoomReady())) return;
         markServerPlaybackCommand();
         const { room, player, setIsPlaying } = useYouTubeStore.getState();
@@ -265,9 +285,10 @@ export const usePlayerAction = (): PlayerAction => {
         });
         setIsPlaying(false);
         ensureConnectedAndSend({ type: 'pause' });
-    }, [ensureRoomReady, ensureConnectedAndSend]);
+    }, [ensureRoomReady, ensureConnectedAndSend, refusePlaybackControl]);
 
     const handleReplayVideo = useCallback(async () => {
+        if (refusePlaybackControl()) return;
         if (!(await ensureRoomReady())) return;
         const previous = useYouTubeStore.getState().room?.currentTime ?? 0;
         markUserSeekTarget(0, previous);
@@ -281,7 +302,7 @@ export const usePlayerAction = (): PlayerAction => {
             seconds: 0,
         });
         ensureConnectedAndSend({ type: 'replay' });
-    }, [ensureRoomReady, ensureConnectedAndSend]);
+    }, [ensureRoomReady, ensureConnectedAndSend, refusePlaybackControl]);
 
     const clampSeekSeconds = useCallback((seconds: number): number | null => {
         const room = useYouTubeStore.getState().room;
@@ -348,6 +369,7 @@ export const usePlayerAction = (): PlayerAction => {
 
     const handleSeekToSeconds = useCallback(
         async (seconds: number) => {
+            if (refusePlaybackControl()) return;
             const clamped = clampSeekSeconds(seconds);
             if (clamped === null) {
                 return;
@@ -356,11 +378,12 @@ export const usePlayerAction = (): PlayerAction => {
             const generation = applyUserSeekLocally(clamped);
             await sendSeekToRoom(clamped, generation);
         },
-        [applyUserSeekLocally, clampSeekSeconds, sendSeekToRoom],
+        [applyUserSeekLocally, clampSeekSeconds, refusePlaybackControl, sendSeekToRoom],
     );
 
     const handleTikTokPhotoNavigate = useCallback(
         async (delta: -1 | 1) => {
+            if (refusePlaybackControl()) return;
             if (!(await ensureRoomReady())) {
                 return;
             }
@@ -395,11 +418,12 @@ export const usePlayerAction = (): PlayerAction => {
                 videoId: playing.id,
             });
         },
-        [ensureRoomReady, ensureConnectedAndSend],
+        [ensureRoomReady, ensureConnectedAndSend, refusePlaybackControl],
     );
 
     const handleSeekRelative = useCallback(
         (deltaSeconds: number) => {
+            if (refusePlaybackControl()) return;
             const base = getSeekBaseSeconds();
             const clamped = clampSeekSeconds(base + deltaSeconds);
             if (clamped === null) {
@@ -409,11 +433,18 @@ export const usePlayerAction = (): PlayerAction => {
             const generation = applyUserSeekLocally(clamped);
             void sendSeekToRoom(clamped, generation);
         },
-        [applyUserSeekLocally, clampSeekSeconds, getSeekBaseSeconds, sendSeekToRoom],
+        [
+            applyUserSeekLocally,
+            clampSeekSeconds,
+            getSeekBaseSeconds,
+            refusePlaybackControl,
+            sendSeekToRoom,
+        ],
     );
 
     const handleMoveVideoToTop = useCallback(
         async (video: YouTubeVideo) => {
+            if (refusePlaybackControl()) return;
             if (!(await ensureRoomReady())) return;
             ensureConnectedAndSend({ type: 'moveToTop', videoId: video.id });
             toast({
@@ -422,10 +453,11 @@ export const usePlayerAction = (): PlayerAction => {
                 duration: ACTION_FEEDBACK_DURATION_MS,
             });
         },
-        [ensureRoomReady, ensureConnectedAndSend, t],
+        [ensureRoomReady, ensureConnectedAndSend, refusePlaybackControl, t],
     );
 
     const handleShuffleQueue = useCallback(async () => {
+        if (refusePlaybackControl()) return;
         if (!(await ensureRoomReady())) return;
         ensureConnectedAndSend({ type: 'shuffleQueue' });
         toast({
@@ -433,16 +465,17 @@ export const usePlayerAction = (): PlayerAction => {
             variant: 'info',
             duration: ACTION_FEEDBACK_DURATION_MS,
         });
-    }, [ensureRoomReady, ensureConnectedAndSend, t]);
+    }, [ensureRoomReady, ensureConnectedAndSend, refusePlaybackControl, t]);
 
     const handleClearQueue = useCallback(async () => {
+        if (refusePlaybackControl()) return;
         if (!(await ensureRoomReady())) return;
         ensureConnectedAndSend({ type: 'clearQueue' });
         toast({
             title: t('toast.clearQueueHandler'),
             duration: ACTION_FEEDBACK_DURATION_MS,
         });
-    }, [ensureRoomReady, ensureConnectedAndSend, t]);
+    }, [ensureRoomReady, ensureConnectedAndSend, refusePlaybackControl, t]);
 
     const handleClearHistory = useCallback(async () => {
         if (!(await ensureRoomReady())) return;
@@ -455,6 +488,7 @@ export const usePlayerAction = (): PlayerAction => {
 
     const handleAddVideoAndMoveToTop = useCallback(
         async (video: YouTubeVideo) => {
+            if (refusePlaybackControl()) return;
             const cooldownKey = `add-top:${video.id}`;
             if (isActionCoolingDown(cooldownKey)) return;
             if (!(await ensureRoomReady())) return;
@@ -467,7 +501,14 @@ export const usePlayerAction = (): PlayerAction => {
                 duration: ACTION_FEEDBACK_DURATION_MS,
             });
         },
-        [ensureRoomReady, ensureConnectedAndSend, t, isActionCoolingDown, markActionCooldown],
+        [
+            ensureRoomReady,
+            ensureConnectedAndSend,
+            refusePlaybackControl,
+            t,
+            isActionCoolingDown,
+            markActionCooldown,
+        ],
     );
 
     const handleAddVideos = useCallback(

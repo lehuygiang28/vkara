@@ -1,6 +1,8 @@
 import { useEffect } from 'react';
 
 import { ensureConnectedAndSend } from '@/lib/ensure-ws-send';
+import { getOrCreateDeviceId } from '@/lib/device-id';
+import { actorMayControlPlayback } from '@/lib/playback-authority';
 import { useIsRoomSessionReady } from '@/hooks/use-room-session-ready';
 import { useYouTubeStore } from '@/store/youtubeStore';
 import {
@@ -32,6 +34,9 @@ export function useTikTokPhotoIndexSync(): void {
         }
 
         setTikTokPhotoImageChangeHandler((index) => {
+            if (!actorMayControlPlayback(useYouTubeStore.getState().room, getOrCreateDeviceId())) {
+                return;
+            }
             ensureConnectedAndSend({
                 type: 'syncTikTokPhotoIndex',
                 index,

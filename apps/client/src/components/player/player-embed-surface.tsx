@@ -7,6 +7,8 @@ import { isTikTokPlayback } from '@/lib/active-playback';
 import { cn } from '@/lib/utils';
 import { broadcastTikTokPauseToRoom, isPlayerPageHidden } from '@/lib/tiktok-room-playback';
 import { markServerPlaybackCommand } from '@/lib/youtube-playback-sync';
+import { getOrCreateDeviceId } from '@/lib/device-id';
+import { actorMayControlPlayback } from '@/lib/playback-authority';
 import { useYouTubeStore } from '@/store/youtubeStore';
 import type { YouTubeStoreLayoutMode } from '@/store/youtubeStore';
 
@@ -129,7 +131,13 @@ function PlayerEmbedSurface({
                         }
 
                         const serverPlaying = useYouTubeStore.getState().room?.isPlaying ?? false;
-                        if (!serverPlaying) {
+                        if (
+                            !serverPlaying &&
+                            actorMayControlPlayback(
+                                useYouTubeStore.getState().room,
+                                getOrCreateDeviceId(),
+                            )
+                        ) {
                             markServerPlaybackCommand();
                             ensureConnectedAndSend({ type: 'play' });
                             setIsPlaying(true);

@@ -3,7 +3,10 @@ import type { YouTubeVideo } from '@vkara/youtube';
 
 import { acceptAutoPlayCandidate, autoPlayVideoToPromote, reconcileAutoPlay } from './auto-play.ts';
 import { ErrorCode } from './errors.ts';
-import { acceptSyncPlaybackPositionTime, isPlaybackPositionForActiveVideo } from './playback-sync.ts';
+import {
+    acceptSyncPlaybackPositionTime,
+    isPlaybackPositionForActiveVideo,
+} from './playback-sync.ts';
 import type { Participant, Room } from './websocket.ts';
 
 /** Offline participants older than this are removed when the room is unlocked. */
@@ -143,7 +146,9 @@ function isFailure(value: Participant | ReduceResult): value is ReduceResult {
 
 function promoteReplacement(room: Room, excludingId: string, online: ReadonlySet<string>): void {
     const remaining = Object.values(room.participants).filter((p) => p.deviceId !== excludingId);
-    const liveHost = remaining.find((p) => p.role === 'host' && online.has(p.deviceId) && !p.isAgent);
+    const liveHost = remaining.find(
+        (p) => p.role === 'host' && online.has(p.deviceId) && !p.isAgent,
+    );
     if (liveHost) {
         room.hostDeviceId = liveHost.deviceId;
         return;
@@ -185,7 +190,12 @@ function startOrEnqueue(room: Room, video: YouTubeVideo): void {
     room.videoQueue.push(video);
 }
 
-function advance(room: Room, finishedVideoId: string | null, skipVideoIds: readonly string[], now: number): void {
+function advance(
+    room: Room,
+    finishedVideoId: string | null,
+    skipVideoIds: readonly string[],
+    now: number,
+): void {
     if (finishedVideoId && room.playingNow && room.playingNow.id !== finishedVideoId) {
         return;
     }
@@ -295,7 +305,8 @@ export function reduceRoom(room: Room, command: ClientMessage, ctx: ReduceContex
             const host = requireHost(next, ctx.actorId);
             if (isFailure(host)) return host;
             const target = next.participants[command.targetDeviceId];
-            if (!target || target.isAgent || target.role === 'host') return fail(ErrorCode.INVALID_MESSAGE);
+            if (!target || target.isAgent || target.role === 'host')
+                return fail(ErrorCode.INVALID_MESSAGE);
             target.role = 'host';
             touch(next, ctx.now);
             return { ok: true, room: next, changed: true };
@@ -339,7 +350,10 @@ export function reduceRoom(room: Room, command: ClientMessage, ctx: ReduceContex
         case 'addVideo':
         case 'playNow':
         case 'addVideoAndMoveToTop': {
-            const member = requireMember(next, ctx.actorId);
+            const member =
+                command.type === 'addVideo'
+                    ? requireMember(next, ctx.actorId)
+                    : requireHost(next, ctx.actorId);
             if (isFailure(member)) return member;
             const video = command.video;
             if (needsEmbed(video) && skipVideoIds.includes(video.id)) {
@@ -372,7 +386,10 @@ export function reduceRoom(room: Room, command: ClientMessage, ctx: ReduceContex
                 return { ok: true, room: next, changed: true };
             }
             if (command.type === 'addVideoAndMoveToTop' && next.playingNow) {
-                next.videoQueue = [video, ...next.videoQueue.filter((item) => item.id !== video.id)];
+                next.videoQueue = [
+                    video,
+                    ...next.videoQueue.filter((item) => item.id !== video.id),
+                ];
                 touch(next, ctx.now);
                 return { ok: true, room: next, changed: true };
             }
@@ -395,20 +412,20 @@ export function reduceRoom(room: Room, command: ClientMessage, ctx: ReduceContex
             return { ok: true, room: next, changed: true };
         }
         case 'removeVideoFromQueue': {
-            const member = requireMember(next, ctx.actorId);
+            const member = requireHost(next, ctx.actorId);
             if (isFailure(member)) return member;
             next.videoQueue = next.videoQueue.filter((video) => video.id !== command.videoId);
             touch(next, ctx.now);
             return { ok: true, room: next, changed: true };
         }
         case 'nextVideo': {
-            const member = requireMember(next, ctx.actorId);
+            const member = requireHost(next, ctx.actorId);
             if (isFailure(member)) return member;
             advance(next, next.playingNow?.id ?? null, skipVideoIds, ctx.now);
             return { ok: true, room: next, changed: true };
         }
         case 'videoFinished': {
-            const member = requireMember(next, ctx.actorId);
+            const member = requireHost(next, ctx.actorId);
             if (isFailure(member)) return member;
             if (!command.videoId || command.videoId !== next.playingNow?.id) {
                 return { ok: true, room, changed: false };
@@ -417,7 +434,7 @@ export function reduceRoom(room: Room, command: ClientMessage, ctx: ReduceContex
             return { ok: true, room: next, changed: true };
         }
         case 'skipUnplayableVideo': {
-            const member = requireMember(next, ctx.actorId);
+            const member = requireHost(next, ctx.actorId);
             if (isFailure(member)) return member;
             if (command.videoId !== next.playingNow?.id) {
                 return { ok: true, room, changed: false };
@@ -426,7 +443,7 @@ export function reduceRoom(room: Room, command: ClientMessage, ctx: ReduceContex
             return { ok: true, room: next, changed: true };
         }
         case 'setVolume': {
-            const member = requireMember(next, ctx.actorId);
+            const member = requireHost(next, ctx.actorId);
             if (isFailure(member)) return member;
             next.volume = Math.min(100, Math.max(0, command.volume));
             touch(next, ctx.now);
@@ -447,7 +464,7 @@ export function reduceRoom(room: Room, command: ClientMessage, ctx: ReduceContex
             return { ok: true, room: next, changed: true };
         }
         case 'setAutoPlayNext': {
-            const member = requireMember(next, ctx.actorId);
+            const member = requireHost(next, ctx.actorId);
             if (isFailure(member)) return member;
             next.autoPlayNext = command.enabled;
             reconcileAutoPlay(next);
@@ -487,7 +504,7 @@ export function reduceRoom(room: Room, command: ClientMessage, ctx: ReduceContex
             return { ok: true, room: next, changed: true };
         }
         case 'replay': {
-            const member = requireMember(next, ctx.actorId);
+            const member = requireHost(next, ctx.actorId);
             if (isFailure(member)) return member;
             next.currentTime = 0;
             next.isPlaying = true;
@@ -495,28 +512,28 @@ export function reduceRoom(room: Room, command: ClientMessage, ctx: ReduceContex
             return { ok: true, room: next, changed: true, effect: { type: 'replay' } };
         }
         case 'play': {
-            const member = requireMember(next, ctx.actorId);
+            const member = requireHost(next, ctx.actorId);
             if (isFailure(member)) return member;
             next.isPlaying = true;
             touch(next, ctx.now);
             return { ok: true, room: next, changed: true, effect: { type: 'play' } };
         }
         case 'pause': {
-            const member = requireMember(next, ctx.actorId);
+            const member = requireHost(next, ctx.actorId);
             if (isFailure(member)) return member;
             next.isPlaying = false;
             touch(next, ctx.now);
             return { ok: true, room: next, changed: true, effect: { type: 'pause' } };
         }
         case 'seek': {
-            const member = requireMember(next, ctx.actorId);
+            const member = requireHost(next, ctx.actorId);
             if (isFailure(member)) return member;
             next.currentTime = Math.max(0, command.time);
             touch(next, ctx.now);
             return { ok: true, room: next, changed: true, effect: { type: 'seek' } };
         }
         case 'syncPlaybackPosition': {
-            const member = requireMember(next, ctx.actorId);
+            const member = requireHost(next, ctx.actorId);
             if (isFailure(member)) return member;
             if (!isPlaybackPositionForActiveVideo(next.playingNow?.id, command.videoId)) {
                 return { ok: true, room, changed: false };
@@ -532,7 +549,7 @@ export function reduceRoom(room: Room, command: ClientMessage, ctx: ReduceContex
             return { ok: true, room: next, changed: true };
         }
         case 'moveToTop': {
-            const member = requireMember(next, ctx.actorId);
+            const member = requireHost(next, ctx.actorId);
             if (isFailure(member)) return member;
             const video = next.videoQueue.find((item) => item.id === command.videoId);
             if (!video) return fail(ErrorCode.VIDEO_NOT_FOUND);
@@ -541,7 +558,7 @@ export function reduceRoom(room: Room, command: ClientMessage, ctx: ReduceContex
             return { ok: true, room: next, changed: true };
         }
         case 'shuffleQueue': {
-            const member = requireMember(next, ctx.actorId);
+            const member = requireHost(next, ctx.actorId);
             if (isFailure(member)) return member;
             const queue = [...next.videoQueue];
             for (let i = queue.length - 1; i > 0; i -= 1) {
@@ -555,7 +572,7 @@ export function reduceRoom(room: Room, command: ClientMessage, ctx: ReduceContex
             return { ok: true, room: next, changed: true };
         }
         case 'clearQueue': {
-            const member = requireMember(next, ctx.actorId);
+            const member = requireHost(next, ctx.actorId);
             if (isFailure(member)) return member;
             next.videoQueue = [];
             reconcileAutoPlay(next);
@@ -576,7 +593,7 @@ export function reduceRoom(room: Room, command: ClientMessage, ctx: ReduceContex
             return fail(ErrorCode.INVALID_MESSAGE);
         case 'tiktokNavigatePhoto':
         case 'syncTikTokPhotoIndex': {
-            const member = requireMember(next, ctx.actorId);
+            const member = requireHost(next, ctx.actorId);
             if (isFailure(member)) return member;
             if (command.videoId !== next.playingNow?.id) {
                 return { ok: true, room, changed: false };
@@ -596,7 +613,10 @@ export function reduceRoom(room: Room, command: ClientMessage, ctx: ReduceContex
 }
 
 /** Drop offline members past the grace window. Connected members stay, including the host. */
-export function pruneStaleMembers(room: Room, ctx: Pick<ReduceContext, 'now' | 'online'>): ReduceResult {
+export function pruneStaleMembers(
+    room: Room,
+    ctx: Pick<ReduceContext, 'now' | 'online'>,
+): ReduceResult {
     const ttl = room.locked ? STALE_PARTICIPANT_LOCKED_TTL_MS : STALE_PARTICIPANT_TTL_MS;
     const next = cloneRoom(room);
     let changed = false;

@@ -6,6 +6,8 @@ import { useScopedI18n } from '@/locales/client';
 import { prefetchPlayerControlsTabs } from '@/lib/layout-chunk-prefetch';
 import { useYouTubeStore } from '@/store/youtubeStore';
 import { usePlayerAction } from '@/hooks/use-player-action';
+import { getOrCreateDeviceId } from '@/lib/device-id';
+import { actorMayControlPlayback } from '@/lib/playback-authority';
 import { cn } from '@/lib/utils';
 
 import { NowPlayingArtwork } from '@/components/pages/youtube/NowPlayingArtwork';
@@ -26,6 +28,7 @@ export function NowPlayingBar({ className, onOpenControls }: NowPlayingBarProps)
     const isPlaying = room?.isPlaying;
     const isLive = playing ? isVideoLive({ video: playing }) : false;
     const playingId = playing?.id;
+    const canControl = actorMayControlPlayback(room, getOrCreateDeviceId());
 
     useEffect(() => {
         if (playingId) {
@@ -74,33 +77,35 @@ export function NowPlayingBar({ className, onOpenControls }: NowPlayingBarProps)
                     />
                 </div>
             </button>
-            <div className="flex shrink-0 items-center">
-                <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    className="h-11 w-11 touch-manipulation rounded-full"
-                    onClick={isPlaying ? handlePlayerPause : handlePlayerPlay}
-                    aria-label={isPlaying ? t('pause') : t('play')}
-                >
-                    {isPlaying ? (
-                        <Pause className="h-6 w-6" fill="currentColor" />
-                    ) : (
-                        <Play className="h-6 w-6" fill="currentColor" />
-                    )}
-                </Button>
-                <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    className="h-10 w-10 touch-manipulation rounded-full"
-                    onClick={handlePlayNextVideo}
-                    disabled={!room?.videoQueue.length}
-                    aria-label={t('next')}
-                >
-                    <SkipForward className="h-5 w-5" />
-                </Button>
-            </div>
+            {canControl ? (
+                <div className="flex shrink-0 items-center">
+                    <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="h-11 w-11 touch-manipulation rounded-full"
+                        onClick={isPlaying ? handlePlayerPause : handlePlayerPlay}
+                        aria-label={isPlaying ? t('pause') : t('play')}
+                    >
+                        {isPlaying ? (
+                            <Pause className="h-6 w-6" fill="currentColor" />
+                        ) : (
+                            <Play className="h-6 w-6" fill="currentColor" />
+                        )}
+                    </Button>
+                    <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="h-10 w-10 touch-manipulation rounded-full"
+                        onClick={handlePlayNextVideo}
+                        disabled={!room?.videoQueue.length}
+                        aria-label={t('next')}
+                    >
+                        <SkipForward className="h-5 w-5" />
+                    </Button>
+                </div>
+            ) : null}
         </div>
     );
 }

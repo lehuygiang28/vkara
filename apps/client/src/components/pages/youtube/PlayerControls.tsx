@@ -19,6 +19,8 @@ import { beginVolumeGesture, endVolumeGesture } from '@/lib/remote-gesture-sync'
 import { useWebSocket } from '@/providers/websocket-provider';
 import { isTikTokVideo, isTikTokPhotoPost } from '@vkara/tiktok';
 import { useYouTubeStore } from '@/store/youtubeStore';
+import { getOrCreateDeviceId } from '@/lib/device-id';
+import { actorMayControlPlayback } from '@/lib/playback-authority';
 import { CaptionsMenu } from '@/components/pages/youtube/captions-menu';
 import { TikTokPlaybackUtilities } from '@/components/pages/youtube/tiktok-playback-utilities';
 import { VolumeScrubber } from '@/components/pages/youtube/VolumeScrubber';
@@ -202,6 +204,10 @@ export function PlayerControls({ variant = 'bar', className }: PlayerControlsPro
     );
 
     const captionsControl = isTikTokNow ? null : captionsMenu;
+
+    if (room?.id && !actorMayControlPlayback(room, getOrCreateDeviceId())) {
+        return null;
+    }
 
     if (variant === 'panel') {
         return (

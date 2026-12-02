@@ -4,6 +4,8 @@ import { useShallow } from 'zustand/react/shallow';
 
 import { type CaptionTrack, DEFAULT_CAPTION_LANGUAGE } from '@vkara/youtube';
 import { needsPlaybackSeekCorrection } from '@vkara/room';
+import { getOrCreateDeviceId } from '@/lib/device-id';
+import { actorMayControlPlayback } from '@/lib/playback-authority';
 import { isTikTokPhotoPost, isVideoLive } from '@vkara/tiktok';
 import { useCurrentLocale } from '@/locales/client';
 import { useCountdownStore } from '@/store/countdownTimersStore';
@@ -275,7 +277,11 @@ function TvPlayerHostInner({ onOpenSettingsAction }: TvPlayerHostProps) {
         (event: YT.PlayerEvent) => {
             const playerState = event.target.getPlayerState();
 
-            if (roomId && !shouldSuppressPlaybackBroadcast()) {
+            if (
+                roomId &&
+                !shouldSuppressPlaybackBroadcast() &&
+                actorMayControlPlayback(useYouTubeStore.getState().room, getOrCreateDeviceId())
+            ) {
                 const serverPlaying = useYouTubeStore.getState().room?.isPlaying ?? false;
 
                 if (isYoutubePlaybackIntentState(playerState)) {

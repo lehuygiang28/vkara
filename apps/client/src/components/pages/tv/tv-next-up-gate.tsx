@@ -3,6 +3,8 @@ import { memo, useCallback } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 
 import { pendingAutoPlayCandidate } from '@vkara/room';
+import { getOrCreateDeviceId } from '@/lib/device-id';
+import { actorMayControlPlayback } from '@/lib/playback-authority';
 
 import { applyPlaybackSeek } from '@/lib/active-playback';
 import { ensureConnectedAndSend } from '@/lib/ensure-ws-send';
@@ -36,11 +38,17 @@ function TvNextUpGateInner() {
             dismissNextUp();
             return;
         }
+        if (!actorMayControlPlayback(currentRoom, getOrCreateDeviceId())) {
+            dismissNextUp();
+            return;
+        }
         ensureConnectedAndSend({ type: 'videoFinished', videoId: currentRoom.playingNow.id });
     }, [dismissNextUp]);
 
     const handleReplayVideo = useCallback(() => {
-        const previous = useYouTubeStore.getState().room?.currentTime ?? 0;
+        const currentRoom = useYouTubeStore.getState().room;
+        if (!actorMayControlPlayback(currentRoom, getOrCreateDeviceId())) return;
+        const previous = currentRoom?.currentTime ?? 0;
         markUserSeekTarget(0, previous);
         useYouTubeStore.setState((state) => ({
             room: state.room ? { ...state.room, currentTime: 0, isPlaying: true } : null,
