@@ -90,7 +90,7 @@ export async function rememberJson<T>(
     const existing = flights.get(key) as Promise<Shared<T>> | undefined;
     if (existing) {
         const shared = await existing;
-        if (shared.shareable) return shared.value;
+        if (shared.shareable) return structuredClone(shared.value);
     }
 
     const pending = (async (): Promise<Shared<T>> => {
@@ -106,7 +106,7 @@ export async function rememberJson<T>(
     })();
     flights.set(key, pending as Promise<Shared<unknown>>);
     try {
-        return (await pending).value;
+        return structuredClone((await pending).value);
     } finally {
         if (flights.get(key) === pending) flights.delete(key);
     }

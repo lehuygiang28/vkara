@@ -64,8 +64,12 @@ describe('rememberJson', () => {
         const second = rememberJson(cache, 'yt:suggest:ab', 30, load);
         release();
 
-        await expect(first).resolves.toEqual({ items: ['song'] });
-        await expect(second).resolves.toEqual({ items: ['song'] });
+        const firstPage = await first;
+        const secondPage = await second;
+        expect(firstPage).toEqual({ items: ['song'] });
+        expect(secondPage).toEqual({ items: ['song'] });
+        firstPage.items.push('extra');
+        expect(secondPage.items).toEqual(['song']);
         expect(calls).toBe(1);
     });
 

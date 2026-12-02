@@ -148,24 +148,15 @@ export function createRoomActor(deps: ActorDeps) {
         return now() - refreshedAt >= ROOM_TTL_REFRESH_MS;
     }
 
-    async function ensureTtl(roomId: string): Promise<void> {
-        if (ttlRefreshedAt.has(roomId)) return;
-        await touchTtl(roomId, true);
-    }
-
     async function load(roomId: string): Promise<Room | null> {
         const cached = memory.get(roomId);
-        if (cached) {
-            await ensureTtl(roomId);
-            return structuredClone(cached);
-        }
+        if (cached) return structuredClone(cached);
         const raw = await deps.store.get(roomKey(roomId));
         if (!raw) return null;
         const room = revive(raw);
         if (!room) return null;
-        memory.set(roomId, room);
-        await ensureTtl(roomId);
-        return room;
+        memory.set(roomId, structuredClone(room));
+        return structuredClone(room);
     }
 
     function markDurable(roomId: string): void {
@@ -181,31 +172,30 @@ export function createRoomActor(deps: ActorDeps) {
     }
 
     async function rememberClock(room: Room): Promise<void> {
-        memory.set(room.id, room);
+        memory.set(room.id, structuredClone(room));
         const savedAt = snapshotAt.get(room.id) ?? 0;
         if (now() - savedAt < ROOM_TTL_REFRESH_MS) return;
         try {
             await deps.store.set(roomKey(room.id), serialize(room), ROOM_TTL_SECONDS);
-            memory.set(room.id, structuredClone(room));
             markDurable(room.id);
         } catch {
             // The live room stays in memory. The next tick retries the snapshot.
         }
     }
 
-    async function touchTtl(roomId: string, force = false): Promise<void> {
-        if (!force && !ttlDue(roomId)) return;
+    async function touchTtl(roomId: string): Promise<void> {
+        if (!ttlDue(roomId)) return;
         const live = memory.get(roomId);
         try {
             const kept = await deps.store.expire(roomKey(roomId), ROOM_TTL_SECONDS);
             if (kept === false) {
                 if (!live) return;
-                await commit(live);
+                await commit(structuredClone(live));
                 return;
             }
             ttlRefreshedAt.set(roomId, now());
         } catch {
-            // The next message or sweep retries. Chat still reaches the other members.
+            // The next sweep retries. The room in memory is unchanged.
         }
     }
 
@@ -485,6 +475,7 @@ export function createRoomActor(deps: ActorDeps) {
             memory.delete(room.id);
             ttlRefreshedAt.delete(room.id);
             snapshotAt.delete(room.id);
+            seen.delete(room.id);
             markSeen(room.id, message.id);
             for (const other of sessions.values()) {
                 if (other.roomId === room.id) {
@@ -501,8 +492,6 @@ export function createRoomActor(deps: ActorDeps) {
             await rememberClock(result.room);
         } else if (result.changed) {
             await commit(result.room);
-        } else {
-            await touchTtl(room.id);
         }
         markSeen(session.roomId, message.id);
         const deliveries: Delivery[] = [
@@ -637,14 +626,7 @@ export function createRoomActor(deps: ActorDeps) {
                             { target: 'self', message: error(ErrorCode.INVALID_MESSAGE) },
                         ]);
                     }
-                    const deliveries = send(id, new Set(), [
-                        { target: 'self', message: { type: 'pong' } },
-                    ]);
-                    const roomId = current.roomId;
-                    if (roomId && ttlDue(roomId)) {
-                        void enqueue(`room:${roomId}`, () => touchTtl(roomId));
-                    }
-                    return deliveries;
+                    return send(id, new Set(), [{ target: 'self', message: { type: 'pong' } }]);
                 });
             }
             return enqueue(`socket:${id}`, async () => {
@@ -674,21 +656,25 @@ export function createRoomActor(deps: ActorDeps) {
             });
         },
         async sweep() {
-            const stamp = now();
             for (const [id] of [...memory.entries()]) {
                 await enqueue(`room:${id}`, async () => {
-                    await touchTtl(id);
                     const live = memory.get(id);
                     if (!live) return;
+                    const stamp = now();
                     const pruned = pruneStaleMembers(live, { now: stamp, online: online(id) });
                     const next = pruned.ok ? pruned.room : live;
                     const emptyFor = next.emptySince ? stamp - next.emptySince : 0;
                     const noMembers = Object.keys(next.participants).length === 0;
                     if (noMembers && emptyFor >= EMPTY_ROOM_MS) {
-                        await deps.store.del(roomKey(id));
+                        try {
+                            await deps.store.del(roomKey(id));
+                        } catch {
+                            return;
+                        }
                         memory.delete(id);
                         ttlRefreshedAt.delete(id);
                         snapshotAt.delete(id);
+                        seen.delete(id);
                         return;
                     }
                     if (pruned.ok && pruned.changed) {
@@ -697,7 +683,9 @@ export function createRoomActor(deps: ActorDeps) {
                         } catch {
                             memory.set(id, live);
                         }
+                        return;
                     }
+                    await touchTtl(id);
                 });
             }
         },
