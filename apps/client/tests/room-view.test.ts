@@ -29,14 +29,40 @@ function room(patch: Partial<RoomViewSlice> = {}): RoomViewSlice {
 
 describe('sameRoomView', () => {
     it('treats a playback clock tick as the same view', () => {
-        const before = room();
-        const after = room({
+        const before = room({ currentTime: 10, lastActivity: 1, volume: 80 });
+        const after = {
+            ...before,
+            currentTime: 42,
+            lastActivity: 99,
+            volume: 20,
             videoQueue: [{ id: 'bbbbbbbbbbb' }],
             participants: { host: { role: 'host', displayName: 'Host' } },
-        });
-        expect(sameRoomView(before, after)).toBe(true);
-        expect(samePlayingVideo(before.playingNow, { ...before.playingNow!, title: 'Song' })).toBe(
-            true,
+            playingNow: {
+                id: 'aaaaaaaaaaa',
+                title: 'Song',
+                views: 12,
+                channels: [{ name: 'Band', verified: true }],
+                thumbnails: [
+                    { url: 'https://i.ytimg.com/vi/aaaaaaaaaaa/hqdefault.jpg', width: 480 },
+                ],
+            },
+        };
+        const beforeWithArt = {
+            ...before,
+            playingNow: {
+                id: 'aaaaaaaaaaa',
+                title: 'Song',
+                views: 12,
+                channels: [{ name: 'Band', verified: true }],
+                thumbnails: [
+                    { url: 'https://i.ytimg.com/vi/aaaaaaaaaaa/hqdefault.jpg', width: 480 },
+                ],
+            },
+        };
+        expect(sameRoomView(beforeWithArt, after)).toBe(true);
+        expect(samePlayingVideo(beforeWithArt.playingNow, { ...after.playingNow })).toBe(true);
+        expect(samePlayingVideo(beforeWithArt.playingNow, { ...after.playingNow, views: 13 })).toBe(
+            false,
         );
     });
 

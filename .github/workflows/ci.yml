@@ -53,6 +53,9 @@ jobs:
               uses: actions/setup-node@v5
               with:
                   node-version: 26.14.0
+                  # This job only runs a node script. Caching from packageManager
+                  # would look for pnpm, which this job does not install.
+                  package-manager-cache: false
 
             - name: Prove container runtime pins
               run: node --experimental-strip-types scripts/prove-container-runtimes.mjs
