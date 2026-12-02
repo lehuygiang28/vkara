@@ -28,6 +28,11 @@ export interface Participant {
     isTvConnection: boolean;
     /** True when the device joined as an AI agent (URL agent=1 or joinToken). */
     isAgent: boolean;
+    /**
+     * sha256 of the server-minted device secret. Present only on the persisted
+     * room. Public snapshots strip it.
+     */
+    secretHash?: string;
 }
 
 export type AutoPlayCandidate = {
@@ -38,6 +43,8 @@ export type AutoPlayCandidate = {
 export interface Room {
     id: string;
     password?: string;
+    /** sha256 of the room password. Never broadcast. */
+    passwordHash?: string;
     /** Client-safe flag — password plaintext is never broadcast. */
     hasPassword?: boolean;
     clients: string[];
@@ -98,6 +105,7 @@ export type ServerMessage =
     | { type: 'youAreHost' }
     | { type: 'joinTokenMinted'; joinToken: string; roomId: string; exp: number }
     | { type: 'kicked'; reason: string }
+    | { type: 'deviceCredential'; deviceId: string; secret: string }
     | { type: 'replay' }
     | { type: 'play' }
     | { type: 'pause' }

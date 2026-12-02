@@ -51,7 +51,8 @@ export function normalizePersistedRoom(
         lockedBy: typeof room.lockedBy === 'string' ? room.lockedBy : undefined,
         participants: normalizeParticipants(room.participants),
         hostDeviceId: typeof room.hostDeviceId === 'string' ? room.hostDeviceId : '',
-        hasPassword: Boolean(room.hasPassword ?? room.password),
+        hasPassword: Boolean(room.hasPassword ?? room.password ?? room.passwordHash),
+        passwordHash: typeof room.passwordHash === 'string' ? room.passwordHash : undefined,
     };
 }
 
@@ -83,6 +84,7 @@ function normalizeParticipants(
             connectionIds: Array.isArray(value.connectionIds) ? value.connectionIds : [],
             isTvConnection: Boolean(value.isTvConnection),
             isAgent: Boolean(value.isAgent),
+            ...(typeof value.secretHash === 'string' ? { secretHash: value.secretHash } : {}),
         };
     }
     return out;

@@ -6,8 +6,10 @@ const messageBaseSchema = z.object({
     id: z.string(),
     timestamp: z.number(),
     requiresAck: z.boolean().optional(),
-    /** Client-generated anonymous device id (see apps/web/src/lib/device-id). Optional for backward compat. */
+    /** Public id returned by the server. Not a secret. */
     deviceId: z.string().optional(),
+    /** Server-minted secret. Sent only on create, join, and rejoin. */
+    deviceSecret: z.string().min(16).max(200).optional(),
 });
 
 const captionTrackSchema = z.object({
@@ -127,7 +129,7 @@ export const wsClientMessageSchema = z.discriminatedUnion('type', [
         videoId: z.string(),
         force: z.boolean().optional(),
     }),
-    withBase({ type: z.literal('videoFinished') }),
+    withBase({ type: z.literal('videoFinished'), videoId: z.string().optional() }),
     withBase({ type: z.literal('skipUnplayableVideo'), videoId: z.string() }),
     withBase({ type: z.literal('moveToTop'), videoId: z.string() }),
     withBase({ type: z.literal('shuffleQueue') }),

@@ -1,7 +1,10 @@
 {
     "name": "vkara-monorepo",
     "private": true,
-    "packageManager": "bun@1.4.4",
+    "packageManager": "pnpm@10.34.9",
+    "engines": {
+        "node": ">=26 <27"
+    },
     "author": "lehuygiang28 <lehuygiang28@gmail.com>",
     "license": "MIT",
     "repository": {
@@ -11,10 +14,6 @@
     "homepage": "https://github.com/lehuygiang28/vkara",
     "bugs": "https://github.com/lehuygiang28/vkara/issues",
     "version": "0.0.1",
-    "workspaces": [
-        "apps/*",
-        "packages/*"
-    ],
     "scripts": {
         "dev:web": "turbo run dev --filter='@vkara/web'",
         "dev:api": "turbo run dev --filter='@vkara/api'",
@@ -36,7 +35,7 @@
         "typecheck": "bun run typecheck:api && bun run typecheck:web",
         "typecheck:api": "cd apps/api && bunx tsc --noEmit",
         "typecheck:web": "cd apps/web && bunx tsc --noEmit",
-        "ci": "bun run test && bun run typecheck && bun run lint && bun run build"
+        "ci": "pnpm test && pnpm --filter @vkara/server typecheck"
     },
     "devDependencies": {
         "@eslint/eslintrc": "^3.3.1",

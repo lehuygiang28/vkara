@@ -1,0 +1,30 @@
+{
+    "name": "@vkara/server",
+    "version": "0.0.0",
+    "private": true,
+    "type": "module",
+    "scripts": {
+        "dev": "node --watch --experimental-strip-types src/index.ts",
+        "start": "node --experimental-strip-types src/index.ts",
+        "test": "vitest run --config ../../vitest.config.mts --project @vkara/server",
+        "typecheck": "tsc --noEmit"
+    },
+    "dependencies": {
+        "@hono/node-server": "^1.19.9",
+        "@vkara/redis": "workspace:*",
+        "@vkara/room": "workspace:*",
+        "@vkara/validators": "workspace:*",
+        "@vkara/youtube": "workspace:*",
+        "hono": "^4.11.4",
+        "ioredis": "^5.4.2",
+        "youtube-sr": "^4.3.12",
+        "ws": "^8.18.3",
+        "youtubei": "^1.8.16",
+        "zod": "^3.24.0"
+    },
+    "devDependencies": {
+        "@types/node": "^22.15.0",
+        "@types/ws": "^8.18.1",
+        "typescript": "5.7.3"
+    }
+}

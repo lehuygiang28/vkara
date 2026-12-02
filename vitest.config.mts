@@ -140,6 +140,14 @@ export default defineConfig({
                     environment: 'node',
                 },
             },
+            {
+                test: {
+                    name: '@vkara/server',
+                    root: path.join(repoRoot, 'apps/server'),
+                    include: ['tests/**/*.test.ts'],
+                    environment: 'node',
+                },
+            },
         ],
     },
 });

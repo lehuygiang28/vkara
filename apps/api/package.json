@@ -14,6 +14,7 @@
         "@elysiajs/server-timing": "^1.4.1",
         "@sentry/bun": "^10.66.0",
         "@sentry/elysia": "^10.66.0",
+        "@sinclair/typebox": "0.34.41",
         "@t3-oss/env-core": "^0.13.10",
         "@vkara/cache-redis": "workspace:*",
         "@vkara/env": "workspace:*",

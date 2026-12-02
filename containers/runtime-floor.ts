@@ -254,13 +254,23 @@ export function collectFloorViolations(repoRoot: string): FloorViolation[] {
         packageManager?: string;
     };
     const packageManager = packageJson.packageManager ?? '';
-    const packageManagerVersion = /^bun@(\d+\.\d+\.\d+)$/.exec(packageManager)?.[1] ?? null;
-    const packageManagerError = bunPinError(packageManagerVersion);
-    if (packageManagerError) {
-        violations.push({
-            file: 'package.json',
-            detail: `packageManager ${packageManager || '(missing)'}: ${packageManagerError}`,
-        });
+    const pnpmVersion = /^pnpm@(\d+\.\d+\.\d+)$/.exec(packageManager)?.[1] ?? null;
+    const bunVersion = /^bun@(\d+\.\d+\.\d+)$/.exec(packageManager)?.[1] ?? null;
+    if (pnpmVersion) {
+        if (compareSemver(pnpmVersion, '10.34.9') < 0) {
+            violations.push({
+                file: 'package.json',
+                detail: `packageManager ${packageManager}: ${pnpmVersion} is below pnpm 10.34.9`,
+            });
+        }
+    } else {
+        const packageManagerError = bunPinError(bunVersion);
+        if (packageManagerError) {
+            violations.push({
+                file: 'package.json',
+                detail: `packageManager ${packageManager || '(missing)'}: ${packageManagerError}`,
+            });
+        }
     }
 
     for (const file of workflowFiles(repoRoot)) {

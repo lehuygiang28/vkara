@@ -1,4 +1,6 @@
 export * from './auto-play';
+export * from './reduce';
+export * from './tv-restore';
 export * from './errors';
 export * from './playback-sync';
 export * from './websocket';
