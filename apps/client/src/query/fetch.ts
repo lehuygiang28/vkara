@@ -2,11 +2,7 @@ import type { YouTubeVideo } from '@vkara/youtube';
 
 import { queryClient } from '@/query/client';
 import { queryKeys } from '@/query/keys';
-import {
-    checkEmbeddableStatus,
-    getRelatedVideos,
-    searchYoutube,
-} from '@/services/youtube-api';
+import { checkEmbeddableStatus, getRelatedVideos, searchYoutube } from '@/services/youtube-api';
 
 function fetchCached<T>(
     queryKey: readonly unknown[],
@@ -43,6 +39,7 @@ export function fetchRelatedPage(
         queryKeys.related(videoId, continuation),
         (querySignal) => getRelatedVideos(videoId, continuation, querySignal),
         signal,
+        5 * 60_000,
     );
 }
 
@@ -62,6 +59,7 @@ export function fetchBrowseSearchPage(
                 signal: querySignal,
             }),
         signal,
+        5 * 60_000,
     );
 }
 

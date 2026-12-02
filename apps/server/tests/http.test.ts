@@ -5,9 +5,7 @@ import { createApp } from '../src/app';
 import { readJsonBody } from '../src/http';
 import { memoryRoomStore } from '../src/store';
 
-function testApp(
-    options?: Parameters<typeof createApp>[1],
-) {
+function testApp(options?: Parameters<typeof createApp>[1]) {
     const actor = createRoomActor({ store: memoryRoomStore() });
     return createApp(actor, options).app;
 }
@@ -68,5 +66,48 @@ describe('youtube HTTP routes', () => {
 
         expect(response.status).toBe(200);
         expect(await response.json()).toMatchObject({ playlist: { title: 'Night' } });
+    });
+
+    it('serves a repeated search from the cache', async () => {
+        let calls = 0;
+        const app = testApp({
+            search: async () => {
+                calls += 1;
+                return { items: [], continuation: null };
+            },
+        });
+        const request = () =>
+            app.request('http://localhost/search', {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({ query: 'karaoke' }),
+            });
+
+        expect((await request()).status).toBe(200);
+        expect((await request()).status).toBe(200);
+        expect(calls).toBe(1);
+    });
+
+    it('does not cache a search continuation', async () => {
+        let calls = 0;
+        const app = testApp({
+            search: async (_query, continuation) => {
+                calls += 1;
+                return { items: [], continuation: continuation ? null : 'next' };
+            },
+        });
+        const request = (continuation?: string) =>
+            app.request('http://localhost/search', {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({
+                    query: 'karaoke',
+                    ...(continuation ? { continuation } : {}),
+                }),
+            });
+
+        await request();
+        await request('next');
+        expect(calls).toBe(2);
     });
 });

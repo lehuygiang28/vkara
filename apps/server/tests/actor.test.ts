@@ -127,7 +127,10 @@ describe('room actor', () => {
             roomId: '1234',
             password: 'nope-password',
         });
-        expect(missing[0]?.message).toEqual({ type: 'errorWithCode', code: ErrorCode.INCORRECT_PASSWORD });
+        expect(missing[0]?.message).toEqual({
+            type: 'errorWithCode',
+            code: ErrorCode.INCORRECT_PASSWORD,
+        });
         expect(wrong[0]?.message).toEqual(missing[0]?.message);
     });
 
@@ -156,7 +159,10 @@ describe('room actor', () => {
             roomId: '1234',
             password: 'secret-password',
         });
-        expect(blocked[0]?.message).toEqual({ type: 'errorWithCode', code: ErrorCode.INCORRECT_PASSWORD });
+        expect(blocked[0]?.message).toEqual({
+            type: 'errorWithCode',
+            code: ErrorCode.INCORRECT_PASSWORD,
+        });
         const stored = await rooms.readRoom('1234');
         expect(Object.keys(stored?.participants ?? {})).toHaveLength(1);
     });
@@ -190,14 +196,20 @@ describe('room actor', () => {
             type: 'addVideo',
             video: video('okvideoid01'),
         });
-        expect(duplicate[0]?.message).toEqual({ type: 'errorWithCode', code: ErrorCode.ALREADY_IN_QUEUE });
+        expect(duplicate[0]?.message).toEqual({
+            type: 'errorWithCode',
+            code: ErrorCode.ALREADY_IN_QUEUE,
+        });
         const blocked = await rooms.handle('tv', {
             id: 'a3',
             timestamp: now,
             type: 'addVideo',
             video: video('blockedvide'),
         });
-        expect(blocked[0]?.message).toEqual({ type: 'errorWithCode', code: ErrorCode.VIDEO_NOT_EMBEDDABLE });
+        expect(blocked[0]?.message).toEqual({
+            type: 'errorWithCode',
+            code: ErrorCode.VIDEO_NOT_EMBEDDABLE,
+        });
         const stored = await rooms.readRoom('1234');
         expect(stored?.playingNow?.id).toBe('okvideoid01');
         expect(stored?.videoQueue).toHaveLength(0);
@@ -211,7 +223,10 @@ describe('room actor', () => {
             type: 'addVideo',
             video: video('othervideo1'),
         });
-        expect(failed[0]?.message).toEqual({ type: 'errorWithCode', code: ErrorCode.INTERNAL_ERROR });
+        expect(failed[0]?.message).toEqual({
+            type: 'errorWithCode',
+            code: ErrorCode.INTERNAL_ERROR,
+        });
         const after = await rooms.readRoom('1234');
         expect(after?.playingNow?.id).toBe('okvideoid01');
         expect(after?.videoQueue.map((item) => item.id)).toEqual([]);
@@ -222,8 +237,18 @@ describe('room actor', () => {
         const rooms = actor();
         rooms.attach('tv', '1.1.1.1');
         await rooms.handle('tv', { id: 'c1', timestamp: now, type: 'createRoom' });
-        await rooms.handle('tv', { id: 'a1', timestamp: now, type: 'addVideo', video: video('firstvideo1') });
-        await rooms.handle('tv', { id: 'a2', timestamp: now, type: 'addVideo', video: video('secondvide2') });
+        await rooms.handle('tv', {
+            id: 'a1',
+            timestamp: now,
+            type: 'addVideo',
+            video: video('firstvideo1'),
+        });
+        await rooms.handle('tv', {
+            id: 'a2',
+            timestamp: now,
+            type: 'addVideo',
+            video: video('secondvide2'),
+        });
         const stale = await rooms.handle('tv', {
             id: 'f1',
             timestamp: now,
@@ -240,5 +265,70 @@ describe('room actor', () => {
         expect(advanced.some((item) => item.message.type === 'roomUpdate')).toBe(true);
         const stored = await rooms.readRoom('1234');
         expect(stored?.playingNow?.id).toBe('secondvide2');
+    });
+
+    it('keeps a playback clock tick in memory and off the full room broadcast', async () => {
+        const sets: string[] = [];
+        const store = memoryRoomStore();
+        const wrapped: RoomStore = {
+            ...store,
+            async set(key, value, ttlSeconds) {
+                sets.push(value);
+                await store.set(key, value, ttlSeconds);
+            },
+        };
+        const rooms = actor({ store: wrapped });
+        rooms.attach('tv', '1.1.1.1');
+        await rooms.handle('tv', { id: 'c1', timestamp: now, type: 'createRoom' });
+        await rooms.handle('tv', {
+            id: 'a1',
+            timestamp: now,
+            type: 'addVideo',
+            video: video('okvideoid01'),
+        });
+        const writesAfterQueue = sets.length;
+        const synced = await rooms.handle('tv', {
+            id: 't1',
+            timestamp: now,
+            type: 'syncPlaybackPosition',
+            time: 40,
+            videoId: 'okvideoid01',
+        });
+        expect(sets).toHaveLength(writesAfterQueue);
+        expect(synced.some((item) => item.message.type === 'roomUpdate')).toBe(false);
+        expect(synced.some((item) => item.message.type === 'currentTimeChanged')).toBe(true);
+        const stored = await rooms.readRoom('1234');
+        expect(stored?.currentTime).toBe(40);
+    });
+
+    it('answers a ping while another room is waiting on an embed check', async () => {
+        let release: () => void = () => {};
+        const gate = new Promise<void>((resolve) => {
+            release = resolve;
+        });
+        const rooms = actor({
+            embeddable: async () => {
+                await gate;
+                return true;
+            },
+        });
+        rooms.attach('tv', '1.1.1.1');
+        await rooms.handle('tv', { id: 'c1', timestamp: now, type: 'createRoom' });
+        const adding = rooms.handle('tv', {
+            id: 'a1',
+            timestamp: now,
+            type: 'addVideo',
+            video: video('okvideoid01'),
+        });
+        rooms.attach('phone', '2.2.2.2');
+        const ping = await Promise.race([
+            rooms.handle('phone', { id: 'p1', timestamp: now, type: 'ping' }),
+            new Promise<never>((_, reject) => {
+                setTimeout(() => reject(new Error('ping blocked')), 200);
+            }),
+        ]);
+        expect(ping[0]?.message).toEqual({ type: 'pong' });
+        release();
+        await adding;
     });
 });

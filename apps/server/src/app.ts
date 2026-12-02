@@ -13,7 +13,7 @@ import {
     youtubeSearchBodySchema,
     youtubeSearchSuggestionsBodySchema,
 } from '@vkara/validators/youtube/http';
-import { ErrorCode, type ServerMessage } from '@vkara/room';
+import { ErrorCode } from '@vkara/room';
 
 import type { createRoomActor } from './actor.ts';
 import { clientIp } from './client-ip.ts';
@@ -21,7 +21,14 @@ import { experimentsEnabledFromEnv } from './config.ts';
 import { videoIsEmbeddable } from './embed.ts';
 import { readJsonBody } from './http.ts';
 import { createSlidingWindow } from './rate-limit.ts';
-import { playlistDetails, relatedVideos, searchVideos, suggestQueries, type PlaylistPayload } from './youtube.ts';
+import {
+    playlistDetails,
+    relatedVideos,
+    searchVideos,
+    suggestQueries,
+    type PlaylistPayload,
+} from './youtube.ts';
+import { memoryJsonCache, rememberJson, type JsonCache } from './json-cache.ts';
 
 type Actor = ReturnType<typeof createRoomActor>;
 
@@ -49,12 +56,17 @@ export function createApp(
             playlistUrlOrId: string,
             limits?: { videoLimit?: number; fetchAll?: boolean },
         ) => Promise<PlaylistPayload>;
+        cache?: JsonCache;
     },
 ) {
     const app = new Hono();
     const requests = options?.requests ?? createSlidingWindow(20, 1000);
     const origin = options?.origin ?? 'http://localhost:3000';
     const clientRoot = options?.clientRoot ?? 'apps/client/dist';
+    const cache = options?.cache ?? memoryJsonCache();
+    const searchTtlSeconds = 120;
+    const suggestTtlSeconds = 600;
+    const relatedTtlSeconds = 120;
 
     app.use('*', async (c, next) => {
         if (c.req.method !== 'POST') return next();
@@ -78,7 +90,13 @@ export function createApp(
         const parsed = youtubeSearchBodySchema.safeParse(body.value);
         if (!parsed.success) return c.json({ code: 'invalidMessage' }, 400);
         return fromUpstream(c, () =>
-            (options?.search ?? searchVideos)(parsed.data.query, parsed.data.continuation),
+            rememberJson(
+                cache,
+                parsed.data.continuation ? null : `yt:search:${parsed.data.query}`,
+                searchTtlSeconds,
+                () =>
+                    (options?.search ?? searchVideos)(parsed.data.query, parsed.data.continuation),
+            ),
         );
     });
 
@@ -87,7 +105,11 @@ export function createApp(
         if (!body.ok) return c.json({ code: 'invalidMessage' }, 400);
         const parsed = youtubeSearchSuggestionsBodySchema.safeParse(body.value);
         if (!parsed.success) return c.json({ code: 'invalidMessage' }, 400);
-        return fromUpstream(c, () => (options?.suggest ?? suggestQueries)(parsed.data.query));
+        return fromUpstream(c, () =>
+            rememberJson(cache, `yt:suggest:${parsed.data.query}`, suggestTtlSeconds, () =>
+                (options?.suggest ?? suggestQueries)(parsed.data.query),
+            ),
+        );
     });
 
     app.post('/related', async (c) => {
@@ -96,7 +118,16 @@ export function createApp(
         const parsed = youtubeRelatedBodySchema.safeParse(body.value);
         if (!parsed.success) return c.json({ code: 'invalidMessage' }, 400);
         return fromUpstream(c, () =>
-            (options?.related ?? relatedVideos)(parsed.data.videoId, parsed.data.continuation),
+            rememberJson(
+                cache,
+                parsed.data.continuation ? null : `yt:related:${parsed.data.videoId}`,
+                relatedTtlSeconds,
+                () =>
+                    (options?.related ?? relatedVideos)(
+                        parsed.data.videoId,
+                        parsed.data.continuation,
+                    ),
+            ),
         );
     });
 
@@ -152,9 +183,9 @@ export function createApp(
     return { app, requests };
 }
 
-export function startServer(actor: Actor, port: number) {
+export function startServer(actor: Actor, port: number, options?: { cache?: JsonCache }) {
     const requests = createSlidingWindow(20, 1000);
-    const { app } = createApp(actor, { requests });
+    const { app } = createApp(actor, { requests, cache: options?.cache });
     const server = createServer(getRequestListener(app.fetch));
     const sockets = new WebSocketServer({ server, path: '/ws' });
 
@@ -167,13 +198,13 @@ export function startServer(actor: Actor, port: number) {
             forwardedFor: Array.isArray(forwarded) ? forwarded[0] : forwarded,
             socketAddress: request.socket.remoteAddress,
         });
-        const send = (message: ServerMessage) => {
-            if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(message));
+        const send = (payload: string) => {
+            if (socket.readyState === socket.OPEN) socket.send(payload);
         };
         actor.attach(id, ip, send);
         socket.on('message', (data) => {
             if (!requests.allow(ip, Date.now())) {
-                send({ type: 'errorWithCode', code: ErrorCode.INVALID_MESSAGE });
+                send(JSON.stringify({ type: 'errorWithCode', code: ErrorCode.INVALID_MESSAGE }));
                 return;
             }
             const text = typeof data === 'string' ? data : data.toString();

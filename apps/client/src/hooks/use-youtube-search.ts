@@ -1,5 +1,5 @@
-import { useMemo } from 'react';
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { useEffect, useMemo, useRef } from 'react';
+import { keepPreviousData, useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { blendSuggestions } from '@vkara/personalization';
 import type { YouTubeVideo } from '@vkara/youtube';
 
@@ -43,12 +43,12 @@ export function useSearchResults() {
     const query = useInfiniteQuery({
         queryKey: queryKeys.search(provider, trimmed, isKaraoke),
         enabled: trimmed.length > 0,
+        staleTime: 5 * 60_000,
+        gcTime: 30 * 60_000,
         initialPageParam: null as SearchCursor | null,
-        queryFn: async ({ pageParam, signal }) => {
+        queryFn: ({ pageParam, signal }) => {
             if (!pageParam) {
-                const result = await searchFirstPage({ query: trimmed, isKaraoke, signal });
-                usePersonalizationStore.getState().recordSearch(trimmed, isKaraoke);
-                return result;
+                return searchFirstPage({ query: trimmed, isKaraoke, signal });
             }
             return searchNextPage({
                 query: trimmed,
@@ -61,6 +61,15 @@ export function useSearchResults() {
         },
         getNextPageParam: (last) => nextSearchCursor(provider, last),
     });
+
+    const recordedSearch = useRef<string | null>(null);
+    useEffect(() => {
+        if (!query.data?.pages.length || trimmed.length === 0) return;
+        const key = `${provider}:${trimmed}:${isKaraoke}`;
+        if (recordedSearch.current === key) return;
+        recordedSearch.current = key;
+        usePersonalizationStore.getState().recordSearch(trimmed, isKaraoke);
+    }, [isKaraoke, provider, query.data, trimmed]);
 
     const searchResults = useMemo(() => pagesToVideos(query.data?.pages), [query.data]);
     const firstPageFailed = query.isError && searchResults.length === 0;
@@ -85,6 +94,8 @@ export function useSearchSuggestions(input: string, localQueries: string[]) {
     const query = useQuery({
         queryKey: queryKeys.suggestions(trimmed),
         enabled: remoteEnabled,
+        staleTime: 5 * 60_000,
+        placeholderData: keepPreviousData,
         queryFn: ({ signal }) => getYoutubeSuggestions(trimmed, signal),
     });
 

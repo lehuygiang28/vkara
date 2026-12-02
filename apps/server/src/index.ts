@@ -3,6 +3,7 @@ import Redis from 'ioredis';
 
 import { createRoomActor } from './actor.ts';
 import { videoIsEmbeddable } from './embed.ts';
+import { redisJsonCache } from './json-cache.ts';
 import { startServer } from './app.ts';
 import { playlistVideos } from './youtube.ts';
 import { redisRoomStore } from './store.ts';
@@ -17,7 +18,7 @@ const actor = createRoomActor({
         playlistVideos(playlistUrlOrId, { fetchAll: true, videoLimit: 200 }),
 });
 
-startServer(actor, port);
+startServer(actor, port, { cache: redisJsonCache(redis) });
 setInterval(() => {
     void actor.sweep();
 }, 60_000);

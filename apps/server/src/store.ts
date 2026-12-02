@@ -2,8 +2,10 @@ import type { Redis } from 'ioredis';
 
 export type RoomStore = {
     get(key: string): Promise<string | null>;
-    set(key: string, value: string): Promise<void>;
-    setNx(key: string, value: string): Promise<boolean>;
+    set(key: string, value: string, ttlSeconds?: number): Promise<void>;
+    setNx(key: string, value: string, ttlSeconds?: number): Promise<boolean>;
+    /** Refresh a key's lifetime without rewriting its value. */
+    expire(key: string, ttlSeconds: number): Promise<void>;
     del(key: string): Promise<void>;
 };
 
@@ -21,6 +23,7 @@ export function memoryRoomStore(): RoomStore {
             data.set(key, value);
             return true;
         },
+        async expire() {},
         async del(key) {
             data.delete(key);
         },
@@ -32,12 +35,22 @@ export function redisRoomStore(redis: Redis): RoomStore {
         async get(key) {
             return redis.get(key);
         },
-        async set(key, value) {
+        async set(key, value, ttlSeconds) {
+            if (ttlSeconds && ttlSeconds > 0) {
+                await redis.set(key, value, 'EX', ttlSeconds);
+                return;
+            }
             await redis.set(key, value);
         },
-        async setNx(key, value) {
-            const result = await redis.set(key, value, 'NX');
+        async setNx(key, value, ttlSeconds) {
+            const result =
+                ttlSeconds && ttlSeconds > 0
+                    ? await redis.set(key, value, 'EX', ttlSeconds, 'NX')
+                    : await redis.set(key, value, 'NX');
             return result === 'OK';
+        },
+        async expire(key, ttlSeconds) {
+            await redis.expire(key, ttlSeconds);
         },
         async del(key) {
             await redis.del(key);
