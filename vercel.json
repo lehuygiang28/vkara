@@ -1,0 +1,8 @@
+{
+    "$schema": "https://openapi.vercel.sh/vercel.json",
+    "framework": "vite",
+    "installCommand": "pnpm install --config.engine-strict=false",
+    "buildCommand": "pnpm --filter @vkara/client build",
+    "outputDirectory": "apps/client/dist",
+    "rewrites": [{ "source": "/(.*)", "destination": "/index.html" }]
+}
