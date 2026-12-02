@@ -7,6 +7,7 @@
         "dev": "node --watch --experimental-strip-types src/index.ts",
         "start": "node --experimental-strip-types src/index.ts",
         "test": "vitest run --config ../../vitest.config.mts --project @vkara/server",
+        "lint": "eslint . --max-warnings 0",
         "typecheck": "tsc --noEmit"
     },
     "dependencies": {
