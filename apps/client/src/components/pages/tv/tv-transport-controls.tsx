@@ -1,5 +1,3 @@
-'use client';
-
 import { Pause, Play, RotateCcw, SkipForward, Settings } from 'lucide-react';
 import { FocusContext, useFocusable } from '@noriginmedia/norigin-spatial-navigation-react';
 import { useEffect, type ReactNode } from 'react';

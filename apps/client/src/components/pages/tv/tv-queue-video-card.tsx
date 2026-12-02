@@ -1,5 +1,3 @@
-'use client';
-
 import type { YouTubeVideo } from '@vkara/youtube';
 import { coerceViewCount, formatViewCount } from '@vkara/youtube';
 import { getVideoThumbnailUrl, isVideoLive } from '@vkara/tiktok';
@@ -100,7 +98,6 @@ export function TvQueueVideoCard({
             {({ focused }) => (
                 <article data-tv-queue-item={video.id} className="tv-queue-card__frame">
                     <div className={cn('tv-queue-thumb', tvQueueThumbFrame(focused, isNowPlaying))}>
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
                         <img
                             src={thumb}
                             alt=""

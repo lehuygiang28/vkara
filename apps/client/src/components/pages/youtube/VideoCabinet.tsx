@@ -1,5 +1,3 @@
-'use client';
-
 import { useCallback } from 'react';
 import { ListVideo, MoveUp, Play, Search, Star, Trash2 } from 'lucide-react';
 import type { YouTubeVideo } from '@vkara/youtube';

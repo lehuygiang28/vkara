@@ -1,5 +1,3 @@
-'use client';
-
 import { forwardRef } from 'react';
 import { Clock3, ListVideo, MoreHorizontal, Search, Settings, SlidersVertical, Star } from 'lucide-react';
 

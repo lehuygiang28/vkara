@@ -1,13 +1,11 @@
 import { resolveUrl } from '@vkara/room';
 
-import { env } from '@/env';
-
-const DEFAULT_API_URL = 'http://localhost:8000';
-
-/** Resolve REST API origin; optional override falls back to `NEXT_PUBLIC_API_URL`. */
+/** Same origin as the page. Vite proxies these paths to the Node server in dev. */
 export function resolveApiBaseUrl(override?: string | null): string {
-    const base = override?.trim() || env.NEXT_PUBLIC_API_URL || DEFAULT_API_URL;
-    return resolveUrl(base);
+    const base = override?.trim();
+    if (base) return resolveUrl(base);
+    if (typeof window !== 'undefined') return window.location.origin;
+    return 'http://localhost:3000';
 }
 
 const API_URL = resolveApiBaseUrl();
@@ -24,7 +22,7 @@ function buildApiUrl(path: string, baseUrl?: string | null): string {
 type JsonRecord = Record<string, unknown>;
 
 export type ApiPostOptions = {
-    /** When set, use this origin instead of `NEXT_PUBLIC_API_URL` (empty → default API). */
+    /** When set, use this origin instead of the page origin. */
     baseUrl?: string | null;
 };
 

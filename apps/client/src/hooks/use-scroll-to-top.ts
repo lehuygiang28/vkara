@@ -1,5 +1,3 @@
-'use client';
-
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 
 export const SCROLL_TO_TOP_THRESHOLD = 200;

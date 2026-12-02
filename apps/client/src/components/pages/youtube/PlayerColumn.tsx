@@ -1,5 +1,3 @@
-'use client';
-
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
 
 import { Settings } from 'lucide-react';

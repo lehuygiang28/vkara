@@ -1,5 +1,3 @@
-'use client';
-
 import type { ReactNode } from 'react';
 import { I18nProviderClient } from '../locales/client';
 

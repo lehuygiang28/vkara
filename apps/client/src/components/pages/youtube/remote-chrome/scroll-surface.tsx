@@ -1,5 +1,3 @@
-'use client';
-
 import { useCallback, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 
 import { ScrollToTopListButton } from '@/components/scroll-to-top-list';

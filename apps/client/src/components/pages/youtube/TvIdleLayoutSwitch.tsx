@@ -1,5 +1,3 @@
-'use client';
-
 import { LayoutModeSwitch } from '@/components/layout-mode-switch';
 import { cn } from '@/lib/utils';
 import type { YouTubeStoreLayoutMode } from '@/store/youtubeStore';

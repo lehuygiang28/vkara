@@ -1,5 +1,3 @@
-'use client';
-
 import type { VideoSource } from '@vkara/youtube';
 import { Check } from 'lucide-react';
 import { useTheme } from 'next-themes';

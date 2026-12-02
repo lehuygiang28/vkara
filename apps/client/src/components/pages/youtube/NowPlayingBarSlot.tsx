@@ -1,5 +1,3 @@
-'use client';
-
 import { motion, useReducedMotion } from 'framer-motion';
 import { forwardRef, useCallback, type ReactNode } from 'react';
 

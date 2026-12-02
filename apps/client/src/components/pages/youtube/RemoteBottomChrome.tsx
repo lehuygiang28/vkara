@@ -1,5 +1,3 @@
-'use client';
-
 import { MobileBottomNav } from './MobileBottomNav';
 import { NowPlayingBar } from './NowPlayingBar';
 import { NowPlayingBarSlot } from './NowPlayingBarSlot';

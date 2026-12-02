@@ -1,5 +1,3 @@
-'use client';
-
 import { useScopedI18n } from '@/locales/client';
 import { useAppSettingsStore } from '@/store/appSettingsStore';
 import { useWhisperAvailable } from '@/hooks/use-whisper-available';

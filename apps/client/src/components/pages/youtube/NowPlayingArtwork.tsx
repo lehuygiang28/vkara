@@ -1,6 +1,3 @@
-'use client';
-
-import Image from 'next/image';
 import { Play } from 'lucide-react';
 
 import { isTikTokThumbnailVideo } from '@vkara/tiktok';
@@ -90,13 +87,11 @@ export function NowPlayingArtwork({
                     )}
                 >
                     {useTikTokImage && src ? (
-                        <Image
+                        <img
                             src={src}
                             alt=""
-                            fill
                             sizes="(max-width: 390px) 48px, 56px"
                             className={imageClassName}
-                            unoptimized
                         />
                     ) : (
                         <YouTubeThumbnailImage
@@ -104,7 +99,6 @@ export function NowPlayingArtwork({
                             videoId={videoId}
                             size="list"
                             alt=""
-                            fill
                             sizes="(max-width: 390px) 48px, 56px"
                             className={imageClassName}
                         />

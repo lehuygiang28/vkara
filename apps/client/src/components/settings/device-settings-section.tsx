@@ -1,5 +1,3 @@
-'use client';
-
 import { AppearanceSettingsInline } from '@/components/settings/appearance-settings-inline';
 import { SettingsGroup, SettingsSection } from '@/components/settings/settings-section';
 import { SearchHistorySettingsRow } from '@/components/settings/search-history-settings-row';

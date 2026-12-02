@@ -1,5 +1,3 @@
-'use client';
-
 import { getVideoThumbnailSrcSet, getVideoThumbnailUrl, isVideoLive } from '@vkara/tiktok';
 import { useScopedI18n } from '@/locales/client';
 import { useYouTubeStore } from '@/store/youtubeStore';

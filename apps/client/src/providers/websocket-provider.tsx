@@ -1,11 +1,8 @@
-'use client';
-
 import React, { createContext, useContext, useEffect, useRef, useCallback, useMemo } from 'react';
-import { usePathname, useSearchParams } from 'next/navigation';
+import { useLocation } from 'react-router';
 
 import { isValidRoomId, resolveWebSocketEndpoint } from '@vkara/room';
 
-import { env } from '@/env';
 import { ErrorCode } from '@vkara/room';
 import type { WebSocketState } from '@/types/websocket.type';
 import { parseUrlCommands } from '@vkara/url-commands';
@@ -36,18 +33,8 @@ interface EnhancedWebSocketState extends WebSocketState {
 const WebSocketContext = createContext<EnhancedWebSocketState | undefined>(undefined);
 
 function getWebSocketUrl(): string {
-    const wsEnv = env.NEXT_PUBLIC_WS_URL?.trim();
-    if (wsEnv) {
-        return resolveWebSocketEndpoint(wsEnv);
-    }
-
-    const apiEnv = env.NEXT_PUBLIC_API_URL?.trim();
-    if (apiEnv?.startsWith('/')) {
-        const protocol = window.location.protocol === 'https:' ? 'wss' : 'ws';
-        return `${protocol}://${window.location.host}/ws`;
-    }
-
-    return resolveWebSocketEndpoint('ws://localhost:8000');
+    const protocol = window.location.protocol === 'https:' ? 'wss' : 'ws';
+    return resolveWebSocketEndpoint(`${protocol}://${window.location.host}`);
 }
 
 export const useWebSocket = (): EnhancedWebSocketState => {
@@ -59,8 +46,8 @@ export const useWebSocket = (): EnhancedWebSocketState => {
 };
 
 export const WebSocketProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-    const pathname = usePathname();
-    const searchParams = useSearchParams();
+    const { pathname, search } = useLocation();
+    const searchParams = new URLSearchParams(search);
     const connectionStatus = useWebSocketStore((s) => s.connectionStatus);
     const connectionEpoch = useWebSocketStore((s) => s.connectionEpoch);
     const roomSessionEpoch = useWebSocketStore((s) => s.roomSessionEpoch);

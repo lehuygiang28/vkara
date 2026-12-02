@@ -1,5 +1,3 @@
-'use client';
-
 import { coerceViewCount, formatViewCount } from '@vkara/youtube';
 import { isVideoLive } from '@vkara/tiktok';
 

@@ -1,5 +1,3 @@
-'use client';
-
 import { useCallback, useEffect, useRef, type RefObject } from 'react';
 
 import { applyRemoteChromeVars, resetRemoteChromeVars } from '@/lib/remote-chrome';

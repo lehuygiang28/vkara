@@ -1,6 +1,4 @@
-'use client';
-
-import dynamic from 'next/dynamic';
+import { load } from '@/lib/load';
 import { memo } from 'react';
 
 import type { RawClientMessage } from '@vkara/room';
@@ -12,14 +10,11 @@ import { markServerPlaybackCommand } from '@/lib/youtube-playback-sync';
 import { useYouTubeStore } from '@/store/youtubeStore';
 import type { YouTubeStoreLayoutMode } from '@/store/youtubeStore';
 
-const YoutubeTvEmbed = dynamic(
-    () => import('./youtube-tv-embed').then((mod) => mod.YoutubeTvEmbed),
-    { ssr: false },
+const YoutubeTvEmbed = load(() =>
+    import('./youtube-tv-embed').then((mod) => mod.YoutubeTvEmbed),
 );
 
-const TikTokTvEmbed = dynamic(() => import('./tiktok-tv-embed').then((mod) => mod.TikTokTvEmbed), {
-    ssr: false,
-});
+const TikTokTvEmbed = load(() => import('./tiktok-tv-embed').then((mod) => mod.TikTokTvEmbed));
 
 type PlayerEmbedSurfaceProps = {
     playingNowId: string;

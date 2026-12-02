@@ -1,5 +1,3 @@
-'use client';
-
 import { useEffect } from 'react';
 
 /** Unregister legacy vkara service workers and drop old PWA caches (one-time per visit). */

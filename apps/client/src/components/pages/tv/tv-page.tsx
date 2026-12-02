@@ -1,6 +1,4 @@
-'use client';
-
-import dynamic from 'next/dynamic';
+import { load } from '@/lib/load';
 import { useEffect } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 
@@ -13,7 +11,7 @@ import { useWebSocketStore } from '@/store/websocketStore';
 import { useTvRouteBootstrap } from '@/hooks/use-tv-route-bootstrap';
 import { useTvOverlayStack } from '@/hooks/use-tv-overlay-stack';
 import { usePlaybackPositionSync } from '@/hooks/use-playback-position-sync';
-import { useStripRoomQueryFromUrl } from '@/hooks/use-strip-room-query';
+import { useApplyUrlCommands } from '@/hooks/use-apply-url-commands';
 import { seedTvFocus, TV_FOCUS_KEYS } from '@/lib/tv-spatial-nav';
 
 import { TvSpatialRoot } from './tv-spatial-root';
@@ -21,33 +19,26 @@ import { TvPlayerHost } from './tv-player-host';
 import { TvEmbedFocusGuard } from './tv-embed-focus-guard';
 import { TvNextUpGate } from './tv-next-up-gate';
 
-const ConnectionStatusToast = dynamic(
-    () =>
-        import('@/components/connection-status-toast').then((m) => ({
-            default: m.ConnectionStatusToast,
-        })),
-    { ssr: false },
+const ConnectionStatusToast = load(() =>
+    import('@/components/connection-status-toast').then((m) => ({
+        default: m.ConnectionStatusToast,
+    })),
 );
 
-const TvLobby = dynamic(() => import('./tv-lobby').then((m) => ({ default: m.TvLobby })), {
-    ssr: false,
-});
-const TvPlayerChrome = dynamic(
-    () => import('./tv-player-chrome').then((m) => ({ default: m.TvPlayerChrome })),
-    { ssr: false },
+const TvLobby = load(() => import('./tv-lobby').then((m) => ({ default: m.TvLobby })));
+const TvPlayerChrome = load(() =>
+    import('./tv-player-chrome').then((m) => ({ default: m.TvPlayerChrome })),
 );
-const TvPlayerFixedQr = dynamic(
-    () => import('./tv-player-fixed-qr').then((m) => ({ default: m.TvPlayerFixedQr })),
-    { ssr: false },
+const TvPlayerFixedQr = load(() =>
+    import('./tv-player-fixed-qr').then((m) => ({ default: m.TvPlayerFixedQr })),
 );
-const TvSettingsPanel = dynamic(
-    () => import('./tv-settings-panel').then((m) => ({ default: m.TvSettingsPanel })),
-    { ssr: false },
+const TvSettingsPanel = load(() =>
+    import('./tv-settings-panel').then((m) => ({ default: m.TvSettingsPanel })),
 );
 
 export default function TvPage() {
     useTvRouteBootstrap();
-    useStripRoomQueryFromUrl();
+    useApplyUrlCommands();
     usePlaybackPositionSync();
 
     const tToast = useScopedI18n('toast');

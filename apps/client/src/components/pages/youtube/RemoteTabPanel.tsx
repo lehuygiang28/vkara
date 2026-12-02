@@ -1,5 +1,3 @@
-'use client';
-
 import type { ReactNode } from 'react';
 
 /** Tab content column. Scroll surfaces must use `remote-chrome/RemoteScrollRoot` or `VideoList`. */

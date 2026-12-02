@@ -1,16 +1,38 @@
-'use client';
-
-import { type ReactNode, useCallback, useMemo } from 'react';
-import * as Sentry from '@sentry/nextjs';
+import { Component, type ReactNode, useCallback, useMemo } from 'react';
 
 import { RecoveryShell } from '@/components/sentry/recovery-shell';
 import { useErrorBoundaryRecovery } from '@/hooks/use-error-boundary-recovery';
 import { documentRecoveryPhaseLabel } from '@/lib/recovery-phase-label';
 
 type FallbackProps = {
-    error: unknown;
+    error: Error;
     resetError: () => void;
 };
+
+type BoundaryProps = {
+    children?: ReactNode;
+    fallback: (props: FallbackProps) => ReactNode;
+};
+
+type BoundaryState = { error: Error | null };
+
+class RenderBoundary extends Component<BoundaryProps, BoundaryState> {
+    state: BoundaryState = { error: null };
+
+    static getDerivedStateFromError(error: Error): BoundaryState {
+        return { error };
+    }
+
+    render() {
+        if (this.state.error) {
+            return this.props.fallback({
+                error: this.state.error,
+                resetError: () => this.setState({ error: null }),
+            });
+        }
+        return this.props.children;
+    }
+}
 
 function toRecoverableError(error: unknown): Error & { digest?: string } {
     if (error instanceof Error) {
@@ -21,9 +43,7 @@ function toRecoverableError(error: unknown): Error & { digest?: string } {
 
 function AutoRecoverFallback({ error, resetError }: FallbackProps) {
     const recoverable = useMemo(() => toRecoverableError(error), [error]);
-    const phase = useErrorBoundaryRecovery(recoverable, resetError, {
-        boundaryTag: 'react_tree',
-    });
+    const phase = useErrorBoundaryRecovery(recoverable, resetError);
     const shellPhase = phase === 'reporting' ? 'retrying' : phase;
 
     return (
@@ -35,20 +55,11 @@ function AutoRecoverFallback({ error, resetError }: FallbackProps) {
     );
 }
 
-/**
- * Client-tree safety net under the locale layout.
- * Catches render errors that never reach `error.tsx`, reports to Sentry, auto-recovers.
- * Must not call next-intl: Intl.PluralRules is missing on Safari 12.
- */
 export function AppErrorBoundary({ children }: { children: ReactNode }) {
     const renderFallback = useCallback(
         (props: FallbackProps) => <AutoRecoverFallback {...props} />,
         [],
     );
 
-    return (
-        <Sentry.ErrorBoundary fallback={renderFallback} showDialog={false}>
-            {children}
-        </Sentry.ErrorBoundary>
-    );
+    return <RenderBoundary fallback={renderFallback}>{children}</RenderBoundary>;
 }

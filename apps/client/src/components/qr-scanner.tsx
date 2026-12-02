@@ -1,6 +1,4 @@
-'use client';
-
-import dynamic from 'next/dynamic';
+import { load } from '@/lib/load';
 import { useState } from 'react';
 import { QrCode } from 'lucide-react';
 
@@ -8,9 +6,8 @@ import { Button } from '@/components/ui/button';
 import { useScopedI18n } from '@/locales/client';
 import { cn } from '@/lib/utils';
 
-const QRScannerDialog = dynamic(
-    () => import('./qr-scanner-dialog').then((mod) => mod.QRScannerDialog),
-    { ssr: false },
+const QRScannerDialog = load(() =>
+    import('./qr-scanner-dialog').then((mod) => mod.QRScannerDialog),
 );
 
 interface QRScannerProps {

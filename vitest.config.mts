@@ -17,6 +17,14 @@ export default defineConfig({
             },
             {
                 test: {
+                    name: '@vkara/client',
+                    root: path.join(repoRoot, 'apps/client'),
+                    include: ['tests/**/*.test.ts'],
+                    environment: 'node',
+                },
+            },
+            {
+                test: {
                     name: '@vkara/youtube',
                     root: path.join(repoRoot, 'packages/youtube'),
                     include: ['tests/**/*.test.ts'],

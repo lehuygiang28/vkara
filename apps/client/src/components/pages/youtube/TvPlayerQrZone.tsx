@@ -1,5 +1,3 @@
-'use client';
-
 import { QRCode } from 'react-qrcode-logo';
 import { motion, useReducedMotion } from 'framer-motion';
 

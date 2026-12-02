@@ -1,5 +1,3 @@
-'use client';
-
 import type { ReactNode } from 'react';
 import { toast as sonner, type ExternalToast } from 'sonner';
 

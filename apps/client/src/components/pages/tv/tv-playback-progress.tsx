@@ -1,5 +1,3 @@
-'use client';
-
 import { isVideoLive } from '@vkara/tiktok';
 
 import { usePlaybackDisplayTime } from '@/hooks/use-playback-display-time';

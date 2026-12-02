@@ -1,5 +1,3 @@
-'use client';
-
 import { useMemo } from 'react';
 import { getCuratedCatalogsForLocale, type UiLocale } from '@vkara/curated-playlists';
 

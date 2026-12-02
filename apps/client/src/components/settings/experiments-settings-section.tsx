@@ -1,5 +1,3 @@
-'use client';
-
 import type { VideoSource } from '@vkara/youtube';
 import { useScopedI18n } from '@/locales/client';
 import { useExperimentsEnabled } from '@/lib/experiments';

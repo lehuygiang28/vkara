@@ -1,6 +1,4 @@
-'use client';
-
-import dynamic from 'next/dynamic';
+import { load } from '@/lib/load';
 import { useEffect } from 'react';
 
 import { TooltipProvider } from '@/components/ui/tooltip';
@@ -15,34 +13,41 @@ import { REMOTE_CHROME_DATASET } from '@/lib/remote-chrome';
 import { useEffectiveLayoutMode } from '@/hooks/use-viewport-layout';
 import { useYouTubeStore } from '@/store/youtubeStore';
 
-const VideoSearch = dynamic(() => import('./VideoSearch').then((mod) => mod.VideoSearch), {
-    loading: () => <RemoteShellSkeleton className="min-h-0 flex-1" />,
-});
+const panelFallback = <RemoteShellSkeleton className="min-h-0 flex-1" />;
 
-const VideoQueue = dynamic(() => import('./VideoQueue').then((mod) => mod.VideoQueue), {
-    loading: () => <RemoteShellSkeleton className="min-h-0 flex-1" />,
-});
-
-const VideoHistory = dynamic(() => import('./VideoHistory').then((mod) => mod.VideoHistory), {
-    loading: () => <RemoteShellSkeleton className="min-h-0 flex-1" />,
-});
-
-const VideoCabinet = dynamic(() => import('./VideoCabinet').then((mod) => mod.VideoCabinet), {
-    loading: () => <RemoteShellSkeleton className="min-h-0 flex-1" />,
-});
-
-const PlayerControlsTabs = dynamic(
-    () => import('./PlayerControlsTabs').then((mod) => mod.PlayerControlsTabs),
-    { loading: () => <RemoteShellSkeleton className="min-h-0 flex-1" /> },
+const VideoSearch = load(
+    () => import('./VideoSearch').then((mod) => mod.VideoSearch),
+    panelFallback,
 );
 
-const RoomSettings = dynamic(() => import('./RoomSettings').then((mod) => mod.RoomSettings), {
-    loading: () => <RemoteShellSkeleton className="min-h-0 flex-1" />,
-});
+const VideoQueue = load(
+    () => import('./VideoQueue').then((mod) => mod.VideoQueue),
+    panelFallback,
+);
 
-const RemoteJoinLobby = dynamic(
+const VideoHistory = load(
+    () => import('./VideoHistory').then((mod) => mod.VideoHistory),
+    panelFallback,
+);
+
+const VideoCabinet = load(
+    () => import('./VideoCabinet').then((mod) => mod.VideoCabinet),
+    panelFallback,
+);
+
+const PlayerControlsTabs = load(
+    () => import('./PlayerControlsTabs').then((mod) => mod.PlayerControlsTabs),
+    panelFallback,
+);
+
+const RoomSettings = load(
+    () => import('./RoomSettings').then((mod) => mod.RoomSettings),
+    panelFallback,
+);
+
+const RemoteJoinLobby = load(
     () => import('./RemoteJoinLobby').then((mod) => mod.RemoteJoinLobby),
-    { loading: () => <RemoteShellSkeleton className="min-h-0 flex-1" /> },
+    panelFallback,
 );
 
 export function RemoteShell() {

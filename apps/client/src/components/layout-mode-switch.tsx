@@ -1,5 +1,3 @@
-'use client';
-
 import { useMemo } from 'react';
 
 import { useLayoutModeChange, type LayoutModeChoice } from '@/hooks/use-layout-mode-change';

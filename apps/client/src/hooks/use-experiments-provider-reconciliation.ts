@@ -1,5 +1,3 @@
-'use client';
-
 import { useEffect } from 'react';
 
 import { reconcileVideoProviderWithExperiments } from '@/lib/reconcile-experiments-provider';

@@ -1,5 +1,3 @@
-'use client';
-
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 
 import { useScrubberValue } from '@/hooks/use-scrubber-value';

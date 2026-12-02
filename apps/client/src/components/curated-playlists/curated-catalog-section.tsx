@@ -1,5 +1,3 @@
-'use client';
-
 import type { CuratedCatalog } from '@vkara/curated-playlists';
 import { parseYoutubePlaylistInput } from '@vkara/youtube';
 

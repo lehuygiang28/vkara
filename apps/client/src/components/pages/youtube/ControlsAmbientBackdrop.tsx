@@ -1,5 +1,3 @@
-'use client';
-
 import { YouTubeThumbnailImage } from '@/components/youtube-thumbnail-image';
 
 interface ControlsAmbientBackdropProps {
@@ -18,7 +16,6 @@ export function ControlsAmbientBackdrop({ src, videoId }: ControlsAmbientBackdro
                 videoId={videoId}
                 size="large"
                 alt=""
-                fill
                 sizes="100vw"
                 className="scale-[1.35] object-cover opacity-45 saturate-[1.65] blur-3xl"
             />

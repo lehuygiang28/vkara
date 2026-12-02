@@ -1,5 +1,3 @@
-'use client';
-
 import { Search, SlidersVertical } from 'lucide-react';
 
 import { getVideoThumbnailUrl } from '@vkara/tiktok';

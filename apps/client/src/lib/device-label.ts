@@ -1,5 +1,3 @@
-'use client';
-
 /**
  * Friendly device labels for anonymous room participants.
  *

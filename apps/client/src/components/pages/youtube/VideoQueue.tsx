@@ -1,5 +1,3 @@
-'use client';
-
 import { useCallback } from 'react';
 import { Trash2, MoveUp, Shuffle, ListMusic, Search, ListVideo } from 'lucide-react';
 

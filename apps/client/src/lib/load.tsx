@@ -2,9 +2,10 @@ import { lazy, Suspense, type ComponentType, type ReactNode } from 'react';
 
 type Loaded<P> = ComponentType<P> | { default: ComponentType<P> };
 
-export default function dynamic<P extends object>(
+/** Load a route or panel on first render. Vite has no server render, so there is no `ssr` switch. */
+export function load<P extends object>(
     loader: () => Promise<Loaded<P>>,
-    options?: { loading?: () => ReactNode; ssr?: boolean },
+    fallback: ReactNode = null,
 ) {
     const Lazy = lazy(() =>
         loader().then((loaded) => {
@@ -12,10 +13,9 @@ export default function dynamic<P extends object>(
             return loaded;
         }),
     );
-    return function Dynamic(props: P) {
-        const pending = options?.loading ? options.loading() : null;
+    return function LoadedView(props: P) {
         return (
-            <Suspense fallback={pending}>
+            <Suspense fallback={fallback}>
                 <Lazy {...props} />
             </Suspense>
         );

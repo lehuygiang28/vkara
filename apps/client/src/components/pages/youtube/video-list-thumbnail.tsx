@@ -1,6 +1,3 @@
-'use client';
-
-import Image from 'next/image';
 import type { ReactNode } from 'react';
 
 import { YouTubeThumbnailImage } from '@/components/youtube-thumbnail-image';
@@ -39,18 +36,15 @@ export function VideoListThumbnail({
                             videoId={videoId}
                             size="list"
                             alt={alt}
-                            fill
                             sizes="(max-width: 640px) 96px, 128px"
-                            className="object-cover"
+                            className="h-full w-full object-cover"
                         />
                     ) : (
-                        <Image
+                        <img
                             src={src}
                             alt={alt}
-                            fill
                             sizes="(max-width: 640px) 96px, 128px"
-                            className="object-cover"
-                            unoptimized
+                            className="h-full w-full object-cover"
                         />
                     )}
                     {overlay}

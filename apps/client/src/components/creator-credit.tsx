@@ -1,5 +1,3 @@
-'use client';
-
 import { CREATOR_GITHUB_URL, CREATOR_HANDLE } from '@/lib/creator';
 import { useScopedI18n } from '@/locales/client';
 import { cn } from '@/lib/utils';

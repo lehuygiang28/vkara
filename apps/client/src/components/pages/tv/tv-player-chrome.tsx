@@ -1,5 +1,3 @@
-'use client';
-
 import { FocusContext, useFocusable } from '@noriginmedia/norigin-spatial-navigation-react';
 import { memo, useEffect, useRef } from 'react';
 

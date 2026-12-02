@@ -10,13 +10,7 @@
         "noEmit": true,
         "types": ["vite/client", "@types/youtube"],
         "paths": {
-            "@/*": ["./src/*"],
-            "next/navigation": ["./src/compat/navigation.tsx"],
-            "next/image": ["./src/compat/image.tsx"],
-            "next/dynamic": ["./src/compat/dynamic.tsx"],
-            "next/script": ["./src/compat/script.tsx"],
-            "next/font/google": ["./src/compat/font.ts"],
-            "@sentry/nextjs": ["./src/compat/sentry.ts"]
+            "@/*": ["./src/*"]
         }
     },
     "include": ["src/**/*.ts", "src/**/*.tsx", "vite.config.ts"]

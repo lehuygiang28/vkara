@@ -117,9 +117,6 @@ importers:
       '@vkara/curated-playlists':
         specifier: workspace:*
         version: link:../../packages/curated-playlists
-      '@vkara/env':
-        specifier: workspace:*
-        version: link:../../packages/env
       '@vkara/personalization':
         specifier: workspace:*
         version: link:../../packages/personalization

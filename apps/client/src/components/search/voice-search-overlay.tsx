@@ -1,5 +1,3 @@
-'use client';
-
 import { useEffect } from 'react';
 import * as ReactDOM from 'react-dom';
 import { Loader2, Mic, Square, X } from 'lucide-react';

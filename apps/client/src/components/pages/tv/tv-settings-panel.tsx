@@ -1,5 +1,3 @@
-'use client';
-
 import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { setFocus } from '@noriginmedia/norigin-spatial-navigation-core';
 import {

@@ -1,6 +1,5 @@
 import type { YouTubeVideo } from '@vkara/youtube';
 
-import { env } from '@/env';
 import { getOrCreateDeviceId } from '@/lib/device-id';
 import { resolveApiBaseUrl } from './client/api-client';
 
@@ -16,7 +15,7 @@ async function postTikTokSearch(
     body: Record<string, unknown>,
     signal?: AbortSignal,
 ): Promise<TikTokSearchResponse> {
-    const baseUrl = resolveApiBaseUrl(env.NEXT_PUBLIC_TIKTOK_API_URL);
+    const baseUrl = resolveApiBaseUrl();
     const path = '/tiktok/search';
     const url = baseUrl.startsWith('/')
         ? `${baseUrl}${path}`

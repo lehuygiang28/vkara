@@ -1,5 +1,3 @@
-'use client';
-
 import { AlertTriangle, Check, Info } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 

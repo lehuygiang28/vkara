@@ -1,5 +1,3 @@
-'use client';
-
 import { useEffect, useRef } from 'react';
 import { seedTvFocus, TV_FOCUS_KEYS } from '@/lib/tv-spatial-nav';
 

@@ -1,5 +1,3 @@
-'use client';
-
 import { useLayoutEffect, useMemo, useSyncExternalStore } from 'react';
 
 import { getEffectiveLayoutMode, getSuggestedLayoutMode, TV_MIN_WIDTH_PX } from '@/lib/layout-mode';

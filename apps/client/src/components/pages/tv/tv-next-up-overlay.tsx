@@ -1,5 +1,3 @@
-'use client';
-
 import type { ReactNode } from 'react';
 import type { YouTubeVideo } from '@vkara/youtube';
 import { getVideoThumbnailSrcSet, getVideoThumbnailUrl } from '@vkara/tiktok';
@@ -109,10 +107,8 @@ export function TvNextUpOverlay({
                                 videoId={nextVideo.id}
                                 size="large"
                                 alt={nextVideo.title}
-                                fill
                                 sizes="(max-width: 768px) 92vw, 42vw"
-                                className="tv-next-up-overlay__thumb object-cover"
-                                priority
+                                className="tv-next-up-overlay__thumb h-full w-full object-cover"
                                 {...(thumbSrcSet ? { srcSet: thumbSrcSet } : {})}
                             />
                         </div>

@@ -1,5 +1,3 @@
-'use client';
-
 import { memo, type ReactNode } from 'react';
 import { Star } from 'lucide-react';
 import { VideoChannels } from '@/components/video-channels';

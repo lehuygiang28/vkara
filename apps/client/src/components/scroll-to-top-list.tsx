@@ -1,5 +1,3 @@
-'use client';
-
 import { ChevronUp } from 'lucide-react';
 
 import { REMOTE_CHROME_CSS_VARS, REMOTE_CONTENT_INSET_GAP } from '@/lib/remote-chrome';

@@ -1,5 +1,3 @@
-'use client';
-
 import { useCuratedStore } from '@/store/curatedStore';
 
 import { CuratedPlaylistPreviewOverlay } from './curated-playlist-preview-overlay';

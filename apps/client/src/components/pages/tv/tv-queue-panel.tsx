@@ -1,5 +1,3 @@
-'use client';
-
 import { useMemo } from 'react';
 import { pendingAutoPlayCandidate } from '@vkara/room';
 import type { YouTubeVideo } from '@vkara/youtube';

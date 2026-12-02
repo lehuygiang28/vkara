@@ -1,5 +1,3 @@
-'use client';
-
 import { useCallback } from 'react';
 import { ListPlus, MoveUp, Play } from 'lucide-react';
 

@@ -1,5 +1,3 @@
-'use client';
-
 import { memo, type RefObject } from 'react';
 
 import { Skeleton } from '@/components/ui/skeleton';

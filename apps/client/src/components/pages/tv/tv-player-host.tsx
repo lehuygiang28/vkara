@@ -1,6 +1,4 @@
-'use client';
-
-import dynamic from 'next/dynamic';
+import { load } from '@/lib/load';
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 
@@ -34,9 +32,8 @@ import { useYouTubeStore } from '@/store/youtubeStore';
 import { PlayerEmbedSurfaceMemo } from '@/components/player/player-embed-surface';
 import { TV_FOCUS_KEYS } from '@/lib/tv-spatial-nav';
 
-const TvPlayerQrZone = dynamic(
-    () => import('@/components/pages/youtube/TvPlayerQrZone').then((m) => m.TvPlayerQrZone),
-    { ssr: false },
+const TvPlayerQrZone = load(() =>
+    import('@/components/pages/youtube/TvPlayerQrZone').then((m) => m.TvPlayerQrZone),
 );
 const EMPTY_CAPTION_TRACKS: CaptionTrack[] = [];
 

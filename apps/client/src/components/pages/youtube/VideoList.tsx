@@ -1,5 +1,3 @@
-'use client';
-
 import { useCallback, useRef, useState, memo, useLayoutEffect, type ReactNode } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import type { YouTubeVideo } from '@vkara/youtube';

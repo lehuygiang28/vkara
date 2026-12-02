@@ -1,5 +1,3 @@
-'use client';
-
 import { setFocus } from '@noriginmedia/norigin-spatial-navigation-core';
 import { ROOM_ID_LENGTH } from '@vkara/room';
 

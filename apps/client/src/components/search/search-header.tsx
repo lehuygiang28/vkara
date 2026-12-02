@@ -1,5 +1,3 @@
-'use client';
-
 import type { ReactNode } from 'react';
 import { ArrowLeftRight, ChevronLeft, Mic, Search, X } from 'lucide-react';
 

@@ -1,7 +1,4 @@
-'use client';
-
-import Image, { type ImageProps } from 'next/image';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type ImgHTMLAttributes } from 'react';
 
 import {
     getNextYouTubeThumbnailFallback,
@@ -9,15 +6,16 @@ import {
     isYouTubeThumbnailPlaceholder,
 } from '@vkara/youtube';
 
-type YouTubeThumbnailImageProps = Omit<ImageProps, 'src' | 'onError' | 'onLoad'> & {
+type YouTubeThumbnailImageProps = Omit<
+    ImgHTMLAttributes<HTMLImageElement>,
+    'src' | 'onError' | 'onLoad'
+> & {
     src: string;
     videoId: string;
     size: 'list' | 'large';
-    /** Passed through to the underlying img; omitted from Next.js ImageProps. */
-    srcSet?: string;
 };
 
-/** Next/Image wrapper that steps down maxres → sd → hq → mq when a slot 404s. */
+/** Steps the thumbnail down maxres, sd, hq, then mq when a slot 404s. */
 export function YouTubeThumbnailImage({
     src: initialSrc,
     videoId,
@@ -73,14 +71,13 @@ export function YouTubeThumbnailImage({
     );
 
     return (
-        <Image
+        <img
             {...imageProps}
             alt={alt}
             src={src}
             {...(srcSet ? { srcSet } : {})}
             onLoad={onLoad}
             onError={onError}
-            unoptimized
         />
     );
 }

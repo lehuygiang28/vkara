@@ -1,5 +1,3 @@
-'use client';
-
 import { useCallback, useState } from 'react';
 import { Link2, ListMusic } from 'lucide-react';
 import { parseWatchVideosUrl, parseYoutubePlaylistInput } from '@vkara/youtube';

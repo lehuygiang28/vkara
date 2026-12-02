@@ -1,7 +1,5 @@
-'use client';
-
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
-import { usePathname, useRouter, useSearchParams } from 'next/navigation';
+import { useLocation, useNavigate } from 'react-router';
 
 import { isExpPast, parseUrlCommands } from '@vkara/url-commands';
 
@@ -43,9 +41,9 @@ function replaceSearch(pathname: string, search: string, phases: UrlStripPhase[]
 }
 
 export function useApplyUrlCommands(): void {
-    const router = useRouter();
-    const pathname = usePathname();
-    const searchParams = useSearchParams();
+    const navigate = useNavigate();
+    const { pathname, search: locationSearch } = useLocation();
+    const searchParams = new URLSearchParams(locationSearch);
     const search = searchParams.toString();
     const isDedicatedTv = isDedicatedTvRoute(pathname);
     const isRecovery = isE2eRecoveryPath(pathname);
@@ -85,10 +83,11 @@ export function useApplyUrlCommands(): void {
             return;
         }
         const href = replaceSearch(pathname, search, ['secrets']);
-        if (href && (searchParams.has('password') || searchParams.has('joinToken'))) {
-            router.replace(href);
+        const params = new URLSearchParams(search);
+        if (href && (params.has('password') || params.has('joinToken'))) {
+            navigate(href, { replace: true });
         }
-    }, [isRecovery, pathname, router, search, searchParams]);
+    }, [isRecovery, navigate, pathname, search]);
 
     useEffect(() => {
         if (isRecovery || !canApplySessionPrefs(isDedicatedTv)) {
@@ -192,19 +191,16 @@ export function useApplyUrlCommands(): void {
         }
         const href = replaceSearch(pathname, search, phases);
         if (href) {
-            router.replace(href);
+            navigate(href, { replace: true });
         }
     }, [
         document.roomId,
         isRecovery,
         lastMessage,
         liveRoomId,
+        navigate,
         pathname,
-        router,
         search,
         sessionReady,
     ]);
 }
-
-/** @deprecated Use useApplyUrlCommands — kept as an alias for existing call sites. */
-export const useStripRoomQueryFromUrl = useApplyUrlCommands;

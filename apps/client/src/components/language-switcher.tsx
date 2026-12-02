@@ -1,5 +1,3 @@
-'use client';
-
 import { useEffect, useState } from 'react';
 
 import { useCurrentLocale, useScopedI18n, type SUPPORTED_LOCALES } from '@/locales/client';

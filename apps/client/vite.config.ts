@@ -13,12 +13,6 @@ export default defineConfig({
     resolve: {
         alias: {
             '@': path.join(root, 'src'),
-            'next/navigation': path.join(root, 'src/compat/navigation.tsx'),
-            'next/image': path.join(root, 'src/compat/image.tsx'),
-            'next/dynamic': path.join(root, 'src/compat/dynamic.tsx'),
-            'next/script': path.join(root, 'src/compat/script.tsx'),
-            'next/font/google': path.join(root, 'src/compat/font.ts'),
-            '@sentry/nextjs': path.join(root, 'src/compat/sentry.ts'),
         },
     },
     server: {

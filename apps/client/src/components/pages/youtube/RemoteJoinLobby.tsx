@@ -1,7 +1,5 @@
-'use client';
-
 import { useCallback, useEffect } from 'react';
-import { useSearchParams } from 'next/navigation';
+import { useSearchParams } from 'react-router';
 import { parseUrlCommands } from '@vkara/url-commands';
 import { useUrlCommandStore } from '@/store/urlCommandStore';
 
@@ -46,7 +44,7 @@ export function RemoteJoinLobby({ allowCreateRoom = false }: RemoteJoinLobbyProp
     const t = useScopedI18n('joinLobby');
     const setCurrentTab = useYouTubeStore((state) => state.setCurrentTab);
     const tRoom = useScopedI18n('roomSettings');
-    const searchParams = useSearchParams();
+    const [searchParams] = useSearchParams();
     const { connectionStatus, ensureConnectedAndSend } = useWebSocket();
     const { roomPassword, setRoomPassword } = useRoomSettingsStore();
     const {

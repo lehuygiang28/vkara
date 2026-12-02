@@ -1,5 +1,3 @@
-'use client';
-
 import { useEffect } from 'react';
 
 import { ensureConnectedAndSend } from '@/lib/ensure-ws-send';

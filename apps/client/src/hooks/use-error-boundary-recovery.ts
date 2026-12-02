@@ -1,7 +1,4 @@
-'use client';
-
-import { useEffect, useRef, useState } from 'react';
-import * as Sentry from '@sentry/nextjs';
+import { useEffect, useState } from 'react';
 
 export const ERROR_RECOVERY_STORAGE_KEY = 'vkara_error_recovery';
 export const AUTO_RESET_MS = 1200;
@@ -100,10 +97,7 @@ export function planRecoveryAttempt(error: unknown): {
 export type ErrorRecoveryPhase = 'reporting' | 'retrying' | 'redirecting';
 
 /**
- * Self-heal Next.js error boundaries:
- * 1. Report to Sentry once per error instance
- * 2. Soft `reset()` a few times automatically (no click)
- * 3. If the segment keeps crashing, hard-navigate home / reload
+ * Soft-reset a crashed render a few times, then navigate home.
  */
 export function useErrorBoundaryRecovery(
     error: Error & { digest?: string },
@@ -111,30 +105,13 @@ export function useErrorBoundaryRecovery(
     options?: {
         /** Absolute path for hard recovery (default `/`). */
         homeHref?: string;
-        /** Sentry tag value for `error_boundary` (default `auto_recovery`). */
-        boundaryTag?: string;
     },
 ): ErrorRecoveryPhase {
     const homeHref = options?.homeHref ?? '/';
-    const boundaryTag = options?.boundaryTag ?? 'auto_recovery';
-    const reportedRef = useRef<string | null>(null);
     const [phase, setPhase] = useState<ErrorRecoveryPhase>('reporting');
 
     useEffect(() => {
         const plan = planRecoveryAttempt(error);
-
-        if (reportedRef.current !== plan.fingerprint) {
-            reportedRef.current = plan.fingerprint;
-            Sentry.captureException(error, {
-                tags: {
-                    error_boundary: boundaryTag,
-                    recovery_fingerprint: plan.fingerprint.slice(0, 64),
-                    recovery_attempt: String(plan.attempts),
-                    recovery_mode: plan.mode,
-                },
-            });
-        }
-
         const shouldHard = plan.mode === 'hard' || typeof reset !== 'function';
         if (shouldHard) {
             setPhase('redirecting');
@@ -149,17 +126,14 @@ export function useErrorBoundaryRecovery(
         const softTimer = window.setTimeout(() => {
             try {
                 reset();
-            } catch (resetError) {
-                Sentry.captureException(resetError, {
-                    tags: { error_boundary: 'reset_failed' },
-                });
+            } catch {
                 clearErrorRecoveryState();
                 window.location.replace(homeHref);
             }
         }, AUTO_RESET_MS);
 
         return () => window.clearTimeout(softTimer);
-    }, [error, reset, homeHref, boundaryTag]);
+    }, [error, reset, homeHref]);
 
     return phase;
 }

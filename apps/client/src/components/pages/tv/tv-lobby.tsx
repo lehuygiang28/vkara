@@ -1,5 +1,3 @@
-'use client';
-
 import { useCallback, useRef } from 'react';
 import { setFocus } from '@noriginmedia/norigin-spatial-navigation-core';
 import { isValidRoomId } from '@vkara/room';

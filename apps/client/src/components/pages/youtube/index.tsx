@@ -1,6 +1,4 @@
-'use client';
-
-import dynamic from 'next/dynamic';
+import { load } from '@/lib/load';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 import { useYouTubeStore } from '@/store/youtubeStore';
@@ -10,7 +8,7 @@ import { useEffectiveLayoutMode } from '@/hooks/use-viewport-layout';
 import { LAYOUT_SPLIT_MIN_PX } from '@/lib/layout-mode';
 import { LayoutModeSwitch, RECOVERY_MODE_CHOICES } from '@/components/layout-mode-switch';
 import { useLayoutChunkPrefetch, prefetchRemoteShell } from '@/hooks/use-layout-chunk-prefetch';
-import { useStripRoomQueryFromUrl } from '@/hooks/use-strip-room-query';
+import { useApplyUrlCommands } from '@/hooks/use-apply-url-commands';
 import { usePlaybackPositionSync } from '@/hooks/use-playback-position-sync';
 import { useTikTokHiddenPlayGuard } from '@/hooks/use-tiktok-hidden-play-guard';
 import { useTikTokPhotoIndexSync } from '@/hooks/use-tiktok-photo-index-sync';
@@ -22,15 +20,15 @@ import {
     RemoteShellSkeleton,
 } from '@/components/pages/youtube/layout-skeletons';
 
-const PlayerColumn = dynamic(() => import('./PlayerColumn').then((mod) => mod.PlayerColumn), {
-    ssr: false,
-    loading: () => <PlayerColumnSkeleton />,
-});
+const PlayerColumn = load(
+    () => import('./PlayerColumn').then((mod) => mod.PlayerColumn),
+    <PlayerColumnSkeleton />,
+);
 
-const RemoteShell = dynamic(() => import('./RemoteShell').then((mod) => mod.RemoteShell), {
-    ssr: false,
-    loading: () => <RemoteShellSkeleton />,
-});
+const RemoteShell = load(
+    () => import('./RemoteShell').then((mod) => mod.RemoteShell),
+    <RemoteShellSkeleton />,
+);
 
 function subscribeFinePointer(callback: () => void) {
     const mq = window.matchMedia('(hover: hover) and (pointer: fine)');
@@ -60,7 +58,7 @@ export default function YoutubePlayerPage() {
     );
     const prevLayoutMode = useRef(effectiveLayoutMode);
 
-    useStripRoomQueryFromUrl();
+    useApplyUrlCommands();
     useLayoutChunkPrefetch();
 
     usePlaybackPositionSync();

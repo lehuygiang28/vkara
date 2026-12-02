@@ -1,5 +1,3 @@
-'use client';
-
 import { memo, useCallback, useEffect, useId, useState } from 'react';
 import * as ReactDOM from 'react-dom';
 import { ArrowUpLeft, Clock, Loader2, Search, X } from 'lucide-react';

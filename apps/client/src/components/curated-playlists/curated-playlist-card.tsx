@@ -1,6 +1,3 @@
-'use client';
-
-import Image from 'next/image';
 import { ListMusic } from 'lucide-react';
 
 import { VIDEO_LIST_ROW_HEIGHT } from '@/components/pages/youtube/VideoListItem';
@@ -107,14 +104,7 @@ export function CuratedPlaylistCard({
             >
                 <div className="relative aspect-video w-full overflow-hidden bg-muted">
                     {thumbUrl ? (
-                        <Image
-                            src={thumbUrl}
-                            alt=""
-                            fill
-                            sizes="184px"
-                            className="object-cover"
-                            unoptimized
-                        />
+                        <img src={thumbUrl} alt="" sizes="184px" className="h-full w-full object-cover" />
                     ) : (
                         <div className="flex aspect-video items-center justify-center">
                             <CuratedPlaylistThumbPlaceholder isLoading={isLoading} />

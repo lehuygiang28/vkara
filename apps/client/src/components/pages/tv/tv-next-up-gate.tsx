@@ -1,6 +1,4 @@
-'use client';
-
-import dynamic from 'next/dynamic';
+import { load } from '@/lib/load';
 import { memo, useCallback } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 
@@ -12,9 +10,8 @@ import { markServerPlaybackCommand, markUserSeekTarget } from '@/lib/youtube-pla
 import { useCountdownStore } from '@/store/countdownTimersStore';
 import { useYouTubeStore } from '@/store/youtubeStore';
 
-const TvNextUpOverlay = dynamic(
-    () => import('./tv-next-up-overlay').then((m) => m.TvNextUpOverlay),
-    { ssr: false },
+const TvNextUpOverlay = load(() =>
+    import('./tv-next-up-overlay').then((m) => m.TvNextUpOverlay),
 );
 
 function TvNextUpGateInner() {

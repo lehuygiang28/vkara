@@ -1,5 +1,3 @@
-'use client';
-
 import type { CaptionTrack } from '@vkara/youtube';
 import { Subtitles } from 'lucide-react';
 

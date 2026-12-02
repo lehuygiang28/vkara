@@ -1,5 +1,3 @@
-'use client';
-
 import { beginVolumeGesture, endVolumeGesture } from '@/lib/remote-gesture-sync';
 import { useScrubberValue } from '@/hooks/use-scrubber-value';
 

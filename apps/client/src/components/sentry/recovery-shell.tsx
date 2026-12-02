@@ -1,5 +1,3 @@
-'use client';
-
 import type { ErrorRecoveryPhase } from '@/hooks/use-error-boundary-recovery';
 
 type RecoveryShellProps = {

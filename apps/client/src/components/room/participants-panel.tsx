@@ -1,5 +1,3 @@
-'use client';
-
 import { useCallback, useId, useMemo, useState } from 'react';
 import type { Participant } from '@vkara/room';
 import { Crown, Monitor, MoreHorizontal, Smartphone, UserMinus, UserX, Bot } from 'lucide-react';

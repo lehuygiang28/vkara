@@ -1,5 +1,3 @@
-'use client';
-
 import { useScopedI18n } from '@/locales/client';
 import { usePersonalizationStore } from '@/store/personalizationStore';
 import { TooltipButton } from '@/components/tooltip-button';

@@ -1,5 +1,3 @@
-'use client';
-
 import { useCallback } from 'react';
 
 import { prefetchPlayerColumn, prefetchRemoteShell } from '@/hooks/use-layout-chunk-prefetch';

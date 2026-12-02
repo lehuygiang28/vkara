@@ -1,5 +1,3 @@
-'use client';
-
 import { Subtitles } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';

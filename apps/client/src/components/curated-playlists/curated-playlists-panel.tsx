@@ -1,5 +1,3 @@
-'use client';
-
 import { useScopedI18n } from '@/locales/client';
 import { useCuratedCatalogs } from '@/hooks/use-curated-catalogs';
 

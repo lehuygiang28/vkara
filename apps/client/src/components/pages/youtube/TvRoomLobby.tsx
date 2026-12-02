@@ -1,5 +1,3 @@
-'use client';
-
 import { useCallback, type ReactNode } from 'react';
 
 import { isValidRoomId, ROOM_ID_LENGTH } from '@vkara/room';

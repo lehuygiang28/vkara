@@ -1,5 +1,3 @@
-'use client';
-
 import { LiveBadge } from '@/components/youtube-live-badge';
 import { YouTubeThumbnailImage } from '@/components/youtube-thumbnail-image';
 import { cn } from '@/lib/utils';
@@ -39,10 +37,8 @@ export function ControlsStageThumbnail({
                 videoId={videoId}
                 size="large"
                 alt={title}
-                fill
                 sizes="(max-width: 768px) 92vw, 28rem"
-                className="object-cover"
-                priority
+                className="h-full w-full object-cover"
                 {...(srcSet ? { srcSet } : {})}
             />
             {isLive ? (
