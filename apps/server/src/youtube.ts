@@ -2,6 +2,8 @@ import { Client, VideoCompact } from 'youtubei';
 import youtubeSr from 'youtube-sr';
 import { buildYouTubeThumbnails, formatSeconds, type YouTubeVideo } from '@vkara/youtube';
 
+import { advancePage, rememberPage } from './continuation-cache';
+
 const client = new Client({ oauth: { enabled: false } });
 
 const searches = new Map<string, Awaited<ReturnType<Client['search']>>>();
@@ -35,11 +37,13 @@ export async function searchVideos(query: string, continuation?: string) {
             const mapped = item instanceof VideoCompact ? toVideo(item) : null;
             return mapped ? [mapped] : [];
         });
-        return { items, continuation: saved.continuation ?? null };
+        const nextToken = saved.continuation ?? null;
+        advancePage(searches, continuation, saved, nextToken);
+        return { items, continuation: nextToken };
     }
     const page = await client.search(query, { type: 'video' });
     const token = page.continuation ?? null;
-    if (token) searches.set(token, page);
+    rememberPage(searches, token, page);
     const items = page.items.flatMap((item) => {
         const mapped = item instanceof VideoCompact ? toVideo(item) : null;
         return mapped ? [mapped] : [];
@@ -60,12 +64,14 @@ export async function relatedVideos(videoId: string, continuation?: string) {
             const mapped = item instanceof VideoCompact ? toVideo(item) : null;
             return mapped ? [mapped] : [];
         });
-        return { items, continuation: saved.related.continuation ?? null };
+        const nextToken = saved.related.continuation ?? null;
+        advancePage(relatedPages, continuation, saved, nextToken);
+        return { items, continuation: nextToken };
     }
     const video = await client.getVideo(videoId);
     if (!video) return { items: [], continuation: null };
     const token = video.related.continuation ?? null;
-    if (token) relatedPages.set(token, video);
+    rememberPage(relatedPages, token, video);
     const items = video.related.items.flatMap((item) => {
         const mapped = item instanceof VideoCompact ? toVideo(item) : null;
         return mapped ? [mapped] : [];

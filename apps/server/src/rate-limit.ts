@@ -4,7 +4,8 @@ export function createSlidingWindow(limit: number, windowMs: number) {
     function recent(key: string, now: number): number[] {
         const start = now - windowMs;
         const kept = (hits.get(key) ?? []).filter((at) => at > start);
-        hits.set(key, kept);
+        if (kept.length === 0) hits.delete(key);
+        else hits.set(key, kept);
         return kept;
     }
 
@@ -13,10 +14,14 @@ export function createSlidingWindow(limit: number, windowMs: number) {
             const kept = recent(key, now);
             if (kept.length >= limit) return false;
             kept.push(now);
+            hits.set(key, kept);
             return true;
         },
         blocked(key: string, now: number): boolean {
             return recent(key, now).length >= limit;
+        },
+        size(): number {
+            return hits.size;
         },
     };
 }
