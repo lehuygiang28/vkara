@@ -35,7 +35,7 @@
         "typecheck": "bun run typecheck:api && bun run typecheck:web",
         "typecheck:api": "cd apps/api && bunx tsc --noEmit",
         "typecheck:web": "cd apps/web && bunx tsc --noEmit",
-        "ci": "pnpm test && pnpm --filter @vkara/server typecheck && pnpm --filter @vkara/client typecheck && pnpm --filter @vkara/client build"
+        "ci": "pnpm --filter @vkara/client typecheck && pnpm --filter @vkara/client build && pnpm test && pnpm --filter @vkara/server typecheck"
     },
     "devDependencies": {
         "@eslint/eslintrc": "^3.3.1",

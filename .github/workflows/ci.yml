@@ -39,7 +39,7 @@ jobs:
               run: pnpm install --frozen-lockfile
 
             - name: Test and typecheck v1
-              run: pnpm test && pnpm --filter @vkara/server typecheck && pnpm --filter @vkara/client typecheck && pnpm --filter @vkara/client build
+              run: pnpm --filter @vkara/client typecheck && pnpm --filter @vkara/client build && pnpm test && pnpm --filter @vkara/server typecheck
               env:
                   NODE_ENV: production
                   NEXT_PUBLIC_APP_URL: https://example.com
