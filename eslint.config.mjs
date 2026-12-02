@@ -1,5 +1,17 @@
 import js from '@eslint/js';
+import reactHooks from 'eslint-plugin-react-hooks';
 import tseslint from 'typescript-eslint';
+
+const unusedVars = [
+    'error',
+    {
+        argsIgnorePattern: '^_',
+        varsIgnorePattern: '^_',
+        caughtErrorsIgnorePattern: '^_',
+        destructuredArrayIgnorePattern: '^_',
+        ignoreRestSiblings: true,
+    },
+];
 
 export const sharedLegacyImports = {
     paths: [
@@ -43,7 +55,12 @@ export default tseslint.config(
         },
         rules: {
             'no-restricted-imports': ['error', sharedLegacyImports],
+            '@typescript-eslint/no-unused-vars': unusedVars,
         },
+    },
+    {
+        files: ['apps/client/**/*.{ts,tsx}'],
+        ...reactHooks.configs['recommended-latest'],
     },
     {
         files: ['packages/env/src/experiments.ts'],

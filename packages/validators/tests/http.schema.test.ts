@@ -37,6 +37,17 @@ describe('youtube HTTP body schemas', () => {
         expect(youtubeCheckEmbeddableBodySchema.safeParse({}).success).toBe(false);
     });
 
+    it('rejects a search query longer than the karaoke prefix allows', () => {
+        const typed = 'k'.repeat(200);
+        const prefixed = `karaoke ${typed}`;
+        expect(youtubeSearchBodySchema.safeParse({ query: prefixed }).success).toBe(true);
+        expect(youtubeSearchBodySchema.safeParse({ query: `${prefixed}x` }).success).toBe(false);
+        expect(youtubeSearchSuggestionsBodySchema.safeParse({ query: typed }).success).toBe(true);
+        expect(youtubeSearchSuggestionsBodySchema.safeParse({ query: `${typed}x` }).success).toBe(
+            false,
+        );
+    });
+
     it('rejects a blank search, suggestion, or related id', () => {
         expect(youtubeSearchBodySchema.safeParse({ query: '   ' }).success).toBe(false);
         expect(youtubeSearchSuggestionsBodySchema.safeParse({ query: '' }).success).toBe(false);
@@ -50,7 +61,9 @@ describe('youtube HTTP body schemas', () => {
                 videoIds: Array.from({ length: 21 }, (_, index) => `v${index}`),
             }).success,
         ).toBe(false);
-        expect(youtubeCheckEmbeddableBodySchema.safeParse({ videoIds: ['abc'] }).success).toBe(true);
+        expect(youtubeCheckEmbeddableBodySchema.safeParse({ videoIds: ['abc'] }).success).toBe(
+            true,
+        );
     });
 
     it('rejects a playlist id or limit that cannot be fetched', () => {
