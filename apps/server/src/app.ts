@@ -96,6 +96,7 @@ export function createApp(
                 searchTtlSeconds,
                 () =>
                     (options?.search ?? searchVideos)(parsed.data.query, parsed.data.continuation),
+                { store: (page) => page.continuation == null },
             ),
         );
     });
@@ -127,6 +128,7 @@ export function createApp(
                         parsed.data.videoId,
                         parsed.data.continuation,
                     ),
+                { store: (page) => page.continuation == null },
             ),
         );
     });

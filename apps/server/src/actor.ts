@@ -30,7 +30,7 @@ const EMPTY_ROOM_MS = 3_600_000;
 const MAX_ROOM_ATTEMPTS = 30;
 /** How often a playback tick rewrites the room snapshot used after a restart. */
 export const ROOM_TTL_REFRESH_MS = 10 * 60 * 1000;
-const ROOM_TTL_SECONDS = 24 * 60 * 60;
+export const ROOM_TTL_SECONDS = 24 * 60 * 60;
 
 export type Delivery = {
     target: 'self' | 'others' | 'all' | 'device';
@@ -106,18 +106,23 @@ export function createRoomActor(deps: ActorDeps) {
         return queued;
     }
 
-    function laneFor(id: string, session: Session, raw: unknown): string {
-        if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
-            const type = (raw as { type?: unknown }).type;
-            if (type === 'ping') return `socket:${id}`;
-            if (type === 'createRoom') return 'create';
-            if (type === 'joinRoom' || type === 'reJoinRoom') {
-                const roomId = (raw as { roomId?: unknown }).roomId;
-                return `room:${typeof roomId === 'string' ? roomId : ''}`;
-            }
+    function messageType(raw: unknown): string | undefined {
+        if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+        const type = (raw as { type?: unknown }).type;
+        return typeof type === 'string' ? type : undefined;
+    }
+
+    /** Room or create lane for a message. Ping stays off this lane. */
+    function roomLane(session: Session, raw: unknown): string | null {
+        const type = messageType(raw);
+        if (type === 'ping') return null;
+        if (type === 'createRoom') return 'create';
+        if (type === 'joinRoom' || type === 'reJoinRoom') {
+            const roomId = (raw as { roomId?: unknown }).roomId;
+            return `room:${typeof roomId === 'string' ? roomId : ''}`;
         }
         if (session.roomId) return `room:${session.roomId}`;
-        return `socket:${id}`;
+        return null;
     }
 
     function idsInRoom(roomId: string | undefined): string[] {
@@ -137,14 +142,28 @@ export function createRoomActor(deps: ActorDeps) {
         return ids;
     }
 
+    async function ensureTtl(roomId: string): Promise<void> {
+        if (ttlRefreshedAt.has(roomId)) return;
+        try {
+            await deps.store.expire(roomKey(roomId), ROOM_TTL_SECONDS);
+            ttlRefreshedAt.set(roomId, now());
+        } catch {
+            // The next read tries again. A missing expiry must not hide the room.
+        }
+    }
+
     async function load(roomId: string): Promise<Room | null> {
         const cached = memory.get(roomId);
-        if (cached) return structuredClone(cached);
+        if (cached) {
+            await ensureTtl(roomId);
+            return structuredClone(cached);
+        }
         const raw = await deps.store.get(roomKey(roomId));
         if (!raw) return null;
         const room = revive(raw);
         if (!room) return null;
         memory.set(roomId, room);
+        await ensureTtl(roomId);
         return room;
     }
 
@@ -164,6 +183,17 @@ export function createRoomActor(deps: ActorDeps) {
             ttlRefreshedAt.set(room.id, now());
         } catch {
             // The live room stays in memory. The next tick retries the snapshot.
+        }
+    }
+
+    async function touchTtl(roomId: string): Promise<void> {
+        const refreshedAt = ttlRefreshedAt.get(roomId) ?? 0;
+        if (now() - refreshedAt < ROOM_TTL_REFRESH_MS) return;
+        try {
+            await deps.store.expire(roomKey(roomId), ROOM_TTL_SECONDS);
+            ttlRefreshedAt.set(roomId, now());
+        } catch {
+            // The next message retries. Chat still reaches the other members.
         }
     }
 
@@ -458,6 +488,8 @@ export function createRoomActor(deps: ActorDeps) {
             await rememberClock(result.room);
         } else if (result.changed) {
             await commit(result.room);
+        } else {
+            await touchTtl(room.id);
         }
         markSeen(session.roomId, message.id);
         const deliveries: Delivery[] = [
@@ -524,12 +556,55 @@ export function createRoomActor(deps: ActorDeps) {
                 },
             });
         }
-        if (message.type === 'leaveRoom') {
+        if (message.type === 'leaveRoom' && session.roomId === room.id) {
             session.roomId = undefined;
             session.deviceId = undefined;
             deliveries.push({ target: 'self', message: { type: 'leftRoom' } });
         }
         return deliveries;
+    }
+
+    function send(id: string, peers: ReadonlySet<string>, deliveries: Delivery[]): Delivery[] {
+        for (const delivery of deliveries) {
+            const recipients =
+                delivery.target === 'self'
+                    ? [id]
+                    : delivery.target === 'device'
+                      ? [...peers].filter(
+                            (peer) => sessions.get(peer)?.deviceId === delivery.deviceId,
+                        )
+                      : delivery.target === 'others'
+                        ? [...peers].filter((peer) => peer !== id)
+                        : [...peers];
+            const payload = JSON.stringify(delivery.message);
+            for (const recipient of recipients) {
+                sessions.get(recipient)?.send?.(payload);
+            }
+        }
+        return deliveries;
+    }
+
+    async function apply(id: string, current: Session, raw: unknown): Promise<Delivery[]> {
+        const peers = new Set(idsInRoom(current.roomId));
+        let deliveries: Delivery[];
+        const parsed = wsClientMessageSchema.safeParse(raw);
+        if (!parsed.success) {
+            deliveries = [{ target: 'self', message: error(ErrorCode.INVALID_MESSAGE) }];
+        } else {
+            try {
+                if (parsed.data.type === 'createRoom')
+                    deliveries = await create(current, parsed.data);
+                else if (parsed.data.type === 'joinRoom' || parsed.data.type === 'reJoinRoom') {
+                    deliveries = await join(current, parsed.data);
+                } else deliveries = await command(current, parsed.data);
+            } catch {
+                deliveries = [{ target: 'self', message: error(ErrorCode.INTERNAL_ERROR) }];
+            }
+        }
+        if (current.roomId) {
+            for (const peer of idsInRoom(current.roomId)) peers.add(peer);
+        }
+        return send(id, peers, deliveries);
     }
 
     return {
@@ -539,50 +614,18 @@ export function createRoomActor(deps: ActorDeps) {
         async handle(id: string, raw: unknown): Promise<Delivery[]> {
             const session = sessions.get(id);
             if (!session) return [];
-            return enqueue(laneFor(id, session, raw), async () => {
+            if (messageType(raw) === 'ping') {
+                return enqueue(`ping:${id}`, async () => {
+                    if (!sessions.has(id)) return [];
+                    return send(id, new Set(), [{ target: 'self', message: { type: 'pong' } }]);
+                });
+            }
+            return enqueue(`socket:${id}`, async () => {
                 const current = sessions.get(id);
                 if (!current) return [];
-                const peers = new Set(idsInRoom(current.roomId));
-                let deliveries: Delivery[];
-                const parsed = wsClientMessageSchema.safeParse(raw);
-                if (!parsed.success) {
-                    deliveries = [{ target: 'self', message: error(ErrorCode.INVALID_MESSAGE) }];
-                } else if (parsed.data.type === 'ping') {
-                    deliveries = [{ target: 'self', message: { type: 'pong' } }];
-                } else {
-                    try {
-                        if (parsed.data.type === 'createRoom')
-                            deliveries = await create(current, parsed.data);
-                        else if (
-                            parsed.data.type === 'joinRoom' ||
-                            parsed.data.type === 'reJoinRoom'
-                        ) {
-                            deliveries = await join(current, parsed.data);
-                        } else deliveries = await command(current, parsed.data);
-                    } catch {
-                        deliveries = [{ target: 'self', message: error(ErrorCode.INTERNAL_ERROR) }];
-                    }
-                }
-                if (current.roomId) {
-                    for (const peer of idsInRoom(current.roomId)) peers.add(peer);
-                }
-                for (const delivery of deliveries) {
-                    const recipients =
-                        delivery.target === 'self'
-                            ? [id]
-                            : delivery.target === 'device'
-                              ? [...peers].filter(
-                                    (peer) => sessions.get(peer)?.deviceId === delivery.deviceId,
-                                )
-                              : delivery.target === 'others'
-                                ? [...peers].filter((peer) => peer !== id)
-                                : [...peers];
-                    const payload = JSON.stringify(delivery.message);
-                    for (const recipient of recipients) {
-                        sessions.get(recipient)?.send?.(payload);
-                    }
-                }
-                return deliveries;
+                const lane = roomLane(current, raw);
+                const run = () => apply(id, current, raw);
+                return lane ? enqueue(lane, run) : run();
             });
         },
         async detach(id: string) {
@@ -605,9 +648,10 @@ export function createRoomActor(deps: ActorDeps) {
         },
         async sweep() {
             const stamp = now();
-            for (const [id, room] of [...memory.entries()]) {
+            for (const [id] of [...memory.entries()]) {
                 await enqueue(`room:${id}`, async () => {
-                    const live = memory.get(id) ?? room;
+                    const live = memory.get(id);
+                    if (!live) return;
                     const pruned = pruneStaleMembers(live, { now: stamp, online: online(id) });
                     const next = pruned.ok ? pruned.room : live;
                     const emptyFor = next.emptySince ? stamp - next.emptySince : 0;

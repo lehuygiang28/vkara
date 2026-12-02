@@ -37,11 +37,15 @@ describe('youtube HTTP body schemas', () => {
         expect(youtubeCheckEmbeddableBodySchema.safeParse({}).success).toBe(false);
     });
 
-    it('rejects a search query longer than 200 characters', () => {
-        const query = 'k'.repeat(201);
-        expect(youtubeSearchBodySchema.safeParse({ query }).success).toBe(false);
-        expect(youtubeSearchSuggestionsBodySchema.safeParse({ query }).success).toBe(false);
-        expect(youtubeSearchBodySchema.safeParse({ query: 'k'.repeat(200) }).success).toBe(true);
+    it('rejects a search query longer than the karaoke prefix allows', () => {
+        const typed = 'k'.repeat(200);
+        const prefixed = `karaoke ${typed}`;
+        expect(youtubeSearchBodySchema.safeParse({ query: prefixed }).success).toBe(true);
+        expect(youtubeSearchBodySchema.safeParse({ query: `${prefixed}x` }).success).toBe(false);
+        expect(youtubeSearchSuggestionsBodySchema.safeParse({ query: typed }).success).toBe(true);
+        expect(youtubeSearchSuggestionsBodySchema.safeParse({ query: `${typed}x` }).success).toBe(
+            false,
+        );
     });
 
     it('rejects a blank search, suggestion, or related id', () => {

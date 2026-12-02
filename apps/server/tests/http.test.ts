@@ -110,4 +110,26 @@ describe('youtube HTTP routes', () => {
         await request('next');
         expect(calls).toBe(2);
     });
+
+    it('does not cache a first page that still has a continuation', async () => {
+        let calls = 0;
+        const app = testApp({
+            search: async () => {
+                calls += 1;
+                return { items: [], continuation: `cursor-${calls}` };
+            },
+        });
+        const request = () =>
+            app.request('http://localhost/search', {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({ query: 'karaoke' }),
+            });
+
+        const first = await request();
+        const second = await request();
+        expect(await first.json()).toEqual({ items: [], continuation: 'cursor-1' });
+        expect(await second.json()).toEqual({ items: [], continuation: 'cursor-2' });
+        expect(calls).toBe(2);
+    });
 });

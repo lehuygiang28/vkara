@@ -4,6 +4,7 @@ import { blendSuggestions } from '@vkara/personalization';
 import type { YouTubeVideo } from '@vkara/youtube';
 
 import { useExperimentsEnabled } from '@/lib/experiments';
+import { shouldRecordSearch } from '@/lib/record-search';
 import { queryKeys } from '@/query/keys';
 import { nextSearchCursor, type SearchCursor } from '@/query/search-cursor';
 import { searchFirstPage, searchNextPage, type SearchPageResult } from '@/lib/search-providers';
@@ -64,12 +65,20 @@ export function useSearchResults() {
 
     const recordedSearch = useRef<string | null>(null);
     useEffect(() => {
-        if (!query.data?.pages.length || trimmed.length === 0) return;
+        if (
+            !shouldRecordSearch({
+                fetchedAfterMount: query.isFetchedAfterMount,
+                pageCount: query.data?.pages.length ?? 0,
+                trimmed,
+            })
+        ) {
+            return;
+        }
         const key = `${provider}:${trimmed}:${isKaraoke}`;
         if (recordedSearch.current === key) return;
         recordedSearch.current = key;
         usePersonalizationStore.getState().recordSearch(trimmed, isKaraoke);
-    }, [isKaraoke, provider, query.data, trimmed]);
+    }, [isKaraoke, provider, query.data, query.isFetchedAfterMount, trimmed]);
 
     const searchResults = useMemo(() => pagesToVideos(query.data?.pages), [query.data]);
     const firstPageFailed = query.isError && searchResults.length === 0;
