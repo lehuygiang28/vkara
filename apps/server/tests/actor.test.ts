@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ErrorCode } from '@vkara/room';
 
-import { createRoomActor } from '../src/actor';
+import { createRoomActor, ROOM_TTL_REFRESH_MS } from '../src/actor';
 import { hashSecret } from '../src/identity';
 import { memoryRoomStore, type RoomStore } from '../src/store';
 
@@ -330,5 +330,55 @@ describe('room actor', () => {
         expect(ping[0]?.message).toEqual({ type: 'pong' });
         release();
         await adding;
+    });
+
+    it('snapshots the playback position to the store every ten minutes', async () => {
+        let clock = now;
+        const sets: string[] = [];
+        const store = memoryRoomStore();
+        const wrapped: RoomStore = {
+            ...store,
+            async set(key, value, ttlSeconds) {
+                sets.push(value);
+                await store.set(key, value, ttlSeconds);
+            },
+        };
+        const rooms = createRoomActor({
+            store: wrapped,
+            now: () => clock,
+            mint: () => {
+                const secret = 'secret-value-clock'.padEnd(20, 'x');
+                return { deviceId: 'device-clock', secret, secretHash: hashSecret(secret) };
+            },
+            roomCode: () => '1234',
+        });
+        rooms.attach('tv', '1.1.1.1');
+        await rooms.handle('tv', { id: 'c1', timestamp: clock, type: 'createRoom' });
+        await rooms.handle('tv', {
+            id: 'a1',
+            timestamp: clock,
+            type: 'addVideo',
+            video: video('okvideoid01'),
+        });
+        const writesAfterQueue = sets.length;
+        await rooms.handle('tv', {
+            id: 't1',
+            timestamp: clock,
+            type: 'syncPlaybackPosition',
+            time: 40,
+            videoId: 'okvideoid01',
+        });
+        expect(sets).toHaveLength(writesAfterQueue);
+
+        clock += ROOM_TTL_REFRESH_MS;
+        await rooms.handle('tv', {
+            id: 't2',
+            timestamp: clock,
+            type: 'syncPlaybackPosition',
+            time: 80,
+            videoId: 'okvideoid01',
+        });
+        expect(sets).toHaveLength(writesAfterQueue + 1);
+        expect(sets.at(-1)).toContain('"currentTime":80');
     });
 });

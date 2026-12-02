@@ -1,14 +1,15 @@
 import { z } from 'zod';
 
 const nonBlank = z.string().trim().min(1);
+const searchQuery = nonBlank.max(200);
 
 export const youtubeSearchBodySchema = z.object({
-    query: nonBlank,
+    query: searchQuery,
     continuation: nonBlank.optional(),
 });
 
 export const youtubeSearchSuggestionsBodySchema = z.object({
-    query: nonBlank,
+    query: searchQuery,
 });
 
 export const youtubePlaylistDetailsBodySchema = z.object({

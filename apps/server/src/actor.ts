@@ -28,9 +28,9 @@ const FAILED_JOIN_LIMIT = 10;
 const FAILED_JOIN_WINDOW_MS = 60_000;
 const EMPTY_ROOM_MS = 3_600_000;
 const MAX_ROOM_ATTEMPTS = 30;
-/** Crash recovery window. Refreshed on durable writes and, at most, every ten minutes of playback. */
+/** How often a playback tick rewrites the room snapshot used after a restart. */
+export const ROOM_TTL_REFRESH_MS = 10 * 60 * 1000;
 const ROOM_TTL_SECONDS = 24 * 60 * 60;
-const ROOM_TTL_REFRESH_MS = 10 * 60 * 1000;
 
 export type Delivery = {
     target: 'self' | 'others' | 'all' | 'device';
@@ -158,11 +158,12 @@ export function createRoomActor(deps: ActorDeps) {
         memory.set(room.id, room);
         const refreshedAt = ttlRefreshedAt.get(room.id) ?? 0;
         if (now() - refreshedAt < ROOM_TTL_REFRESH_MS) return;
-        ttlRefreshedAt.set(room.id, now());
         try {
-            await deps.store.expire(roomKey(room.id), ROOM_TTL_SECONDS);
+            await deps.store.set(roomKey(room.id), serialize(room), ROOM_TTL_SECONDS);
+            memory.set(room.id, structuredClone(room));
+            ttlRefreshedAt.set(room.id, now());
         } catch {
-            // The live room stays in memory. The next durable write refreshes Redis.
+            // The live room stays in memory. The next tick retries the snapshot.
         }
     }
 
