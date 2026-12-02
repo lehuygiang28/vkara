@@ -4,7 +4,7 @@ import { toast } from '@/hooks/use-toast';
 import { usePlaybackDisplayTime } from '@/hooks/use-playback-display-time';
 import { usePlayerAction } from '@/hooks/use-player-action';
 import { useCabinetStore } from '@/store/cabinetStore';
-import { useYouTubeStore } from '@/store/youtubeStore';
+import { useStablePlayingNow } from '@/store/use-stable-youtube';
 import { cn } from '@/lib/utils';
 import { isTikTokPhotoPost, isVideoLive } from '@vkara/tiktok';
 import { useScopedI18n } from '@/locales/client';
@@ -31,16 +31,13 @@ type ControlsThumbDeckProps = {
 export function ControlsThumbDeck({ className, tickEnabled = true }: ControlsThumbDeckProps) {
     const t = useScopedI18n('youtubePage');
     const tCabinet = useScopedI18n('videoCabinet');
-    const { room } = useYouTubeStore();
-    const playingId = room?.playingNow?.id;
-    const saved = useCabinetStore((state) =>
-        playingId ? state.savedIds.has(playingId) : false,
-    );
+    const playing = useStablePlayingNow();
+    const playingId = playing?.id;
+    const saved = useCabinetStore((state) => (playingId ? state.savedIds.has(playingId) : false));
     const toggleSaved = useCabinetStore((state) => state.toggle);
     const displayTime = usePlaybackDisplayTime({ enabled: tickEnabled });
     const { handleSeekToSeconds, handleTikTokPhotoNavigate } = usePlayerAction();
 
-    const playing = room?.playingNow;
     const isPhotoPost = playing ? isTikTokPhotoPost({ video: playing }) : false;
     const { index: photoIndex, maxIndex: photoMaxIndex } = useTikTokPhotoIndex(isPhotoPost);
 
@@ -81,10 +78,7 @@ export function ControlsThumbDeck({ className, tickEnabled = true }: ControlsThu
                             }}
                         >
                             <Star
-                                className={cn(
-                                    'h-5 w-5',
-                                    saved && 'fill-amber-400 text-amber-500',
-                                )}
+                                className={cn('h-5 w-5', saved && 'fill-amber-400 text-amber-500')}
                             />
                         </Button>
                     </div>

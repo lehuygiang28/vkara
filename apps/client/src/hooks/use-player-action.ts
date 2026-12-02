@@ -9,6 +9,7 @@ import { getOrCreateDeviceId } from '@/lib/device-id';
 import { actorMayControlPlayback } from '@/lib/playback-authority';
 import { toastSessionNotReady } from '@/lib/session-toast';
 import { captureTvRoomSnapshot, recoverTvRoom } from '@/lib/tv-room-recovery';
+import { waitForSignal } from '@/lib/wait-for-signal';
 import { useI18n, useScopedI18n } from '@/locales/client';
 import { useWebSocket } from '@/providers/websocket-provider';
 import {
@@ -121,28 +122,16 @@ export const usePlayerAction = (): PlayerAction => {
             return true;
         }
 
-        try {
-            await Promise.race([
-                new Promise<void>((resolve) => {
-                    const unsubscribe = useYouTubeStore.subscribe((state) => {
-                        if (state.room?.id) {
-                            unsubscribe();
-                            resolve();
-                        }
-                    });
-                }),
-                new Promise<void>((_, reject) => {
-                    setTimeout(
-                        () => reject(new Error('createRoomTimeout')),
-                        CREATE_ROOM_TIMEOUT_MS,
-                    );
-                }),
-            ]);
-            return true;
-        } catch {
+        const appeared = await waitForSignal(
+            (listener) => useYouTubeStore.subscribe(listener),
+            () => Boolean(useYouTubeStore.getState().room?.id),
+            CREATE_ROOM_TIMEOUT_MS,
+        );
+        if (!appeared) {
             notifySessionNotReady();
             return false;
         }
+        return true;
     }, [roomId, effectiveLayoutMode, ensureConnectedAndSend, tJoinLobby, notifySessionNotReady]);
 
     const ensureRoomReady = useCallback(async (): Promise<boolean> => {

@@ -28,6 +28,7 @@ import { useJoinRoom } from '@/hooks/use-join-room';
 import { useWebSocket } from '@/providers/websocket-provider';
 import { useRoomSettingsStore } from '@/store/roomSettingsStore';
 import { useYouTubeStore } from '@/store/youtubeStore';
+import { useStableRoom } from '@/store/use-stable-youtube';
 import { toast } from '@/hooks/use-toast';
 import { toastSessionNotReady } from '@/lib/session-toast';
 import { generateShareableUrl } from '@/lib/room-share';
@@ -50,7 +51,10 @@ type RoomSettingsSectionProps = {
 };
 
 export function RoomSettingsSection({ isRemoteLayout }: RoomSettingsSectionProps) {
-    const { wsId, room, setRoom, enterTvLobby } = useYouTubeStore();
+    const wsId = useYouTubeStore((s) => s.wsId);
+    const room = useStableRoom();
+    const setRoom = useYouTubeStore((s) => s.setRoom);
+    const enterTvLobby = useYouTubeStore((s) => s.enterTvLobby);
     const { ensureConnectedAndSend, connectionStatus } = useWebSocket();
     const { roomPassword, showPassword, setRoomPassword, setShowPassword } = useRoomSettingsStore();
     const {
@@ -79,9 +83,7 @@ export function RoomSettingsSection({ isRemoteLayout }: RoomSettingsSectionProps
         return me?.role === 'host' || room.hostDeviceId === myDeviceId;
     }, [room, myDeviceId]);
 
-    const storedRejoinPassword = useRoomRejoinSecretStore(
-        selectRejoinPassword(room?.id),
-    );
+    const storedRejoinPassword = useRoomRejoinSecretStore(selectRejoinPassword(room?.id));
     const sharePassword = room
         ? resolveRoomPasswordForShare(room.password, storedRejoinPassword ?? roomPassword)
         : roomPassword;
@@ -128,7 +130,8 @@ export function RoomSettingsSection({ isRemoteLayout }: RoomSettingsSectionProps
     }, [roomPassword, ensureConnectedAndSend, isRemoteLayout]);
 
     useEffect(() => {
-        const password = room?.password ?? useRoomRejoinSecretStore.getState().resolvePassword(room?.id);
+        const password =
+            room?.password ?? useRoomRejoinSecretStore.getState().resolvePassword(room?.id);
         if (password) {
             setRoomPassword(password);
         }
@@ -243,15 +246,7 @@ export function RoomSettingsSection({ isRemoteLayout }: RoomSettingsSectionProps
                 duration: 1800,
             });
         });
-    }, [
-        agentJoinToken,
-        agentJoinTokenPending,
-        isHost,
-        locale,
-        room?.id,
-        sharePassword,
-        tRoom,
-    ]);
+    }, [agentJoinToken, agentJoinTokenPending, isHost, locale, room?.id, sharePassword, tRoom]);
 
     return (
         <SettingsSection
@@ -282,7 +277,11 @@ export function RoomSettingsSection({ isRemoteLayout }: RoomSettingsSectionProps
                                         <Input
                                             id="room-password"
                                             type={showPassword ? 'text' : 'password'}
-                                            value={showPassword ? (storedRejoinPassword ?? '••••••') : '••••••'}
+                                            value={
+                                                showPassword
+                                                    ? (storedRejoinPassword ?? '••••••')
+                                                    : '••••••'
+                                            }
                                             className="pr-20"
                                             disabled
                                             readOnly
@@ -377,11 +376,7 @@ export function RoomSettingsSection({ isRemoteLayout }: RoomSettingsSectionProps
                                     variant="secondary"
                                     className="w-full gap-2"
                                     onClick={copyAgentInstructions}
-                                    disabled={
-                                        !sharePassword &&
-                                        isHost &&
-                                        agentJoinTokenPending
-                                    }
+                                    disabled={!sharePassword && isHost && agentJoinTokenPending}
                                 >
                                     <Bot className="h-4 w-4 shrink-0" aria-hidden />
                                     {tRoom('copyAgentInstructions')}
@@ -501,11 +496,7 @@ export function RoomSettingsSection({ isRemoteLayout }: RoomSettingsSectionProps
                                 {...roomSecretFieldProps}
                             />
                         </div>
-                        <Button
-                            onClick={() => joinRoom()}
-                            disabled={!canJoin}
-                            className="w-full"
-                        >
+                        <Button onClick={() => joinRoom()} disabled={!canJoin} className="w-full">
                             {tRoom('joinRoom')}
                         </Button>
                         <QRScanner onScan={joinFromScan} buttonClassName="w-full" />

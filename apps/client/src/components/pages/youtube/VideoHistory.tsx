@@ -4,6 +4,7 @@ import { Play, ListVideo, MoveUp, X, Search, History } from 'lucide-react';
 import { useScopedI18n } from '@/locales/client';
 import type { YouTubeVideo } from '@vkara/youtube';
 import { useYouTubeStore } from '@/store/youtubeStore';
+import { useStableRoom } from '@/store/use-stable-youtube';
 import { usePlayerAction } from '@/hooks/use-player-action';
 
 import { cn } from '@/lib/utils';
@@ -21,7 +22,8 @@ export function VideoHistory() {
         handleAddVideoAndMoveToTop,
         handleClearHistory,
     } = usePlayerAction();
-    const { room, setCurrentTab } = useYouTubeStore();
+    const room = useStableRoom();
+    const setCurrentTab = useYouTubeStore((s) => s.setCurrentTab);
     const t = useScopedI18n('videoHistory');
     const cabinetSaveAction = useCabinetSaveAction();
 
@@ -66,7 +68,13 @@ export function VideoHistory() {
                 ]}
             />
         ),
-        [t, handlePlayVideoNow, handleAddVideoToQueue, handleAddVideoAndMoveToTop, cabinetSaveAction],
+        [
+            t,
+            handlePlayVideoNow,
+            handleAddVideoToQueue,
+            handleAddVideoAndMoveToTop,
+            cabinetSaveAction,
+        ],
     );
 
     const hasHistory = (room?.historyQueue?.length || 0) > 0;

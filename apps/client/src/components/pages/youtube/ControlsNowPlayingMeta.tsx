@@ -1,6 +1,6 @@
 import { getVideoThumbnailSrcSet, getVideoThumbnailUrl, isVideoLive } from '@vkara/tiktok';
 import { useScopedI18n } from '@/locales/client';
-import { useYouTubeStore } from '@/store/youtubeStore';
+import { useStablePlayingNow } from '@/store/use-stable-youtube';
 import { cn } from '@/lib/utils';
 
 import { ControlsStageThumbnail } from '@/components/pages/youtube/ControlsStageThumbnail';
@@ -12,9 +12,7 @@ interface ControlsNowPlayingMetaProps {
 /** Artwork stage — grows to fill space above the bottom control dock (Spotify / YT Music pattern). */
 export function ControlsNowPlayingMeta({ className }: ControlsNowPlayingMetaProps) {
     const t = useScopedI18n('youtubePage');
-    const { room } = useYouTubeStore();
-
-    const playing = room?.playingNow;
+    const playing = useStablePlayingNow();
     if (!playing) {
         return null;
     }

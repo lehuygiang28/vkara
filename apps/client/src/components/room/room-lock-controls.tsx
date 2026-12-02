@@ -2,7 +2,7 @@ import { useCallback, useMemo } from 'react';
 
 import { getOrCreateDeviceId } from '@/lib/device-id';
 import { useWebSocket } from '@/providers/websocket-provider';
-import { useYouTubeStore } from '@/store/youtubeStore';
+import { useStableRoom } from '@/store/use-stable-youtube';
 import { useI18n, useScopedI18n } from '@/locales/client';
 import { SettingsRow } from '@/components/settings/settings-row';
 import { Switch } from '@/components/ui/switch';
@@ -15,7 +15,7 @@ import { toastSessionNotReady } from '@/lib/session-toast';
 export function RoomLockControls() {
     const t = useI18n();
     const tRoom = useScopedI18n('roomSettings');
-    const room = useYouTubeStore((s) => s.room);
+    const room = useStableRoom();
     const { ensureConnectedAndSend } = useWebSocket();
     const myDeviceId = getOrCreateDeviceId();
 

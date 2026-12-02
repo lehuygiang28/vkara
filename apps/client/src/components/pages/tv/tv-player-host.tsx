@@ -4,6 +4,7 @@ import { useShallow } from 'zustand/react/shallow';
 
 import { type CaptionTrack, DEFAULT_CAPTION_LANGUAGE } from '@vkara/youtube';
 import { needsPlaybackSeekCorrection } from '@vkara/room';
+import { useStableCaptionTracks, useStablePlayingNow } from '@/store/use-stable-youtube';
 import { getOrCreateDeviceId } from '@/lib/device-id';
 import { actorMayControlPlayback } from '@/lib/playback-authority';
 import { isTikTokPhotoPost, isVideoLive } from '@vkara/tiktok';
@@ -48,15 +49,15 @@ function TvPlayerHostInner({ onOpenSettingsAction }: TvPlayerHostProps) {
     useTikTokPhotoIndexSync();
     usePublishAutoPlayCandidate();
 
+    const playingNow = useStablePlayingNow();
+    const captionTracks = useStableCaptionTracks() ?? EMPTY_CAPTION_TRACKS;
     const {
-        playingNow,
         roomId,
         roomPassword,
         roomIsPlaying,
         showQRInPlayer,
         captionsEnabled,
         captionsLanguage,
-        captionTracks,
         captionTracksVideoId,
         volume,
         setPlayer,
@@ -64,14 +65,12 @@ function TvPlayerHostInner({ onOpenSettingsAction }: TvPlayerHostProps) {
         setIsPlaying,
     } = useYouTubeStore(
         useShallow((s) => ({
-            playingNow: s.room?.playingNow,
             roomId: s.room?.id,
             roomPassword: s.room?.password,
             roomIsPlaying: s.room?.isPlaying ?? false,
             showQRInPlayer: s.room?.showQRInPlayer ?? true,
             captionsEnabled: s.room?.captionsEnabled ?? false,
             captionsLanguage: s.room?.captionsLanguage ?? DEFAULT_CAPTION_LANGUAGE,
-            captionTracks: s.room?.captionTracks ?? EMPTY_CAPTION_TRACKS,
             captionTracksVideoId: s.room?.captionTracksVideoId,
             volume: s.volume,
             setPlayer: s.setPlayer,
@@ -137,23 +136,20 @@ function TvPlayerHostInner({ onOpenSettingsAction }: TvPlayerHostProps) {
         });
     }, [roomId, playingNowId, roomIsPlaying, isTikTokNow, playingNow]);
 
-    const syncCaptionTracksFromPlayer = useCallback(
-        (player: YT.Player) => {
-            const currentRoom = useYouTubeStore.getState().room;
-            const videoId = currentRoom?.playingNow?.id;
-            if (!currentRoom?.id || !videoId) {
-                return;
-            }
+    const syncCaptionTracksFromPlayer = useCallback((player: YT.Player) => {
+        const currentRoom = useYouTubeStore.getState().room;
+        const videoId = currentRoom?.playingNow?.id;
+        if (!currentRoom?.id || !videoId) {
+            return;
+        }
 
-            const tracks = listYoutubeCaptionTracks(player);
-            ensureConnectedAndSend({
-                type: 'syncCaptionTracks',
-                videoId,
-                tracks,
-            });
-        },
-        [],
-    );
+        const tracks = listYoutubeCaptionTracks(player);
+        ensureConnectedAndSend({
+            type: 'syncCaptionTracks',
+            videoId,
+            tracks,
+        });
+    }, []);
 
     const applyTrackToPlayer = useCallback(
         (player: YT.Player, videoId: string) => {
@@ -411,7 +407,6 @@ function TvPlayerHostInner({ onOpenSettingsAction }: TvPlayerHostProps) {
                     onOpenSettingsAction={onOpenSettingsAction}
                 />
             ) : null}
-
         </div>
     );
 }

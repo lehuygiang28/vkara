@@ -4,6 +4,7 @@ import { ChevronRight, Users } from 'lucide-react';
 import { ParticipantsPanel, useSortedParticipants } from '@/components/room/participants-panel';
 import { DeviceDisplayNameField } from '@/components/room/device-display-name-field';
 import { useYouTubeStore } from '@/store/youtubeStore';
+import { useStableParticipants } from '@/store/use-stable-youtube';
 import { useScopedI18n } from '@/locales/client';
 import { cn } from '@/lib/utils';
 
@@ -18,7 +19,7 @@ type RoomParticipantsRowProps = {
  */
 export function RoomParticipantsRow({ className }: RoomParticipantsRowProps) {
     const tRoom = useScopedI18n('roomSettings');
-    const participants = useYouTubeStore((s) => s.room?.participants);
+    const participants = useStableParticipants();
     const hostDeviceId = useYouTubeStore((s) => s.room?.hostDeviceId);
     const list = useSortedParticipants(participants, hostDeviceId);
 
@@ -70,10 +71,7 @@ export function RoomParticipantsRow({ className }: RoomParticipantsRowProps) {
                     <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
                         {tRoom('participants')}
                     </p>
-                    <ParticipantsPanel
-                        participants={participants}
-                        hostDeviceId={hostDeviceId}
-                    />
+                    <ParticipantsPanel participants={participants} hostDeviceId={hostDeviceId} />
                 </div>
             </div>
         </details>

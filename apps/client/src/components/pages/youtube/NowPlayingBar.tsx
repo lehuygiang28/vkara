@@ -4,7 +4,7 @@ import { Pause, Play, SkipForward } from 'lucide-react';
 import { getVideoThumbnailUrl, isVideoLive } from '@vkara/tiktok';
 import { useScopedI18n } from '@/locales/client';
 import { prefetchPlayerControlsTabs } from '@/lib/layout-chunk-prefetch';
-import { useYouTubeStore } from '@/store/youtubeStore';
+import { useStableRoom } from '@/store/use-stable-youtube';
 import { usePlayerAction } from '@/hooks/use-player-action';
 import { getOrCreateDeviceId } from '@/lib/device-id';
 import { actorMayControlPlayback } from '@/lib/playback-authority';
@@ -21,7 +21,7 @@ interface NowPlayingBarProps {
 
 export function NowPlayingBar({ className, onOpenControls }: NowPlayingBarProps) {
     const t = useScopedI18n('youtubePage');
-    const { room } = useYouTubeStore();
+    const room = useStableRoom();
     const { handlePlayerPlay, handlePlayerPause, handlePlayNextVideo } = usePlayerAction();
 
     const playing = room?.playingNow;

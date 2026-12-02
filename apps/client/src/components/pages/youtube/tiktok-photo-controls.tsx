@@ -3,11 +3,12 @@ import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { getTikTokPhotoMaxIndex } from '@vkara/tiktok';
 
 import { useYouTubeStore } from '@/store/youtubeStore';
+import { useStablePlayingNow } from '@/store/use-stable-youtube';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 
 export function useTikTokPhotoIndex(active: boolean) {
-    const playingNow = useYouTubeStore((s) => s.room?.playingNow);
+    const playingNow = useStablePlayingNow();
     const index = useYouTubeStore((s) => (active ? (s.room?.tiktokPhotoIndex ?? 0) : 0));
     const roomMaxIndex = useYouTubeStore((s) => (active ? (s.room?.tiktokPhotoMaxIndex ?? 0) : 0));
     const maxIndex =

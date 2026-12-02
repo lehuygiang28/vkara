@@ -18,7 +18,7 @@ export function VideoCabinet() {
     const videos = useCabinetStore((state) => state.videos);
     const clear = useCabinetStore((state) => state.clear);
     const cabinetSaveAction = useCabinetSaveAction();
-    const { setCurrentTab } = useYouTubeStore();
+    const setCurrentTab = useYouTubeStore((s) => s.setCurrentTab);
     const {
         handlePlayVideoNow,
         handleAddVideoToQueue,

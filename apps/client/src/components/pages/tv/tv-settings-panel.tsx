@@ -15,6 +15,7 @@ import {
 import { useChangeLocale } from '@/hooks/use-change-locale';
 import { useWebSocket } from '@/providers/websocket-provider';
 import { useYouTubeStore } from '@/store/youtubeStore';
+import { useStableParticipants } from '@/store/use-stable-youtube';
 import { useI18n, useScopedI18n, useCurrentLocale } from '@/locales/client';
 import { toastSessionNotReady } from '@/lib/session-toast';
 import { TV_FOCUS_KEYS } from '@/lib/tv-spatial-nav';
@@ -303,7 +304,7 @@ export function TvSettingsPanel({ onCloseAction }: TvSettingsPanelProps) {
     const roomCreatorId = useYouTubeStore((s) => s.room?.creatorId);
     const roomLocked = useYouTubeStore((s) => s.room?.locked ?? false);
     const hostDeviceId = useYouTubeStore((s) => s.room?.hostDeviceId);
-    const participants = useYouTubeStore((s) => s.room?.participants);
+    const participants = useStableParticipants();
     const showQRInPlayer = useYouTubeStore((s) => s.room?.showQRInPlayer ?? true);
     const enterTvLobby = useYouTubeStore((s) => s.enterTvLobby);
     const { ensureConnectedAndSend } = useWebSocket();
