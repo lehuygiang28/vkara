@@ -1,5 +1,6 @@
 import { createTestRoom } from '@vkara/room/test-fixtures';
 import { describe, expect, it } from 'vitest';
+import type { StoredRoom } from '@/modules/room/guest-resume';
 
 import {
     STALE_PARTICIPANT_LOCKED_TTL_MS,
@@ -72,6 +73,28 @@ describe('staleParticipantTtlMs', () => {
 });
 
 describe('pruneStaleParticipants', () => {
+    it('does not extend an already expired guest seat when stale sockets are discovered after restart', () => {
+        const room: StoredRoom = {
+            ...createTestRoom({
+                hostDeviceId: 'host',
+                participants: {
+                    host: participant('host', { role: 'host', connectionIds: ['old-host'] }),
+                    guest: participant('guest', { connectionIds: ['old-guest'] }),
+                },
+            }),
+            guestSession: {
+                instanceId: 'room-instance',
+                tvBootstrapAvailable: false,
+                seats: { host: { digest: 'owner' }, guest: { digest: 'guest' } },
+            },
+        };
+        pruneStaleParticipants(room, 1 + STALE_PARTICIPANT_TTL_MS, () => false);
+        expect(room.participants.guest).toBeUndefined();
+        expect(room.guestSession?.seats.guest).toBeUndefined();
+        expect(room.participants.host?.connectionIds).toEqual([]);
+        expect(room.hostDeviceId).toBe('host');
+    });
+
     it('removes offline participants after the unlocked grace window', () => {
         const now = STALE_PARTICIPANT_TTL_MS + 1;
         const room = createTestRoom({

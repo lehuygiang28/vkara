@@ -80,12 +80,6 @@ class WebSocketManager {
         }
     }
 
-    private bumpConnectionEpoch = () => {
-        useWebSocketStore.setState((state) => ({
-            connectionEpoch: state.connectionEpoch + 1,
-        }));
-    };
-
     private startTimeoutChecker = () => {
         this.timeoutCheckerInterval = setInterval(() => {
             const now = Date.now();
@@ -147,14 +141,19 @@ class WebSocketManager {
         this.reconnecting = false;
         this.intentionalClose = false;
         this.lastConnectionTime = Date.now();
-        this.setStatus('OPEN');
-        this.bumpConnectionEpoch();
         this.clearPendingMessages();
+        useWebSocketStore.setState((state) => ({
+            connectionStatus: 'OPEN',
+            connectionEpoch: state.connectionEpoch + 1,
+            roomSessionEpoch: -1,
+        }));
         const admission = this.pendingAdmission;
         if (admission?.unsent) {
             const message = admission.unsent;
             delete admission.unsent;
             this.sendAdmission(message);
+        } else if (this.pendingLeave && this.activeRoom?.credential) {
+            this.sendMessage<'reJoinRoom'>({ type: 'reJoinRoom', roomId: this.activeRoom.id });
         }
         this.startHeartbeat();
     };
@@ -239,7 +238,11 @@ class WebSocketManager {
                 }
                 this.activeRoom = { id: message.room.id, credential };
                 if (this.pendingLeave) {
-                    this.sendMessage({ type: 'leaveRoom' });
+                    this.sendLeave({
+                        type: 'leaveRoom',
+                        id: this.pendingLeave,
+                        timestamp: Date.now(),
+                    });
                     return;
                 }
                 useWebSocketStore.setState((state) => ({
@@ -394,6 +397,12 @@ class WebSocketManager {
         this.admissionTimeout = setTimeout(this.forceReconnect, this.messageTimeout);
     }
 
+    private sendLeave(message: Extract<ClientMessage, { type: 'leaveRoom' }>) {
+        this.sendMessageToServer(message);
+        clearTimeout(this.leaveTimeout);
+        this.leaveTimeout = setTimeout(this.forceReconnect, this.messageTimeout);
+    }
+
     sendMessage = <T extends ClientMessage['type']>(
         messageData: Omit<Extract<ClientMessage, { type: T }>, keyof MessageBase>,
     ): string => {
@@ -415,7 +424,8 @@ class WebSocketManager {
 
         if (message.type === 'reJoinRoom') {
             if (this.activeRoom && this.activeRoom.id !== message.roomId) return '';
-            const credential = readRoomResume(message.roomId);
+            // An in-flight leave must never follow another tab's replacement seat.
+            const credential = this.activeRoom?.credential ?? readRoomResume(message.roomId);
             if (
                 !credential ||
                 this.socket?.readyState !== WebSocket.OPEN ||
@@ -454,9 +464,12 @@ class WebSocketManager {
             this.pendingLeave = message.id;
             this.clearPendingMessages();
             clearTimeout(this.leaveTimeout);
-            if (this.socket?.readyState === WebSocket.OPEN) {
-                this.sendMessageToServer(message);
-                this.leaveTimeout = setTimeout(this.forceReconnect, this.messageTimeout);
+            const { connectionEpoch, roomSessionEpoch } = useWebSocketStore.getState();
+            if (
+                this.socket?.readyState === WebSocket.OPEN &&
+                connectionEpoch === roomSessionEpoch
+            ) {
+                this.sendLeave(message);
             } else this.connect();
             return message.id;
         } else if (
@@ -465,7 +478,9 @@ class WebSocketManager {
             (this.pendingLeave ||
                 this.pendingAdmission ||
                 !this.activeRoom ||
-                this.socket?.readyState !== WebSocket.OPEN)
+                this.socket?.readyState !== WebSocket.OPEN ||
+                useWebSocketStore.getState().roomSessionEpoch !==
+                    useWebSocketStore.getState().connectionEpoch)
         )
             return '';
 

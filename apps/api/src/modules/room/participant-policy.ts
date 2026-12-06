@@ -48,7 +48,8 @@ export function pruneStaleParticipants(
         }
         if (seat && deviceId === room.hostDeviceId) continue;
         if (seat && connectionIds.length === 0 && seat.offlineUntil === undefined) {
-            seat.offlineUntil = now + ttlMs;
+            // Match resume's fallback deadline when no disconnect was recorded.
+            seat.offlineUntil = participant.lastSeen + ttlMs;
             changed = true;
         }
         if (

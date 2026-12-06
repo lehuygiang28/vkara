@@ -9,6 +9,7 @@ test('TV room reconnect, first remote, lock, leave and host handoff over real so
     const { createRoomService, createRoomWsPlugin } = await import('@/plugins/room-ws.plugin');
     const { loadRoom, mutateRoom } = await import('@/utils/room-store');
     const { redis } = await import('@/redis');
+    const { bindRoomPublisher } = await import('@/modules/room/room-broadcast');
     const wsConnections = new Map<string, ElysiaWS>();
     const sendToClient = (ws: ElysiaWS, message: ServerMessage) => ws.send(JSON.stringify(message));
     const roomService = createRoomService({ wsConnections, sendToClient });
@@ -16,6 +17,7 @@ test('TV room reconnect, first remote, lock, leave and host handoff over real so
         hostname: '127.0.0.1',
         port: 0,
     });
+    bindRoomPublisher((topic, payload) => app.server?.publish(topic, payload));
     const sockets: WebSocket[] = [];
     const open = async () => {
         const ws = new WebSocket(`ws://127.0.0.1:${app.server!.port}/ws`);
@@ -28,6 +30,7 @@ test('TV room reconnect, first remote, lock, leave and host handoff over real so
         });
         return {
             ws,
+            messages,
             async request<T extends ServerMessage['type']>(body: object, type: T) {
                 const start = messages.length;
                 ws.send(
@@ -85,6 +88,20 @@ test('TV room reconnect, first remote, lock, leave and host handoff over real so
         expect(hostIndex).toBeGreaterThanOrEqual(0);
         const other = admissions[1 - hostIndex]!;
         expect(other.room.participants[other.yourParticipantId!]?.role).toBe('member');
+        for (
+            let attempt = 0;
+            attempt < 200 && !tv.messages.some((message) => message.type === 'roomUpdate');
+            attempt++
+        ) {
+            await Bun.sleep(10);
+        }
+        const updates = tv.messages.filter((message) => message.type === 'roomUpdate');
+        expect(updates.length).toBeGreaterThan(0);
+        expect(JSON.stringify(updates)).not.toContain('guestSession');
+        for (const admission of admissions) {
+            expect(admission.resumeToken).toBeString();
+            expect(JSON.stringify(updates)).not.toContain(admission.resumeToken!);
+        }
         const memberClose = await remotes[1 - hostIndex]!.request(
             { type: 'closeRoom' },
             'errorWithCode',
@@ -164,7 +181,7 @@ test('TV room reconnect, first remote, lock, leave and host handoff over real so
         const restoredCode = await stranger.request(
             {
                 type: 'createRoom',
-                isTvClient: true,
+                isTvClient: false,
                 preferredRoomId: roomId,
                 restore: {
                     videoQueue: [],
@@ -190,10 +207,24 @@ test('TV room reconnect, first remote, lock, leave and host handoff over real so
         );
         expect(reused.code).toBe(ErrorCode.RESUME_DENIED);
         const guest = await tv.request({ type: 'joinRoom', roomId }, 'roomJoined');
+        expect(guest.room.participants[guest.yourParticipantId!]?.role).toBe('member');
+        const guestProof = { participantId: guest.yourParticipantId!, token: guest.resumeToken! };
+        tv.ws.close();
+        for (let attempt = 0; attempt < 200 && wsConnections.has(guest.yourId); attempt++) {
+            await Bun.sleep(10);
+        }
+        const returningGuest = await open();
+        const guestRestored = await returningGuest.request(
+            { type: 'reJoinRoom', roomId, resume: guestProof },
+            'roomJoined',
+        );
+        expect(guestRestored.yourId).not.toBe(guest.yourId);
+        expect(guestRestored.yourParticipantId).toBe(guestProof.participantId);
+        expect(guestRestored.room.participants[guestProof.participantId]?.role).toBe('member');
         await mutateRoom(roomId, (room) => {
-            const seat = room.participants[guest.yourParticipantId!];
+            const seat = room.participants[guestProof.participantId];
             seat.connectionIds = [];
-            room.clients = room.clients.filter((id) => id !== guest.yourId);
+            room.clients = room.clients.filter((id) => id !== guestRestored.yourId);
             room.guestSession!.seats[seat.deviceId].offlineUntil = Date.now();
         });
         const expired = await open();
@@ -201,7 +232,7 @@ test('TV room reconnect, first remote, lock, leave and host handoff over real so
             {
                 type: 'reJoinRoom',
                 roomId,
-                resume: { participantId: guest.yourParticipantId!, token: guest.resumeToken! },
+                resume: guestProof,
             },
             'errorWithCode',
         );
