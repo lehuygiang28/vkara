@@ -66,6 +66,7 @@ export type LayoutModeSource = 'auto' | 'url' | 'user';
 
 interface YouTubeState {
     wsId: string | null;
+    participantId: string | null;
     player: YT.Player | null;
     volume: number;
     currentTab: string;
@@ -107,6 +108,7 @@ export const useYouTubeStore = create(
     persist<YouTubeState>(
         (set) => ({
             wsId: null,
+            participantId: null,
             player: null,
             volume: 100,
             currentTab: 'search',
@@ -234,6 +236,7 @@ export const useYouTubeStore = create(
                             return {
                                 room: joinedRoom,
                                 wsId: message.yourId,
+                                participantId: message.yourParticipantId ?? null,
                                 volume: roomVolume,
                             };
                         });
@@ -275,6 +278,7 @@ export const useYouTubeStore = create(
                             }
                             return {
                                 room: null,
+                                participantId: null,
                                 player: null,
                                 tvSuppressAutoCreate:
                                     state.tvSuppressAutoCreate || Boolean(options?.isTvLayout),
@@ -288,6 +292,7 @@ export const useYouTubeStore = create(
                             }
                             return {
                                 room: null,
+                                participantId: null,
                                 player: null,
                                 tvSuppressAutoCreate:
                                     state.tvSuppressAutoCreate || Boolean(options?.isTvLayout),
@@ -309,6 +314,7 @@ export const useYouTubeStore = create(
                             }
                             return {
                                 room: null,
+                                participantId: null,
                                 player: null,
                                 tvSuppressAutoCreate:
                                     state.tvSuppressAutoCreate || Boolean(options?.isTvLayout),
@@ -372,7 +378,8 @@ export const useYouTubeStore = create(
                                             seekBase,
                                             message.currentTime,
                                         ) &&
-                                        (isTikTokPlayback({ video: playing }) || Boolean(state.player));
+                                        (isTikTokPlayback({ video: playing }) ||
+                                            Boolean(state.player));
                                     if (needsSeek) {
                                         markServerPlaybackCommand();
                                         applyPlaybackSeek({
@@ -644,7 +651,10 @@ export const useYouTubeStore = create(
                 const merged = {
                     ...currentState,
                     wsId: persisted.wsId ?? currentState.wsId,
-                    volume: typeof persisted.volume === 'number' ? persisted.volume : currentState.volume,
+                    volume:
+                        typeof persisted.volume === 'number'
+                            ? persisted.volume
+                            : currentState.volume,
                     currentTab: persisted.currentTab ?? currentState.currentTab,
                     room,
                     player: null,

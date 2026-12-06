@@ -178,7 +178,26 @@ async function cleanupInactiveRooms() {
                 emptyForMinutes: Math.round(emptyForMs / (60 * 1000)),
             });
 
-            await closeRoom(emptyRoom.id, 'Room has been closed because it had no connected clients');
+            const noLongerEmpty = new Error('Room changed during cleanup');
+            try {
+                await closeRoom(
+                    emptyRoom.id,
+                    'Room has been closed because it had no connected clients',
+                    (liveRoom) => {
+                        if (
+                            liveRoom.guestSession?.instanceId !==
+                                emptyRoom.guestSession?.instanceId ||
+                            liveRoom.clients.length !== 0 ||
+                            liveRoom.emptySince !== emptyRoom.emptySince
+                        ) {
+                            throw noLongerEmpty;
+                        }
+                    },
+                );
+            } catch (error) {
+                if (error === noLongerEmpty) continue;
+                throw error;
+            }
             cleanedRoomsCount++;
             recordRoomReleased();
         } catch (error) {

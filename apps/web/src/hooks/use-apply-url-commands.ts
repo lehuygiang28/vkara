@@ -136,8 +136,18 @@ export function useApplyUrlCommands(): void {
         actsStartedFor.current = document.once ?? null;
 
         const send = useWebSocketStore.getState().sendMessage;
+        const sessionEpoch = useWebSocketStore.getState().connectionEpoch;
+        const participantId = useYouTubeStore.getState().participantId;
         const sendIfFresh = (message: Parameters<typeof send>[0]) => {
-            if (isExpPast(document.exp)) {
+            const socket = useWebSocketStore.getState();
+            const room = useYouTubeStore.getState();
+            if (
+                isExpPast(document.exp) ||
+                socket.connectionEpoch !== sessionEpoch ||
+                socket.connectionStatus !== 'OPEN' ||
+                room.participantId !== participantId ||
+                !mutationMatchesRoom(document, room.room?.id)
+            ) {
                 return;
             }
             send(message);

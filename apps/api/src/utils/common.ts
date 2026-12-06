@@ -77,10 +77,18 @@ export function sanitizeVideoForClient(video: VideoWithLegacyChannel): YouTubeVi
     };
 }
 
-export function cleanUpRoomField(room: Room): Omit<Room, 'clients'> {
-    const { clients: roomClients, password: _password, ...cleanedRoom } = room;
+export function cleanUpRoomField(
+    room: import('@/modules/room/guest-resume').StoredRoom,
+): Omit<Room, 'clients'> {
+    const {
+        clients: roomClients,
+        password: _password,
+        guestSession: _guestSession,
+        ...cleanedRoom
+    } = room;
     void roomClients;
     void _password;
+    void _guestSession;
     return {
         ...cleanedRoom,
         hasPassword: Boolean(room.password),

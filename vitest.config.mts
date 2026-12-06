@@ -6,6 +6,20 @@ const repoRoot = path.dirname(fileURLToPath(import.meta.url));
 
 export default defineConfig({
     test: {
+        coverage: {
+            provider: 'v8',
+            include: [
+                'apps/api/src/modules/room/guest-resume.ts',
+                'apps/web/src/lib/room-resume.ts',
+            ],
+            thresholds: {
+                perFile: true,
+                lines: 100,
+                statements: 100,
+                functions: 100,
+                branches: 100,
+            },
+        },
         projects: [
             {
                 test: {

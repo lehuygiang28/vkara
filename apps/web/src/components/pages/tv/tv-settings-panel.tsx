@@ -29,7 +29,6 @@ import {
 } from '@/lib/tv-focus-styles';
 import { cn } from '@/lib/utils';
 import { CreatorCredit } from '@/components/creator-credit';
-import { getOrCreateDeviceId } from '@/lib/device-id';
 
 import { TvFocusable } from './tv-focusable';
 import { TvSpatialOverlayShell } from './tv-spatial-overlay-shell';
@@ -300,16 +299,13 @@ export function TvSettingsPanel({ onCloseAction }: TvSettingsPanelProps) {
     const locale = useCurrentLocale();
     const changeLocale = useChangeLocale({ preserveSearchParams: true });
 
-    const wsId = useYouTubeStore((s) => s.wsId);
     const roomId = useYouTubeStore((s) => s.room?.id);
-    const roomCreatorId = useYouTubeStore((s) => s.room?.creatorId);
     const roomLocked = useYouTubeStore((s) => s.room?.locked ?? false);
     const hostDeviceId = useYouTubeStore((s) => s.room?.hostDeviceId);
     const participants = useYouTubeStore((s) => s.room?.participants);
     const showQRInPlayer = useYouTubeStore((s) => s.room?.showQRInPlayer ?? true);
-    const enterTvLobby = useYouTubeStore((s) => s.enterTvLobby);
     const { ensureConnectedAndSend } = useWebSocket();
-    const myDeviceId = getOrCreateDeviceId();
+    const myDeviceId = useYouTubeStore((s) => s.participantId);
     const isHost =
         Boolean(myDeviceId) &&
         (hostDeviceId === myDeviceId || participants?.[myDeviceId ?? '']?.role === 'host');
@@ -319,18 +315,16 @@ export function TvSettingsPanel({ onCloseAction }: TvSettingsPanelProps) {
             return;
         }
         ensureConnectedAndSend({ type: 'leaveRoom' });
-        enterTvLobby();
         onCloseAction();
-    }, [ensureConnectedAndSend, roomId, enterTvLobby, onCloseAction]);
+    }, [ensureConnectedAndSend, roomId, onCloseAction]);
 
     const closeRoom = useCallback(() => {
         if (!roomId) {
             return;
         }
         ensureConnectedAndSend({ type: 'closeRoom' });
-        enterTvLobby();
         onCloseAction();
-    }, [ensureConnectedAndSend, roomId, enterTvLobby, onCloseAction]);
+    }, [ensureConnectedAndSend, roomId, onCloseAction]);
 
     const handleShowQrChange = useCallback(
         (show: boolean) => {
@@ -462,7 +456,7 @@ export function TvSettingsPanel({ onCloseAction }: TvSettingsPanelProps) {
                             onEnterPress={leaveRoom}
                         />
 
-                        {roomCreatorId === wsId ? (
+                        {isHost ? (
                             <SettingsRow
                                 {...scrollProps}
                                 focusKey={TV_FOCUS_KEYS.settingsCloseRoom}

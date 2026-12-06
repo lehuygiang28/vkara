@@ -14,6 +14,12 @@ concurrency:
 jobs:
     ci:
         runs-on: ubuntu-latest
+        services:
+            redis:
+                image: redis:7-alpine
+                ports:
+                    - 6379:6379
+                options: --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 3s --health-retries 5
         env:
             TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
             TURBO_TEAM: ${{ secrets.TURBO_TEAM }}
@@ -32,9 +38,11 @@ jobs:
               run: bun install --frozen-lockfile
 
             - name: Run CI (test, typecheck, lint, build)
-              run: bun run ci
+              run: bun run test:guest-room-reconnect:ci
               env:
                   NODE_ENV: production
+                  REDIS_HOST: 127.0.0.1
+                  REDIS_PORT: 6379
                   NEXT_PUBLIC_APP_URL: https://example.com
                   NEXT_PUBLIC_WS_URL: wss://api.example.com
                   NEXT_PUBLIC_API_URL: https://api.example.com

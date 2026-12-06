@@ -2,7 +2,6 @@
 
 import { useCallback, useMemo } from 'react';
 
-import { getOrCreateDeviceId } from '@/lib/device-id';
 import { useWebSocket } from '@/providers/websocket-provider';
 import { useYouTubeStore } from '@/store/youtubeStore';
 import { useI18n, useScopedI18n } from '@/locales/client';
@@ -19,7 +18,7 @@ export function RoomLockControls() {
     const tRoom = useScopedI18n('roomSettings');
     const room = useYouTubeStore((s) => s.room);
     const { ensureConnectedAndSend } = useWebSocket();
-    const myDeviceId = getOrCreateDeviceId();
+    const myDeviceId = useYouTubeStore((s) => s.participantId);
 
     const isHost = useMemo(() => {
         if (!room || !myDeviceId) return false;

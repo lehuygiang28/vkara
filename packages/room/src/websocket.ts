@@ -86,18 +86,25 @@ export type RawClientMessage = DistributiveOmit<ClientMessage, 'id' | 'timestamp
 export type ServerMessage =
     | { type: 'pong' }
     | { type: 'ack'; messageId: string }
-    | { type: 'roomJoined'; yourId: string; room: Omit<Room, 'clients'> }
+    | {
+          type: 'roomJoined';
+          yourId: string;
+          yourParticipantId?: string;
+          resumeToken?: string;
+          requestId?: string;
+          room: Omit<Room, 'clients'>;
+      }
     | { type: 'roomCreated'; roomId: string }
     | { type: 'roomUpdate'; room: Omit<Room, 'clients'> }
     | { type: 'roomNotFound' }
-    | { type: 'leftRoom' }
+    | { type: 'leftRoom'; roomId?: string; participantId?: string; requestId?: string }
     | { type: 'message'; sender: string; content: string }
     | { type: 'error'; message: string }
-    | { type: 'errorWithCode'; code: ErrorCode; message?: string }
-    | { type: 'roomClosed'; reason: string }
+    | { type: 'errorWithCode'; code: ErrorCode; message?: string; requestId?: string }
+    | { type: 'roomClosed'; reason: string; roomId?: string }
     | { type: 'youAreHost' }
     | { type: 'joinTokenMinted'; joinToken: string; roomId: string; exp: number }
-    | { type: 'kicked'; reason: string }
+    | { type: 'kicked'; reason: string; roomId?: string; participantId?: string }
     | { type: 'replay' }
     | { type: 'play' }
     | { type: 'pause' }

@@ -2,6 +2,7 @@
     "name": "@vkara/api",
     "version": "0.0.1",
     "scripts": {
+        "test:guest-room-reconnect:integration": "bun test ./tests/integration/guest-room-reconnect.bun.ts",
         "dev": "bun run --watch ./src/index.ts",
         "build": "bun build --compile --minify-whitespace --minify-syntax --target bun --external playwright --external playwright-core --external chromium-bidi --outfile dist/server ./src/index.ts",
         "lint": "eslint . --max-warnings 0",

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { ElysiaWS } from 'elysia/ws';
 
 import { cleanUpRoomField, generateRandomNumber, shuffleArray } from '@/utils/common';
@@ -18,8 +19,13 @@ import {
 import { isValidRoomId, ROOM_ID_LENGTH } from '@vkara/room';
 import type { ClientMessage, TvRoomRestoreState } from '@vkara/validators/ws/client-message';
 import { applyTvRestoreToRoom } from '@/modules/room/apply-tv-restore';
-import { applyClaimHost, canJoinWhenLocked } from '@/modules/room/participant-policy';
-import { assignHostOnJoin } from '@/modules/room/assign-host';
+import { applyClaimHost, staleParticipantTtlMs } from '@/modules/room/participant-policy';
+import {
+    handOffRemoteHost,
+    issueResumeCredential,
+    verifyResumeCredential,
+    type StoredRoom,
+} from './guest-resume';
 import { upsertParticipant } from '@/modules/room/upsert-participant';
 import { publishToRoom } from '@/modules/room/room-broadcast';
 import {
@@ -39,14 +45,18 @@ import {
     filterYouTubeVideosByEmbeddability,
 } from '@/modules/youtube/resolve-embed-playability';
 import { redis } from '@/redis';
-import { consumeJoinToken, mintJoinToken } from '@/modules/url-commands/join-token';
-import { assertWsMintBudget, RateLimitedError } from '@/modules/url-commands/http-guardrails';
+import { joinTokenKey, mintJoinToken } from '@/modules/url-commands/join-token';
+import { isOnceToken } from '@vkara/url-commands';
+import {
+    assertWsMintBudget,
+    assertWsResumeBudget,
+    RateLimitedError,
+} from '@/modules/url-commands/http-guardrails';
 import {
     isVideoAlreadyInRoom,
-    loadRoom,
     mutateRoom,
     requireRoom,
-    writeRoom,
+    roomMutationAuthority,
 } from '@/utils/room-store';
 
 const serviceLogger = createContextLogger('RoomService');
@@ -54,31 +64,6 @@ const serviceLogger = createContextLogger('RoomService');
 const MAX_CAPTION_TRACKS = 64;
 /** Mirrors `displayName` max length in packages/validators/src/ws/client-message.ts. */
 const MAX_DISPLAY_NAME_LENGTH = 40;
-
-/**
- * Per-connection scratchpad we attach to the underlying ElysiaWS instance so we can
- * resolve the deviceId from any handler without threading it through every signature.
- */
-interface WsDeviceState {
-    deviceId: string;
-    isTvConnection: boolean;
-    displayName?: string;
-}
-
-function getWsDeviceState(ws: ElysiaWS): WsDeviceState | undefined {
-    return (ws as unknown as { __vkaraDevice?: WsDeviceState }).__vkaraDevice;
-}
-
-function setWsDeviceState(ws: ElysiaWS, state: WsDeviceState): void {
-    (ws as unknown as { __vkaraDevice?: WsDeviceState }).__vkaraDevice = state;
-}
-
-function resolveDeviceId(ws: ElysiaWS, incoming?: string): string {
-    const existing = getWsDeviceState(ws);
-    if (existing) return existing.deviceId;
-    const deviceId = incoming && incoming.length > 0 ? incoming : `anon-${ws.id}`;
-    return deviceId;
-}
 
 function sanitizeDisplayName(value: string | undefined, fallback: string): string {
     const trimmed = value?.trim().slice(0, MAX_DISPLAY_NAME_LENGTH);
@@ -102,9 +87,14 @@ function pruneConnectionFromParticipant(participant: Participant | undefined, ws
  * (lock/unlock/closeRoom/queue control). `room.hostDeviceId` is just the
  * primary host used for sorting and legacy single-host code paths.
  */
-function requireHost(room: Room, actorDeviceId: string): Participant {
+function requireHost(room: Room, actorDeviceId: string, wsId: string): Participant {
     const actor = room.participants[actorDeviceId];
-    if (!actor || actor.role !== 'host') {
+    if (
+        !actor ||
+        actor.role !== 'host' ||
+        !room.clients.includes(wsId) ||
+        !actor.connectionIds.includes(wsId)
+    ) {
         throw new RoomError(ErrorCode.NOT_HOST);
     }
     return actor;
@@ -121,12 +111,7 @@ function promoteNewHost(room: Room, excludingDeviceId?: string): Participant | u
     }
 
     const candidates = Object.values(room.participants)
-        .filter(
-            (p) =>
-                p.deviceId !== excludingDeviceId &&
-                p.connectionIds.length > 0 &&
-                !p.isAgent,
-        )
+        .filter((p) => p.deviceId !== excludingDeviceId && p.connectionIds.length > 0 && !p.isAgent)
         .sort((a, b) => a.joinedAt - b.joinedAt);
     const newHost = candidates[0];
     if (!newHost) return undefined;
@@ -173,17 +158,21 @@ async function getClientInfo(wsId: string): Promise<ClientInfo | null> {
     };
 }
 
-async function findRoomIdByClient(ws: ElysiaWS): Promise<string | undefined> {
-    const clientInfo = await getClientInfo(ws.id);
-    return clientInfo?.roomId;
-}
-
 async function validateClientInRoom(ws: ElysiaWS): Promise<string> {
-    const roomId = await findRoomIdByClient(ws);
-    if (!roomId) {
+    const binding = await getClientInfo(ws.id);
+    if (!binding?.roomId) {
         throw new RoomError(ErrorCode.NOT_IN_ROOM);
     }
-    return roomId;
+    const room = await requireRoom(binding.roomId);
+    if (
+        !room.clients.includes(ws.id) ||
+        (room.guestSession &&
+            (!binding.deviceId ||
+                !room.participants[binding.deviceId]?.connectionIds.includes(ws.id)))
+    ) {
+        throw new RoomError(ErrorCode.NOT_IN_ROOM);
+    }
+    return binding.roomId;
 }
 
 async function roomIdExists(roomId: string): Promise<boolean> {
@@ -191,21 +180,6 @@ async function roomIdExists(roomId: string): Promise<boolean> {
 }
 
 export function createRoomService({ wsConnections, sendToClient }: RoomServiceDeps) {
-    async function buildClientDeviceIdMap(
-        clientIds: string[],
-        fallbackDeviceId: string,
-    ): Promise<Map<string, string>> {
-        const map = new Map<string, string>();
-        await Promise.all(
-            clientIds.map(async (clientId) => {
-                const fromRedis = await redis.hget(`client:${clientId}`, 'deviceId');
-                const stored = getWsDeviceState(wsConnections.get(clientId) ?? ({} as ElysiaWS));
-                map.set(clientId, fromRedis ?? stored?.deviceId ?? fallbackDeviceId);
-            }),
-        );
-        return map;
-    }
-
     async function leaveCurrentRoom(
         ws: ElysiaWS,
         opts: { removeParticipant?: boolean } = {},
@@ -214,11 +188,8 @@ export function createRoomService({ wsConnections, sendToClient }: RoomServiceDe
         if (!clientInfo?.roomId) return null;
 
         const { roomId } = clientInfo;
-        const leavingDeviceId =
-            getWsDeviceState(ws)?.deviceId ?? clientInfo.deviceId ?? `anon-${ws.id}`;
+        const leavingDeviceId = clientInfo.deviceId ?? `anon-${ws.id}`;
         const removeParticipant = opts.removeParticipant === true;
-
-        ws.unsubscribe(roomId);
 
         // When the user explicitly leaves (vs. an unexpected ws drop) we evict the
         // whole device from the participant list so it disappears from the panel.
@@ -226,58 +197,64 @@ export function createRoomService({ wsConnections, sendToClient }: RoomServiceDe
         // close handler downstream only prunes the connectionId, keeping the
         // participant offline so it can reconnect to a locked room (rejoin).
         const evictedClientIds: string[] = [];
-        const preLeaveRoom = await loadRoom(roomId);
-        const clientDeviceIds = preLeaveRoom
-            ? await buildClientDeviceIdMap(preLeaveRoom.clients, leavingDeviceId)
-            : new Map<string, string>();
-        const room = await mutateRoom(roomId, (room) => {
-            if (removeParticipant) {
-                const affected = room.clients.filter((id) => {
-                    const remoteDeviceId = clientDeviceIds.get(id) ?? leavingDeviceId;
-                    return remoteDeviceId === leavingDeviceId;
-                });
-                evictedClientIds.push(...affected);
-                room.clients = room.clients.filter((id) => !affected.includes(id));
-
-                for (const id of affected) {
-                    const sibling = wsConnections.get(id);
-                    if (sibling) {
-                        sibling.unsubscribe(roomId);
+        const room = await mutateRoom(
+            roomId,
+            (room) => {
+                evictedClientIds.length = 0;
+                const leavingParticipant = room.participants[leavingDeviceId];
+                if (!room.clients.includes(ws.id)) return;
+                if (removeParticipant) {
+                    const affected = leavingParticipant?.connectionIds ?? [ws.id];
+                    evictedClientIds.push(...affected);
+                    room.clients = room.clients.filter((id) => !affected.includes(id));
+                    if (leavingParticipant) leavingParticipant.connectionIds = [];
+                    handOffRemoteHost(
+                        Object.values(room.participants),
+                        leavingParticipant,
+                        (id) => room.clients.includes(id) && wsConnections.has(id),
+                    );
+                    if (leavingParticipant) {
+                        if (!room.guestSession || room.hostDeviceId !== leavingDeviceId) {
+                            delete room.participants[leavingDeviceId];
+                            if (room.guestSession) delete room.guestSession.seats[leavingDeviceId];
+                        }
+                    }
+                    if (room.clients.length === 0) {
+                        room.emptySince = Date.now();
+                    }
+                } else {
+                    room.clients = room.clients.filter((id) => id !== ws.id);
+                    pruneConnectionFromParticipant(room.participants[leavingDeviceId], ws.id);
+                    const participant = room.participants[leavingDeviceId];
+                    const seat = room.guestSession?.seats[leavingDeviceId];
+                    if (
+                        seat &&
+                        participant?.connectionIds.length === 0 &&
+                        leavingDeviceId !== room.hostDeviceId
+                    ) {
+                        seat.offlineUntil = Date.now() + staleParticipantTtlMs(room);
+                    }
+                    if (room.clients.length === 0) {
+                        room.emptySince = Date.now();
                     }
                 }
-
-                const leavingParticipant = room.participants[leavingDeviceId];
-                if (room.hostDeviceId === leavingDeviceId) {
-                    promoteNewHost(room, leavingDeviceId);
-                }
-                if (leavingParticipant) {
-                    delete room.participants[leavingDeviceId];
-                }
-                if (room.clients.length === 0) {
-                    room.emptySince = Date.now();
-                }
-            } else {
-                room.clients = room.clients.filter((id) => id !== ws.id);
-                pruneConnectionFromParticipant(room.participants[leavingDeviceId], ws.id);
-                // Auto-promote host when the host device has no live connections left.
-                const wasHost = room.hostDeviceId === leavingDeviceId;
-                const hostParticipant = wasHost ? room.participants[leavingDeviceId] : undefined;
-                if (wasHost && hostParticipant && hostParticipant.connectionIds.length === 0) {
-                    promoteNewHost(room, leavingDeviceId);
-                }
-                if (room.clients.length === 0) {
-                    room.emptySince = Date.now();
-                }
-            }
-        });
+            },
+            { unbind: () => (evictedClientIds.length ? evictedClientIds : [ws.id]) },
+        );
 
         if (removeParticipant && evictedClientIds.length > 0) {
-            await Promise.all(
-                evictedClientIds.map((id) => redis.hdel(`client:${id}`, 'roomId', 'deviceId')),
-            );
-        } else {
-            await redis.hdel(`client:${ws.id}`, 'roomId', 'deviceId');
+            for (const id of evictedClientIds) {
+                const sibling = wsConnections.get(id);
+                sibling?.unsubscribe(roomId);
+                if (sibling && sibling.id !== ws.id)
+                    sendToClient(sibling, {
+                        type: 'leftRoom',
+                        roomId,
+                        participantId: leavingDeviceId,
+                    });
+            }
         }
+        ws.unsubscribe(roomId);
 
         if (room.clients.length > 0) {
             broadcastRoomState(roomId, room);
@@ -316,73 +293,130 @@ export function createRoomService({ wsConnections, sendToClient }: RoomServiceDe
             displayName?: string;
             isRejoin?: boolean;
             isAgent?: boolean;
+            resumeToken?: string;
+            initialRoom?: StoredRoom;
+            requestId?: string;
+            expectedPassword?: string;
+            expectedInstance?: string;
+            inviteKey?: string;
         },
     ) {
-        // When rejoining the same room we must NOT evict the participant entry —
-        // rejoin is the "I lost my socket and want back in" flow, which relies on
-        // the offline participant surviving so the locked-room check still passes.
-        // Switching to a different room counts as explicitly leaving the old one.
         const clientInfo = await getClientInfo(ws.id);
-        const leavingSameRoom = opts.isRejoin && clientInfo?.roomId === roomId;
-        await leaveCurrentRoom(ws, {
-            removeParticipant: !leavingSameRoom,
-        });
-
-        const room = await mutateRoom(
-            roomId,
-            (room) => {
-                if (!canJoinWhenLocked(room, opts.deviceId)) {
-                    throw new RoomError(ErrorCode.ROOM_LOCKED);
+        if (clientInfo && (clientInfo.roomId !== roomId || clientInfo.deviceId !== opts.deviceId)) {
+            throw new RoomError(ErrorCode.ALREADY_IN_ROOM);
+        }
+        const credential = opts.resumeToken ? undefined : issueResumeCredential();
+        const admit = (room: StoredRoom, invite?: string | null) => {
+            if (opts.initialRoom && !room.guestSession)
+                throw new RoomError(ErrorCode.INTERNAL_ERROR);
+            const session = room.guestSession;
+            const existing = room.participants[opts.deviceId];
+            if (opts.resumeToken) {
+                const seat = session?.seats[opts.deviceId];
+                if (
+                    !existing ||
+                    !seat ||
+                    (room.hostDeviceId !== opts.deviceId &&
+                        !existing.connectionIds.some((id) => wsConnections.has(id)) &&
+                        Date.now() >=
+                            (seat.offlineUntil ??
+                                existing.lastSeen + staleParticipantTtlMs(room))) ||
+                    !verifyResumeCredential(seat.digest, opts.resumeToken)
+                ) {
+                    throw new RoomError(ErrorCode.RESUME_DENIED);
                 }
-                if (!room.clients.includes(ws.id)) {
-                    room.clients.push(ws.id);
-                    delete room.emptySince;
-                } else if (room.emptySince) {
-                    delete room.emptySince;
-                }
-                if (opts.deviceId && !room.participants[opts.deviceId]) {
-                    room.participants[opts.deviceId] = {
-                        deviceId: opts.deviceId,
-                        displayName: sanitizeDisplayName(
-                            opts.displayName,
-                            makeDisplayName(
-                                opts.isTvClient,
-                                Object.values(room.participants).filter((p) => !p.isTvConnection)
-                                    .length + 1,
-                            ),
-                        ),
-                        role: 'member',
-                        joinedAt: Date.now(),
-                        lastSeen: Date.now(),
-                        connectionIds: [],
-                        isTvConnection: opts.isTvClient,
-                        isAgent: Boolean(opts.isAgent),
-                    };
-                }
-                const participant = upsertParticipant(
-                    room,
-                    opts.deviceId,
-                    ws.id,
-                    opts.isTvClient,
-                    opts.displayName,
-                    opts.isAgent,
+                const staleIds = existing.connectionIds.filter(
+                    (id) => !wsConnections.has(id) && id !== ws.id,
                 );
-                assignHostOnJoin(room, participant, {
-                    isTvClient: opts.isTvClient,
-                    isAgent: opts.isAgent,
-                });
-            },
-            { isRejoin: opts.isRejoin },
-        );
+                existing.connectionIds = existing.connectionIds.filter(
+                    (id) => !staleIds.includes(id),
+                );
+                room.clients = room.clients.filter((id) => !staleIds.includes(id));
+                delete seat.offlineUntil;
+            } else {
+                if (room.locked) throw new RoomError(ErrorCode.ROOM_LOCKED);
+                if (!opts.initialRoom && session?.instanceId !== opts.expectedInstance) {
+                    throw new RoomError(ErrorCode.ROOM_NOT_FOUND);
+                }
+                if (opts.inviteKey) {
+                    let invitedRoom: unknown;
+                    try {
+                        invitedRoom = invite ? JSON.parse(invite).roomId : undefined;
+                    } catch {
+                        throw new RoomError(ErrorCode.INCORRECT_PASSWORD);
+                    }
+                    if (invitedRoom !== roomId) throw new RoomError(ErrorCode.INCORRECT_PASSWORD);
+                }
+                if (
+                    !opts.initialRoom &&
+                    normalizeRoomPassword(room.password) !== opts.expectedPassword
+                ) {
+                    throw new RoomError(ErrorCode.INCORRECT_PASSWORD);
+                }
+                if (session && credential)
+                    session.seats[opts.deviceId] = { digest: credential.digest };
+            }
+            if (!room.clients.includes(ws.id)) {
+                room.clients.push(ws.id);
+                delete room.emptySince;
+            } else if (room.emptySince) {
+                delete room.emptySince;
+            }
+            if (opts.deviceId && !room.participants[opts.deviceId]) {
+                room.participants[opts.deviceId] = {
+                    deviceId: opts.deviceId,
+                    displayName: sanitizeDisplayName(
+                        opts.displayName,
+                        makeDisplayName(
+                            opts.isTvClient,
+                            Object.values(room.participants).filter((p) => !p.isTvConnection)
+                                .length + 1,
+                        ),
+                    ),
+                    role: 'member',
+                    joinedAt: Date.now(),
+                    lastSeen: Date.now(),
+                    connectionIds: [],
+                    isTvConnection: opts.isTvClient,
+                    isAgent: Boolean(opts.isAgent),
+                };
+            }
+            const participant = upsertParticipant(
+                room,
+                opts.deviceId,
+                ws.id,
+                existing?.isTvConnection ?? opts.isTvClient,
+                opts.resumeToken ? undefined : opts.displayName,
+                existing?.isAgent ?? opts.isAgent,
+            );
+            if (room.hostDeviceId === opts.deviceId) participant.role = 'host';
+            if (
+                !opts.resumeToken &&
+                !opts.initialRoom &&
+                session?.tvBootstrapAvailable &&
+                !participant.isTvConnection &&
+                !participant.isAgent
+            ) {
+                session.tvBootstrapAvailable = false;
+                participant.role = 'host';
+            }
+        };
+        const room = await mutateRoom(roomId, admit, {
+            initialRoom: opts.initialRoom,
+            isRejoin: opts.isRejoin,
+            inviteKey: opts.inviteKey,
+            bind: { socketId: ws.id, participantId: opts.deviceId },
+        });
 
         ws.subscribe(roomId);
-        await redis.hset(`client:${ws.id}`, 'roomId', roomId, 'deviceId', opts.deviceId);
-        setWsDeviceState(ws, {
-            deviceId: opts.deviceId,
-            isTvConnection: opts.isTvClient,
-            displayName: opts.displayName,
+        sendToClient(ws, {
+            type: 'roomJoined',
+            yourId: ws.id,
+            yourParticipantId: opts.deviceId,
+            resumeToken: room.guestSession ? credential?.token : undefined,
+            requestId: opts.requestId,
+            room: cleanUpRoomField(room),
         });
-        sendToClient(ws, { type: 'roomJoined', yourId: ws.id, room: cleanUpRoomField(room) });
         if (room.hostDeviceId === opts.deviceId) {
             sendToClient(ws, { type: 'youAreHost' });
         } else if (room.participants[opts.deviceId]?.role === 'host') {
@@ -399,6 +433,7 @@ export function createRoomService({ wsConnections, sendToClient }: RoomServiceDe
             isTvClient: opts.isTvClient,
             role: room.participants[opts.deviceId]?.role,
         });
+        return room;
     }
 
     async function generateAvailableRoomId(): Promise<string> {
@@ -444,9 +479,11 @@ export function createRoomService({ wsConnections, sendToClient }: RoomServiceDe
             deviceId?: string;
             isTvClient?: boolean;
             displayName?: string;
+            requestId?: string;
         } = {},
     ) {
-        const deviceId = resolveDeviceId(ws, options.deviceId);
+        if (await getClientInfo(ws.id)) throw new RoomError(ErrorCode.ALREADY_IN_ROOM);
+        const deviceId = randomUUID();
         const isTvClient = options.isTvClient === true;
         const roomId = await resolveCreateRoomId(
             options.restore ? options.preferredRoomId : undefined,
@@ -462,7 +499,7 @@ export function createRoomService({ wsConnections, sendToClient }: RoomServiceDe
             preferredRoomId: options.restore ? options.preferredRoomId : undefined,
         });
 
-        const room: Room = {
+        const room: StoredRoom = {
             id: roomId,
             password: normalizeRoomPassword(options.password),
             clients: [ws.id],
@@ -486,17 +523,19 @@ export function createRoomService({ wsConnections, sendToClient }: RoomServiceDe
             locked: false,
             participants: {},
             hostDeviceId: deviceId,
+            guestSession: { instanceId: randomUUID(), tvBootstrapAvailable: isTvClient, seats: {} },
         };
 
         if (options.restore) {
             applyTvRestoreToRoom(room, options.restore);
         }
 
-        await writeRoom(roomId, room);
         await joinRoomInternal(ws, roomId, {
             deviceId,
             isTvClient,
             displayName: options.displayName,
+            initialRoom: room,
+            requestId: options.requestId,
         });
         sendToClient(ws, { type: 'roomCreated', roomId });
     }
@@ -512,10 +551,42 @@ export function createRoomService({ wsConnections, sendToClient }: RoomServiceDe
             isTvClient?: boolean;
             displayName?: string;
             isAgent?: boolean;
+            resume?: Extract<ClientMessage, { type: 'reJoinRoom' }>['resume'];
+            requestId?: string;
         } = {},
     ) {
         const isRejoin = options.isRejoin === true;
-        const deviceId = resolveDeviceId(ws, options.deviceId);
+        const binding = await getClientInfo(ws.id);
+        if (
+            binding &&
+            (binding.roomId !== roomId || binding.deviceId !== options.resume?.participantId)
+        ) {
+            throw new RoomError(ErrorCode.ALREADY_IN_ROOM);
+        }
+        if (isRejoin) {
+            if (!options.resume || !isValidRoomId(roomId))
+                throw new RoomError(ErrorCode.RESUME_DENIED);
+            try {
+                await assertWsResumeBudget(redis, ws.remoteAddress || 'unknown');
+                const room = await joinRoomInternal(ws, roomId, {
+                    deviceId: options.resume.participantId,
+                    resumeToken: options.resume.token,
+                    isTvClient: false,
+                    isRejoin: true,
+                    requestId: options.requestId,
+                });
+                broadcastRoomState(roomId, room);
+            } catch (error) {
+                if (error instanceof RateLimitedError)
+                    throw new RoomError(ErrorCode.RESUME_RATE_LIMITED);
+                if (error instanceof RoomError && error.code === ErrorCode.REJOIN_ROOM_NOT_FOUND) {
+                    throw new RoomError(ErrorCode.RESUME_DENIED);
+                }
+                throw error;
+            }
+            return;
+        }
+        const deviceId = randomUUID();
         const isTvClient = options.isTvClient === true;
 
         roomLogger.info(isRejoin ? 'Client rejoining room' : 'Client joining room', {
@@ -528,15 +599,14 @@ export function createRoomService({ wsConnections, sendToClient }: RoomServiceDe
         });
 
         const room = await requireRoom(roomId, isRejoin);
+        if (room.locked) throw new RoomError(ErrorCode.ROOM_LOCKED);
 
         const expectedPassword = normalizeRoomPassword(room.password);
-        let usedJoinToken = false;
+        const usedJoinToken = Boolean(options.joinToken);
         if (options.joinToken) {
-            const accepted = await consumeJoinToken(redis, options.joinToken, roomId);
-            if (!accepted) {
+            if (!isOnceToken(options.joinToken)) {
                 throw new RoomError(ErrorCode.INCORRECT_PASSWORD);
             }
-            usedJoinToken = true;
         } else if (expectedPassword) {
             const providedPassword = normalizeRoomPassword(options.password) ?? '';
             if (providedPassword !== expectedPassword) {
@@ -546,27 +616,23 @@ export function createRoomService({ wsConnections, sendToClient }: RoomServiceDe
 
         const isAgent = options.isAgent === true || usedJoinToken;
 
-        // Lock only blocks brand-new devices; known participants may reconnect.
-        if (!canJoinWhenLocked(room, deviceId)) {
-            throw new RoomError(ErrorCode.ROOM_LOCKED);
-        }
-
-        await joinRoomInternal(ws, roomId, {
+        const updated = await joinRoomInternal(ws, roomId, {
             deviceId,
             isTvClient,
             displayName: options.displayName,
             isRejoin,
             isAgent,
+            requestId: options.requestId,
+            expectedPassword,
+            expectedInstance: room.guestSession?.instanceId,
+            inviteKey: options.joinToken ? joinTokenKey(options.joinToken) : undefined,
         });
 
         // Notify everyone else that participants changed.
-        const updated = await requireRoom(roomId);
         broadcastRoomState(roomId, updated);
     }
 
     async function resolveDeviceIdForWs(ws: ElysiaWS): Promise<string | null> {
-        const fromState = getWsDeviceState(ws)?.deviceId;
-        if (fromState) return fromState;
         const clientInfo = await getClientInfo(ws.id);
         return clientInfo?.deviceId ?? null;
     }
@@ -579,10 +645,7 @@ export function createRoomService({ wsConnections, sendToClient }: RoomServiceDe
         }
 
         const room = await mutateRoom(roomId, (room) => {
-            const participant = room.participants[deviceId];
-            if (!participant || participant.role !== 'host') {
-                throw new RoomError(ErrorCode.NOT_HOST);
-            }
+            requireHost(room, deviceId, ws.id);
             room.locked = true;
             room.lockedAt = Date.now();
             room.lockedBy = deviceId;
@@ -600,9 +663,7 @@ export function createRoomService({ wsConnections, sendToClient }: RoomServiceDe
         }
 
         const room = await mutateRoom(roomId, (room) => {
-            if (!room.participants[deviceId]) {
-                throw new RoomError(ErrorCode.NOT_IN_ROOM);
-            }
+            requireHost(room, deviceId, ws.id);
             room.locked = false;
             delete room.lockedAt;
             delete room.lockedBy;
@@ -620,7 +681,8 @@ export function createRoomService({ wsConnections, sendToClient }: RoomServiceDe
         }
 
         const room = await mutateRoom(roomId, (room) => {
-            applyClaimHost(room, deviceId);
+            if (room.guestSession) requireHost(room, deviceId, ws.id);
+            else applyClaimHost(room, deviceId);
         });
 
         broadcastRoomState(roomId, room);
@@ -638,7 +700,7 @@ export function createRoomService({ wsConnections, sendToClient }: RoomServiceDe
         }
 
         const room = await mutateRoom(roomId, (room) => {
-            requireHost(room, actorDeviceId);
+            requireHost(room, actorDeviceId, ws.id);
             const target = room.participants[targetDeviceId];
             if (!target) {
                 throw new RoomError(ErrorCode.INVALID_MESSAGE, 'Participant not found');
@@ -684,13 +746,16 @@ export function createRoomService({ wsConnections, sendToClient }: RoomServiceDe
         }
 
         const room = await mutateRoom(roomId, (room) => {
-            requireHost(room, actorDeviceId);
+            requireHost(room, actorDeviceId, ws.id);
             const target = room.participants[targetDeviceId];
             if (!target) {
                 throw new RoomError(ErrorCode.INVALID_MESSAGE, 'Participant not found');
             }
             if (target.role !== 'host') {
                 throw new RoomError(ErrorCode.INVALID_MESSAGE, 'Participant is not a host');
+            }
+            if (targetDeviceId === room.hostDeviceId && room.guestSession) {
+                throw new RoomError(ErrorCode.INVALID_MESSAGE, 'Cannot demote the room owner');
             }
             const otherHosts = Object.values(room.participants).filter(
                 (p) => p.deviceId !== targetDeviceId && p.role === 'host',
@@ -735,73 +800,50 @@ export function createRoomService({ wsConnections, sendToClient }: RoomServiceDe
             throw new RoomError(ErrorCode.INVALID_MESSAGE, 'Cannot kick yourself');
         }
 
-        const snapshot = await requireRoom(roomId);
-        requireHost(snapshot, actorDeviceId);
-        const target = snapshot.participants[targetDeviceId];
-        if (!target) {
-            throw new RoomError(ErrorCode.INVALID_MESSAGE, 'Participant not found');
-        }
-        if (target.isTvConnection) {
-            throw new RoomError(ErrorCode.INVALID_MESSAGE, 'Cannot kick the TV device');
-        }
-
-        const affectedClientIds = new Set(target.connectionIds);
-        const clientDeviceIds = await buildClientDeviceIdMap(snapshot.clients, targetDeviceId);
-        for (const clientId of snapshot.clients) {
-            if (clientDeviceIds.get(clientId) === targetDeviceId) {
-                affectedClientIds.add(clientId);
-            }
-        }
+        let affectedClientIds: string[] = [];
         const reason = 'Removed by host';
 
-        // Notify target sockets before eviction so they can clear local room state.
-        for (const connectionId of affectedClientIds) {
-            const targetWs = wsConnections.get(connectionId);
+        const room = await mutateRoom(
+            roomId,
+            (room) => {
+                requireHost(room, actorDeviceId, ws.id);
+                const liveTarget = room.participants[targetDeviceId];
+                if (!liveTarget) {
+                    throw new RoomError(ErrorCode.INVALID_MESSAGE, 'Participant not found');
+                }
+                if (
+                    liveTarget.isTvConnection ||
+                    (room.guestSession && room.hostDeviceId === targetDeviceId)
+                ) {
+                    throw new RoomError(ErrorCode.INVALID_MESSAGE, 'Cannot kick the TV device');
+                }
+
+                affectedClientIds = liveTarget.connectionIds;
+                room.clients = room.clients.filter((id) => !affectedClientIds.includes(id));
+
+                if (room.hostDeviceId === targetDeviceId) {
+                    promoteNewHost(room, targetDeviceId);
+                }
+                delete room.participants[targetDeviceId];
+                if (room.guestSession) delete room.guestSession.seats[targetDeviceId];
+                if (room.clients.length === 0) {
+                    room.emptySince = Date.now();
+                }
+            },
+            { unbind: () => affectedClientIds },
+        );
+        for (const id of affectedClientIds) {
+            const targetWs = wsConnections.get(id);
             if (targetWs) {
                 targetWs.unsubscribe(roomId);
-                sendToClient(targetWs, { type: 'kicked', reason });
+                sendToClient(targetWs, {
+                    type: 'kicked',
+                    reason,
+                    roomId,
+                    participantId: targetDeviceId,
+                });
             }
         }
-
-        const room = await mutateRoom(roomId, (room) => {
-            requireHost(room, actorDeviceId);
-            const liveTarget = room.participants[targetDeviceId];
-            if (!liveTarget) {
-                return;
-            }
-            if (liveTarget.isTvConnection) {
-                throw new RoomError(ErrorCode.INVALID_MESSAGE, 'Cannot kick the TV device');
-            }
-
-            for (const connectionId of liveTarget.connectionIds) {
-                affectedClientIds.add(connectionId);
-            }
-            for (const clientId of room.clients) {
-                if (clientDeviceIds.get(clientId) === targetDeviceId) {
-                    affectedClientIds.add(clientId);
-                }
-            }
-
-            room.clients = room.clients.filter((id) => !affectedClientIds.has(id));
-            for (const id of affectedClientIds) {
-                const sibling = wsConnections.get(id);
-                if (sibling) {
-                    sibling.unsubscribe(roomId);
-                }
-            }
-
-            if (room.hostDeviceId === targetDeviceId) {
-                promoteNewHost(room, targetDeviceId);
-            }
-            delete room.participants[targetDeviceId];
-            if (room.clients.length === 0) {
-                room.emptySince = Date.now();
-            }
-        });
-
-        await Promise.all(
-            [...affectedClientIds].map((id) => redis.hdel(`client:${id}`, 'roomId', 'deviceId')),
-        );
 
         if (room.clients.length > 0) {
             const roomPayload = cleanUpRoomField(room);
@@ -851,27 +893,29 @@ export function createRoomService({ wsConnections, sendToClient }: RoomServiceDe
         broadcastRoomState(roomId, room);
     }
 
-    async function leaveRoom(ws: ElysiaWS) {
-        await leaveCurrentRoom(ws, { removeParticipant: true });
-        sendToClient(ws, { type: 'leftRoom' });
+    async function leaveRoom(ws: ElysiaWS, requestId: string) {
+        const roomId = await leaveCurrentRoom(ws, { removeParticipant: true });
+        sendToClient(ws, { type: 'leftRoom', roomId: roomId ?? undefined, requestId });
     }
 
-    async function closeRoom(roomId: string, reason = 'Room closed by creator') {
-        const room = await requireRoom(roomId);
+    async function closeRoom(
+        roomId: string,
+        reason = 'Room closed by host',
+        authorize: (room: StoredRoom) => void = () => undefined,
+    ) {
+        const room = await mutateRoom(roomId, authorize, {
+            remove: true,
+            unbind: (room) => room.clients,
+        });
         lastPlaybackBroadcastByRoom.delete(roomId);
 
         for (const clientId of room.clients) {
             const clientWs = wsConnections.get(clientId);
             if (clientWs) {
                 clientWs.unsubscribe(roomId);
-                sendToClient(clientWs, { type: 'roomClosed', reason });
+                sendToClient(clientWs, { type: 'roomClosed', reason, roomId });
             }
         }
-
-        await Promise.all([
-            redis.del(`room:${roomId}`),
-            ...room.clients.map((clientId) => redis.hdel(`client:${clientId}`, 'roomId')),
-        ]);
     }
 
     async function mintJoinTokenForHost(ws: ElysiaWS): Promise<void> {
@@ -881,7 +925,7 @@ export function createRoomService({ wsConnections, sendToClient }: RoomServiceDe
         if (!deviceId) {
             throw new RoomError(ErrorCode.INVALID_MESSAGE, 'Missing device id');
         }
-        requireHost(room, deviceId);
+        requireHost(room, deviceId, ws.id);
         try {
             await assertWsMintBudget(redis, roomId);
         } catch (error) {
@@ -900,25 +944,12 @@ export function createRoomService({ wsConnections, sendToClient }: RoomServiceDe
     }
 
     async function handleCloseRoom(ws: ElysiaWS) {
-        const roomId = await validateClientInRoom(ws);
-        const room = await requireRoom(roomId);
-
-        const deviceId = await resolveDeviceIdForWs(ws);
-        const isCreator = room.creatorId === ws.id;
-        const isHost = deviceId ? room.participants[deviceId]?.role === 'host' : false;
-        // Creator or any current host may close the room — remote co-hosts can
-        // wind down the session without walking over to the TV.
-        if (!isCreator && !isHost) {
-            throw new RoomError(ErrorCode.NOT_CREATOR_OF_ROOM);
-        }
-
-        roomLogger.info('Room closed by creator', {
-            roomId,
-            creatorId: ws.id,
-            clientCount: room.clients.length,
+        const binding = await getClientInfo(ws.id);
+        if (!binding?.roomId) throw new RoomError(ErrorCode.NOT_IN_ROOM);
+        await closeRoom(binding.roomId, undefined, (room) => {
+            if (!binding.deviceId) throw new RoomError(ErrorCode.NOT_HOST);
+            requireHost(room, binding.deviceId, ws.id);
         });
-
-        await closeRoom(roomId);
     }
 
     async function addVideo(ws: ElysiaWS, video: YouTubeVideo): Promise<void> {
@@ -1361,22 +1392,30 @@ export function createRoomService({ wsConnections, sendToClient }: RoomServiceDe
     }
 
     async function handleMessage(ws: ElysiaWS, message: ClientMessage): Promise<void> {
+        if (
+            message.type === 'ping' ||
+            message.type === 'createRoom' ||
+            message.type === 'joinRoom' ||
+            message.type === 'reJoinRoom' ||
+            message.type === 'leaveRoom'
+        ) {
+            return dispatchMessage(ws, message);
+        }
+        const binding = await getClientInfo(ws.id);
+        if (!binding?.roomId) throw new RoomError(ErrorCode.NOT_IN_ROOM);
+        return roomMutationAuthority.run(
+            {
+                roomId: binding.roomId,
+                socketId: ws.id,
+                participantId: binding.deviceId,
+            },
+            () => dispatchMessage(ws, message),
+        );
+    }
+
+    async function dispatchMessage(ws: ElysiaWS, message: ClientMessage): Promise<void> {
         if (message.requiresAck && message.id) {
             sendToClient(ws, { type: 'ack', messageId: message.id });
-        }
-
-        // Keep deviceId on the socket for leave/lock handlers even when the message
-        // is not a join/create (e.g. after process restart the in-memory state is gone).
-        // After the first successful join, deviceId is frozen — ignore spoofed overrides.
-        if (message.deviceId) {
-            const clientInfo = await getClientInfo(ws.id);
-            const existing = getWsDeviceState(ws);
-            const boundDeviceId = clientInfo?.deviceId ?? existing?.deviceId;
-            setWsDeviceState(ws, {
-                deviceId: boundDeviceId ?? message.deviceId,
-                isTvConnection: existing?.isTvConnection ?? false,
-                displayName: existing?.displayName,
-            });
         }
 
         switch (message.type) {
@@ -1388,7 +1427,7 @@ export function createRoomService({ wsConnections, sendToClient }: RoomServiceDe
                     password: message.password,
                     preferredRoomId: message.preferredRoomId,
                     restore: message.restore,
-                    deviceId: message.deviceId,
+                    requestId: message.id,
                     isTvClient: message.isTvClient,
                     displayName: message.displayName,
                 });
@@ -1397,7 +1436,7 @@ export function createRoomService({ wsConnections, sendToClient }: RoomServiceDe
                 await joinRoom(ws, message.roomId, {
                     password: message.password,
                     joinToken: message.joinToken,
-                    deviceId: message.deviceId,
+                    requestId: message.id,
                     isTvClient: message.isTvClient,
                     displayName: message.displayName,
                     isAgent: message.isAgent,
@@ -1408,14 +1447,15 @@ export function createRoomService({ wsConnections, sendToClient }: RoomServiceDe
                     password: message.password,
                     joinToken: message.joinToken,
                     isRejoin: true,
-                    deviceId: message.deviceId,
+                    resume: message.resume,
+                    requestId: message.id,
                     isTvClient: message.isTvClient,
                     displayName: message.displayName,
                     isAgent: message.isAgent,
                 });
                 break;
             case 'leaveRoom':
-                await leaveRoom(ws);
+                await leaveRoom(ws, message.id);
                 break;
             case 'mintJoinToken':
                 await mintJoinTokenForHost(ws);
