@@ -32,12 +32,12 @@
         "format": "prettier --write .",
         "format:check": "prettier --check .",
         "test": "vitest run --config vitest.config.mts",
-        "test:guest-room-reconnect:ci": "bunx --package @fission-ai/openspec@1.6.0 openspec validate guest-room-reconnect --strict && bun run --cwd apps/api test:guest-room-reconnect:integration && bun run test --coverage && bun run typecheck && bun run lint && bun run build",
+        "test:guest-room-reconnect:ci": "bunx --package @fission-ai/openspec@1.6.0 openspec validate --changes --strict && bun run --cwd apps/api test:guest-room-reconnect:integration && bun run ci",
         "test:watch": "vitest --config vitest.config.mts",
         "typecheck": "bun run typecheck:api && bun run typecheck:web",
         "typecheck:api": "cd apps/api && bunx tsc --noEmit",
         "typecheck:web": "cd apps/web && bunx tsc --noEmit",
-        "ci": "bun run test && bun run typecheck && bun run lint && bun run build"
+        "ci": "bun run test --coverage && bun run typecheck && bun run lint && bun run build"
     },
     "devDependencies": {
         "@eslint/eslintrc": "^3.3.1",

@@ -46,6 +46,7 @@ export function pruneStaleParticipants(
             participant.connectionIds = connectionIds;
             changed = true;
         }
+        // The owner credential lives as long as this room, not until guest expiry.
         if (seat && deviceId === room.hostDeviceId) continue;
         if (seat && connectionIds.length === 0 && seat.offlineUntil === undefined) {
             // Match resume's fallback deadline when no disconnect was recorded.

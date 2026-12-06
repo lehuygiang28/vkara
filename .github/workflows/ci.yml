@@ -37,12 +37,19 @@ jobs:
             - name: Install dependencies
               run: bun install --frozen-lockfile
 
-            - name: Run CI (test, typecheck, lint, build)
-              run: bun run test:guest-room-reconnect:ci
+            - name: Validate OpenSpec
+              run: bunx --package @fission-ai/openspec@1.6.0 openspec validate --changes --strict
+
+            - name: Test guest reconnect against Redis and WebSocket
+              run: bun run --cwd apps/api test:guest-room-reconnect:integration
               env:
-                  NODE_ENV: production
                   REDIS_HOST: 127.0.0.1
                   REDIS_PORT: 6379
+
+            - name: Run CI (coverage, typecheck, lint, build)
+              run: bun run ci
+              env:
+                  NODE_ENV: production
                   NEXT_PUBLIC_APP_URL: https://example.com
                   NEXT_PUBLIC_WS_URL: wss://api.example.com
                   NEXT_PUBLIC_API_URL: https://api.example.com

@@ -567,6 +567,7 @@ export function createRoomService({ wsConnections, sendToClient }: RoomServiceDe
             if (!options.resume || !isValidRoomId(roomId))
                 throw new RoomError(ErrorCode.RESUME_DENIED);
             try {
+                // Do not trust forwarded headers unless the ingress is explicitly trusted.
                 await assertWsResumeBudget(redis, ws.remoteAddress || 'unknown');
                 const room = await joinRoomInternal(ws, roomId, {
                     deviceId: options.resume.participantId,
