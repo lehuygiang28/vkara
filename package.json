@@ -49,6 +49,7 @@
         "@eslint/eslintrc": "^3.3.1",
         "@eslint/js": "^9.28.0",
         "@next/eslint-plugin-next": "15.5.18",
+        "next": "15.5.18",
         "eslint": "^9.28.0",
         "eslint-config-next": "15.5.18",
         "eslint-plugin-react-hooks": "^5.2.0",
