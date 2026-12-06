@@ -18,6 +18,9 @@
         "apps/*",
         "packages/*"
     ],
+    "overrides": {
+        "next": "15.5.18"
+    },
     "scripts": {
         "dev:web": "turbo run dev --filter='@vkara/web'",
         "dev:api": "turbo run dev --filter='@vkara/api'",
