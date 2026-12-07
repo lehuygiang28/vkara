@@ -9,6 +9,7 @@ import {
     findPersistedRoomIdFromResumeStorage,
     isTvLayoutMode,
     recoverTvRoom,
+    resolveTvRecoveryPreferredRoomId,
     shouldRecoverTvRoom,
 } from '@/lib/tv-room-recovery';
 import { useRoomRejoinSecretStore } from '@/store/roomRejoinSecretStore';
@@ -153,5 +154,25 @@ describe('tv-room-recovery', () => {
         const send = vi.fn();
         recoverTvRoom(send, null);
         expect(send).toHaveBeenCalledWith({ type: 'createRoom', isTvClient: true });
+    });
+
+    it('resolveTvRecoveryPreferredRoomId uses pending rejoin when room is absent', () => {
+        expect(resolveTvRecoveryPreferredRoomId(null, '6208')).toBe('6208');
+        expect(resolveTvRecoveryPreferredRoomId(undefined, '6208')).toBe('6208');
+        expect(resolveTvRecoveryPreferredRoomId('1111', '6208')).toBe('1111');
+    });
+
+    it('orphan resume rejoin denial keeps preferred id on recovery create', () => {
+        const send = vi.fn();
+        const preferredRoomId = resolveTvRecoveryPreferredRoomId(null, '6208');
+        recoverTvRoom(send, null, { preferredRoomId });
+        expect(send).toHaveBeenCalledWith(
+            expect.objectContaining({
+                type: 'createRoom',
+                preferredRoomId: '6208',
+                restore: expect.objectContaining({ videoQueue: [] }),
+                isTvClient: true,
+            }),
+        );
     });
 });

@@ -22,6 +22,7 @@ import {
     planTvInboundSessionEnd,
     planTvRejoinErrorResponse,
     recoverTvRoom,
+    resolveTvRecoveryPreferredRoomId,
     shouldDeferTvBootForInvite,
 } from '@/lib/tv-room-recovery';
 import { useIsRoomSessionReady } from '@/hooks/use-room-session-ready';
@@ -92,11 +93,15 @@ export const WebSocketProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     const lastSyncedEpoch = useRef(-1);
     const recoveryInFlight = useRef(false);
     const abandonedRoomIdRef = useRef<string | null>(null);
+    const pendingRejoinRoomIdRef = useRef<string | null>(null);
     const isTvLayoutRef = useRef(false);
     const roomIdRef = useRef(roomId);
     const ensureConnectedAndSendRef = useRef<WebSocketState['sendMessage']>(() => {});
     const beginTvRecoveryRef = useRef<
-        (snapshotRoom?: ReturnType<typeof useYouTubeStore.getState>['room']) => boolean
+        (
+            snapshotRoom?: ReturnType<typeof useYouTubeStore.getState>['room'],
+            preferredRoomId?: string,
+        ) => boolean
     >(() => false);
     const setRoomRef = useRef(setRoom);
     const enterTvLobbyRef = useRef(enterTvLobby);
@@ -182,6 +187,7 @@ export const WebSocketProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             if (lastMessage.type === 'roomJoined') {
                 recoveryInFlight.current = false;
                 abandonedRoomIdRef.current = null;
+                pendingRejoinRoomIdRef.current = null;
                 return;
             }
 
@@ -219,6 +225,7 @@ export const WebSocketProvider: React.FC<{ children: React.ReactNode }> = ({ chi
                 }
 
                 lastSyncedEpoch.current = -1;
+                pendingRejoinRoomIdRef.current = activeRoomId;
                 ensureConnectedAndSendRef.current({
                     type: 'reJoinRoom',
                     roomId: activeRoomId,
@@ -238,12 +245,22 @@ export const WebSocketProvider: React.FC<{ children: React.ReactNode }> = ({ chi
                 suppressTvRecovery,
             );
             if (rejoinErrorPlan !== 'ignore') {
-                if (activeRoomId) {
-                    abandonedRoomIdRef.current = activeRoomId;
+                const syncRoomId = resolveTvRecoveryPreferredRoomId(
+                    activeRoomId,
+                    pendingRejoinRoomIdRef.current,
+                );
+                if (syncRoomId) {
+                    abandonedRoomIdRef.current = syncRoomId;
                 }
                 lastSyncedEpoch.current = -1;
                 if (rejoinErrorPlan === 'recover') {
-                    beginTvRecoveryRef.current(useYouTubeStore.getState().room);
+                    beginTvRecoveryRef.current(
+                        useYouTubeStore.getState().room,
+                        resolveTvRecoveryPreferredRoomId(
+                            activeRoomId,
+                            pendingRejoinRoomIdRef.current,
+                        ),
+                    );
                 } else if (rejoinErrorPlan === 'tv-lobby') {
                     enterTvLobbyRef.current();
                 } else if (rejoinErrorPlan === 'remote-clear-resume-denied') {
@@ -351,6 +368,7 @@ export const WebSocketProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             case 'skip-session-synced':
                 return;
             case 'rejoin':
+                pendingRejoinRoomIdRef.current = bootPlan.roomId;
                 ensureConnectedAndSend({
                     type: 'reJoinRoom',
                     roomId: bootPlan.roomId,

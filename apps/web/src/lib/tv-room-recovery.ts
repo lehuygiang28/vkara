@@ -27,7 +27,19 @@ export function shouldRecoverTvRoom(
     return code === ErrorCode.REJOIN_ROOM_NOT_FOUND || code === ErrorCode.RESUME_DENIED;
 }
 
-export type TvRejoinErrorPlan = 'recover' | 'tv-lobby' | 'remote-clear-resume-denied' | 'ignore';
+export type TvRejoinErrorPlan =
+    | 'recover'
+    | 'tv-lobby'
+    | 'remote-clear-resume-denied'
+    | 'remote-sync-session'
+    | 'ignore';
+
+const REMOTE_SESSION_SYNC_ERROR_CODES: ReadonlySet<ErrorCode> = new Set([
+    ErrorCode.REJOIN_ROOM_NOT_FOUND,
+    ErrorCode.ROOM_LOCKED,
+    ErrorCode.INCORRECT_PASSWORD,
+    ErrorCode.ROOM_NOT_FOUND,
+]);
 
 export function planTvRejoinErrorResponse(
     messageType: string,
@@ -37,11 +49,21 @@ export function planTvRejoinErrorResponse(
 ): TvRejoinErrorPlan {
     if (messageType !== 'errorWithCode' || code === undefined) return 'ignore';
     if (shouldRecoverTvRoom(messageType, code, isTvLayout, suppressTvRecovery)) return 'recover';
+    if (!isTvLayout && REMOTE_SESSION_SYNC_ERROR_CODES.has(code)) {
+        return 'remote-sync-session';
+    }
     if (isFatalRejoinError(code) || code === ErrorCode.RESUME_DENIED) {
         if (isTvLayout) return 'tv-lobby';
         if (code === ErrorCode.RESUME_DENIED) return 'remote-clear-resume-denied';
     }
     return 'ignore';
+}
+
+export function resolveTvRecoveryPreferredRoomId(
+    activeRoomId: string | null | undefined,
+    pendingRejoinRoomId: string | null | undefined,
+): string | undefined {
+    return activeRoomId ?? pendingRejoinRoomId ?? undefined;
 }
 
 export type TvInboundSessionEndPlan =

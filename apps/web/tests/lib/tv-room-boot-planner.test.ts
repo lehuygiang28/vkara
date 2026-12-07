@@ -112,6 +112,17 @@ describe('tv-room boot planner', () => {
         ).toBe('tv-lobby');
     });
 
+    it.each([
+        ErrorCode.REJOIN_ROOM_NOT_FOUND,
+        ErrorCode.ROOM_LOCKED,
+        ErrorCode.INCORRECT_PASSWORD,
+        ErrorCode.ROOM_NOT_FOUND,
+    ] as const)('remote layout syncs session on %s', (code) => {
+        expect(planTvRejoinErrorResponse('errorWithCode', code, false)).toBe(
+            'remote-sync-session',
+        );
+    });
+
     it('fatal rejoin errors send TV to lobby', () => {
         expect(
             planTvRejoinErrorResponse('errorWithCode', ErrorCode.INCORRECT_PASSWORD, true),
