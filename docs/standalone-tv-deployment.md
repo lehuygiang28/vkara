@@ -27,11 +27,12 @@ see [#6](https://github.com/lehuygiang28/vkara/issues/6) if missing on upstream
 
 1. [vercel.com](https://vercel.com) → log in **with GitHub** →
    **Add New → Project** → import your fork.
-2. **Set Root Directory to `apps/web`** — the one critical monorepo setting.
-   Everything else comes from [apps/web/vercel.json](../apps/web/vercel.json)
-   (Bun ≥ 1.4.4 via `bunVersion` `1.4.x` in
-   [apps/web/vercel.json](../apps/web/vercel.json); `bun install` +
-   `bun run build:web` from the repo root, Next.js auto-detected).
+2. **Leave Root Directory at `.` (repo root)** — same as the upstream `vkara`
+   project. Build settings come from [vercel.json](../vercel.json) (Bun ≥
+   1.4.4 via `bunVersion` `1.4.x`, `bun install`, `bun run build:web`, Next.js
+   via `framework`: `nextjs`, output `apps/web/.next`). Choose **Function
+   region(s)** in the project dashboard if you care about latency; the repo
+   config does not pin a region.
 
 ## 2. Set the environment variables
 
@@ -109,11 +110,22 @@ shell release.
 ## CLI alternative
 
 Prefer the terminal over the dashboard? `npm i -g vercel && vercel login`,
-then `cd apps/web && vercel --prod`. The GitHub integration is still the
-better default — it gives you auto-deploys on push.
+then from the **repository root** (so [vercel.json](../vercel.json) applies):
+
+```sh
+cd /path/to/your/vkara-fork
+vercel --prod
+```
+
+The GitHub integration is still the better default — it gives you auto-deploys
+on push.
 
 ## Troubleshooting
 
+- **Vercel build ignores `vercel.json` or skips `bun run build:web`** — open
+  **Settings → General → Root Directory** and set it to `.` (not `apps/web`).
+  Older forks may still have `apps/web` from before root `vercel.json` landed;
+  `apps/web/vercel.json` was removed in favor of the repo-root file.
 - **White/blank screen on the TV, site fine on desktop** — usually the hosted
   `/tv` bundle is too new for Tizen’s pinned Chromium. See
   [#6](https://github.com/lehuygiang28/vkara/issues/6) (Chrome 76 / Tizen 6.0).
