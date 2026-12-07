@@ -294,7 +294,7 @@ export function collectFloorViolations(repoRoot: string): FloorViolation[] {
     const tvSource = tryRead(repoRoot, tvPath);
     if (tvSource !== null) pushDocErrors(violations, tvPath, tvSource, false);
 
-    const vercelPath = 'apps/web/vercel.json';
+    const vercelPath = 'vercel.json';
     const vercelSource = tryRead(repoRoot, vercelPath);
     if (vercelSource !== null) {
         const vercel = JSON.parse(vercelSource) as { bunVersion?: string };
