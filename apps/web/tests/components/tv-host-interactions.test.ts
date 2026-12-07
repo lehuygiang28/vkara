@@ -17,6 +17,7 @@ import type { YouTubeProps } from 'react-youtube';
 import { afterAll, afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import TvPage from '@/components/pages/tv/tv-page';
+import type { TikTokTvEmbed } from '@/components/player/tiktok-tv-embed';
 import { TV_FOCUS_KEYS as keys } from '@/lib/tv-spatial-nav';
 import { resetPlaybackSyncForTests } from '@/lib/youtube-playback-sync';
 import { NEXT_VIDEO_COUNTDOWN_SECONDS, useCountdownStore } from '@/store/countdownTimersStore';
@@ -25,8 +26,9 @@ import { useYouTubeStore } from '@/store/youtubeStore';
 
 const send = vi.fn<(message: RawClientMessage) => void>();
 const changeLocale = vi.fn();
-const socket = { ensureConnectedAndSend: send };
+const socket = { connectionStatus: 'OPEN', ensureConnectedAndSend: send };
 let embed: YouTubeProps;
+let tiktokEmbed: React.ComponentProps<typeof TikTokTvEmbed>;
 
 vi.mock('@/providers/websocket-provider', () => ({ useWebSocket: () => socket }));
 vi.mock('@/locales/client', () => ({
@@ -51,6 +53,12 @@ vi.mock('react-youtube', () => ({
         return h('div', { 'data-testid': 'youtube-player' });
     },
 }));
+vi.mock('@/components/player/tiktok-tv-embed', () => ({
+    TikTokTvEmbed: (props: React.ComponentProps<typeof TikTokTvEmbed>) => {
+        tiktokEmbed = props;
+        return h('div', { 'aria-label': `TikTok video ${props.videoId}` });
+    },
+}));
 
 const current: YouTubeVideo = {
     id: 'first',
@@ -65,6 +73,12 @@ const current: YouTubeVideo = {
     thumbnails: [],
 };
 const next = { ...current, id: 'second', title: 'Second song' };
+const tikTok = {
+    ...current,
+    id: '1234567890123456789',
+    source: 'tiktok' as const,
+    url: 'https://www.tiktok.com/@karaoke/video/1234567890123456789',
+};
 const host: Participant = {
     deviceId: 'tv',
     displayName: 'Living room TV',
@@ -190,9 +204,7 @@ async function remote(keyCode: number, from?: string) {
     await settle();
 }
 
-function connectPlayer() {
-    let state = YT.PlayerState.PAUSED;
-    let seconds = 12;
+function connectPlayer({ state = YT.PlayerState.PAUSED, seconds = 12 } = {}) {
     const iframeApi = {
         getIframe: () => container.querySelector('[data-testid=youtube-player]'),
         getPlayerState: () => state,
@@ -200,6 +212,8 @@ function connectPlayer() {
         getDuration: () => 100,
         setVolume: vi.fn(),
         setPlaybackQuality: vi.fn(),
+        getOption: vi.fn(() => []),
+        setOption: vi.fn(),
         seekTo: vi.fn((time: number) => {
             seconds = time;
         }),
@@ -223,6 +237,9 @@ function connectPlayer() {
         },
         error(data: YT.PlayerError) {
             act(() => embed.onError?.({ target, data }));
+        },
+        readyAgain() {
+            act(() => embed.onReady?.({ target, data: undefined }));
         },
     };
 }
@@ -468,4 +485,204 @@ it('reports one unplayable error per song and loads a replacement in the existin
         [{ type: 'skipUnplayableVideo', videoId: current.id }],
         [{ type: 'skipUnplayableVideo', videoId: next.id }],
     ]);
+});
+
+it('keeps the YouTube player across a TikTok song and routes TikTok playback and errors', async () => {
+    await mount();
+    const player = connectPlayer({ state: YT.PlayerState.PLAYING });
+    roomUpdate({ isPlaying: true });
+    player.pauseVideo.mockClear();
+    const youtube = player.getIframe();
+    roomUpdate({ playingNow: tikTok, isPlaying: false, currentTime: 24 });
+    await settle();
+    expect(tiktokEmbed).toMatchObject({ videoId: tikTok.id, autoplay: false, startSeconds: 24 });
+    expect(player.getIframe()).toBe(youtube);
+    expect(youtube?.closest('[aria-hidden]')?.getAttribute('aria-hidden')).toBe('true');
+    expect(player.pauseVideo).toHaveBeenCalledOnce();
+
+    send.mockClear();
+    act(() => tiktokEmbed.onPlayingChangeAction?.({ playing: true }));
+    act(() => tiktokEmbed.onPlayingChangeAction?.({ playing: true }));
+    expect(send).toHaveBeenCalledExactlyOnceWith({ type: 'play' });
+    act(() => tiktokEmbed.onPlayingChangeAction?.({ playing: false }));
+    expect(send).toHaveBeenLastCalledWith({ type: 'pause' });
+    act(() => tiktokEmbed.onPlayerErrorAction?.());
+    act(() => tiktokEmbed.onPlayerErrorAction?.());
+    expect(send.mock.calls.filter(([msg]) => msg.type === 'skipUnplayableVideo')).toEqual([
+        [{ type: 'skipUnplayableVideo', videoId: tikTok.id }],
+    ]);
+    act(() => tiktokEmbed.onEndedAction?.());
+    await settle();
+    expect(container.querySelector('[aria-label=nextUpTitle] h2')?.textContent).toBe(next.title);
+
+    roomUpdate({ playingNow: next, videoQueue: [], currentTime: 0 });
+    expect(player.getIframe()).toBe(youtube);
+    expect(youtube?.closest('[aria-hidden]')?.getAttribute('aria-hidden')).toBe('false');
+    expect(player.cueVideoById).toHaveBeenCalledWith(next.id);
+    expect(container.querySelector(`[aria-label="TikTok video ${tikTok.id}"]`)).toBeNull();
+});
+
+it('starts a TV session with TikTok without mounting a YouTube player', async () => {
+    useYouTubeStore.setState({ room: { ...room, playingNow: tikTok, currentTime: 18 } });
+    await mount();
+    expect(tiktokEmbed).toMatchObject({ videoId: tikTok.id, startSeconds: 18 });
+    expect(container.querySelector('[data-testid=youtube-player]')).toBeNull();
+});
+
+it('shows view counts for on-demand songs and live status without progress for streams', async () => {
+    await mount();
+    await remote(38);
+    roomUpdate({ playingNow: { ...current, views: 1200 } });
+    expect(container.querySelector('.tv-player-top-bar')?.textContent).toContain('views');
+    expect(container.querySelector('[aria-label="Playback progress"]')?.textContent).toContain(
+        '1:40',
+    );
+
+    const player = connectPlayer({ seconds: 32 });
+    expect(player.seekTo).not.toHaveBeenCalled();
+    // @ts-expect-error YouTube reports 153 for missing client identification; its types omit it.
+    player.error(153);
+    expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'skipUnplayableVideo' }));
+    roomUpdate({ playingNow: { ...current, views: 1200, isLive: true } });
+    const topBar = container.querySelector('.tv-player-top-bar');
+    expect(topBar?.textContent).toContain('liveNow');
+    expect(topBar?.textContent).not.toContain('views');
+    expect(container.querySelector('[aria-label="Playback progress"]')).toBeNull();
+    player.updateState(YT.PlayerState.ENDED);
+    await settle();
+    expect(container.querySelector('[aria-label=nextUpTitle]')).toBeNull();
+});
+
+it('reports independent buffering, play and end changes when no room seek is pending', async () => {
+    await mount();
+    const player = connectPlayer({ seconds: 32 });
+    send.mockClear();
+    player.updateState(YT.PlayerState.PLAYING);
+    expect(send).toHaveBeenCalledWith({ type: 'play' });
+    player.updateState(YT.PlayerState.PAUSED);
+    expect(send).toHaveBeenLastCalledWith({ type: 'pause' });
+    player.updateState(YT.PlayerState.BUFFERING);
+    expect(send).toHaveBeenLastCalledWith({ type: 'play' });
+    player.updateState(YT.PlayerState.ENDED);
+    expect(send).toHaveBeenLastCalledWith({ type: 'pause' });
+    player.updateState(YT.PlayerState.PLAYING);
+    expect(send.mock.calls.filter(([msg]) => msg.type === 'play')).toHaveLength(2);
+    expect(useCountdownStore.getState().shouldShowTimer).toBe(false);
+});
+
+it('reapplies caption preferences after readiness and ignores late iframe events after leaving', async () => {
+    await mount();
+    const player = connectPlayer();
+    player.readyAgain();
+    roomUpdate({ captionsEnabled: true, captionsLanguage: 'en', captionTracks: [] });
+    expect(player.setOption).toHaveBeenLastCalledWith('captions', 'track', { languageCode: 'en' });
+    send.mockClear();
+    act(() => useYouTubeStore.setState({ room: null, volume: 41 }));
+    expect(container.querySelector('[data-testid=youtube-player]')).toBeNull();
+    player.readyAgain();
+    expect(player.setVolume).toHaveBeenLastCalledWith(41);
+    expect(player.setOption).toHaveBeenLastCalledWith('captions', 'track', {});
+    player.updateState(YT.PlayerState.CUED);
+    player.updateState(YT.PlayerState.ENDED);
+    player.error(100);
+    expect(send).not.toHaveBeenCalled();
+    expect(useCountdownStore.getState().shouldShowTimer).toBe(false);
+});
+
+it('honors distinct media keys while settings are open and exits only at the root', async () => {
+    await mount();
+    const player = connectPlayer();
+    const exit = vi.fn();
+    vi.stubGlobal('tizen', { application: { getCurrentApplication: () => ({ exit }) } });
+    act(() => qrButton()?.click());
+    await settle();
+    await remote(415);
+    expect(player.playVideo).toHaveBeenCalled();
+    expect(send).toHaveBeenLastCalledWith({ type: 'play' });
+    await remote(19);
+    expect(send).toHaveBeenLastCalledWith({ type: 'pause' });
+    await remote(10252);
+    expect(send).toHaveBeenLastCalledWith({ type: 'play' });
+    await remote(413);
+    expect(send).toHaveBeenLastCalledWith({ type: 'pause' });
+    await remote(10232);
+    expect(send).toHaveBeenLastCalledWith({ type: 'replay' });
+    expect(settingsOpen()).toBe(true);
+
+    await remote(10009);
+    expect(settingsOpen()).toBe(false);
+    await remote(10009);
+    expect(exit).not.toHaveBeenCalled();
+    await remote(10009);
+    expect(exit).toHaveBeenCalledOnce();
+    await remote(10182);
+    expect(exit).toHaveBeenCalledTimes(2);
+});
+
+it('re-seeds the idle QR on navigation but ignores media keys without a song', async () => {
+    useYouTubeStore.setState({ room: { ...room, playingNow: null } });
+    await mount();
+    await remote(415);
+    expect(send).not.toHaveBeenCalled();
+    await remote(38, keys.appRoot);
+    expect(getCurrentFocusKey()).toBe(keys.idleQr);
+});
+
+it('restores room settings scrolling and recognizes a host listed in participants', async () => {
+    useYouTubeStore.setState({
+        room: { ...room, playingNow: current, participants: { tv: host } },
+    });
+    await mount();
+    act(() => qrButton()?.click());
+    await settle();
+    const scroll = container.querySelector<HTMLElement>('.tv-settings-scroll');
+    if (!scroll) throw new Error('Missing settings scroll area');
+    const scrollTo = vi.spyOn(scroll, 'scrollTo');
+    scroll.scrollTop = 50;
+    await remote(38);
+    expect(scrollTo).toHaveBeenCalledWith({ top: 0, behavior: 'smooth' });
+    expect(getCurrentFocusKey()).toBe(keys.settingsQrToggle);
+    await remote(13, keys.settingsLock);
+    expect(send).toHaveBeenLastCalledWith({ type: 'lockRoom' });
+
+    await remote(13, keys.settingsQrToggle);
+    await remote(38, `${keys.settingsQrToggle}_hide`);
+    expect(container.querySelector('[role=listbox]')).not.toBeNull();
+    await remote(38, keys.settingsQrToggle);
+    expect(container.querySelector('[role=listbox]')).toBeNull();
+
+    act(() => useYouTubeStore.setState({ room: null }));
+    expect(settingsOpen()).toBe(false);
+});
+
+it('updates TV chrome and applies the room seek when a delayed YouTube iframe becomes ready', async () => {
+    await mount();
+    const youtube = container.querySelector('[data-testid=youtube-player]');
+    expect(youtube).not.toBeNull();
+    roomUpdate({ playingNow: next, isPlaying: true, currentTime: 45 });
+    expect(container.querySelector('[data-testid=youtube-player]')).toBe(youtube);
+    await remote(38);
+    expect(container.querySelector('.tv-player-top-bar h1')?.textContent).toBe(next.title);
+    const player = connectPlayer();
+    expect(player.seekTo).toHaveBeenCalledWith(45, true);
+    expect(player.playVideo).toHaveBeenCalledOnce();
+    expect(send).not.toHaveBeenCalled();
+});
+
+it('focuses Create in the dedicated lobby after leaving a room with settings open', async () => {
+    await mount();
+    act(() => qrButton()?.click());
+    await settle();
+    expect(settingsOpen()).toBe(true);
+
+    act(() => useYouTubeStore.setState({ room: null, tvSuppressAutoCreate: true }));
+    await settle();
+    expect(settingsOpen()).toBe(false);
+    expect(getCurrentFocusKey()).toBe(keys.lobbyCreate);
+    await remote(13);
+    expect(send).toHaveBeenCalledExactlyOnceWith({
+        type: 'createRoom',
+        isTvClient: true,
+        password: undefined,
+    });
 });

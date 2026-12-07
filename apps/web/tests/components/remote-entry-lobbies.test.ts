@@ -1,7 +1,12 @@
 // @vitest-environment happy-dom
 import React, { act, createElement as h } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { destroy, init, setFocus } from '@noriginmedia/norigin-spatial-navigation-core';
+import {
+    destroy,
+    getCurrentFocusKey,
+    init,
+    setFocus,
+} from '@noriginmedia/norigin-spatial-navigation-core';
 import type { ConnectionStatus, RawClientMessage } from '@vkara/room';
 import { parseUrlCommands } from '@vkara/url-commands';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -20,6 +25,7 @@ let connectionStatus: ConnectionStatus;
 let params: URLSearchParams;
 let container: HTMLElement;
 let root: Root;
+let reducedMotion: boolean;
 
 vi.mock('next/navigation', () => ({ useSearchParams: () => params }));
 vi.mock('@/locales/client', () => ({ useScopedI18n: () => translate, useI18n: () => translate }));
@@ -27,6 +33,10 @@ vi.mock('@/providers/websocket-provider', () => ({
     useWebSocket: () => ({ connectionStatus, ensureConnectedAndSend: send }),
 }));
 vi.mock('@/components/language-switcher', () => ({ LanguageSwitcher: () => null }));
+vi.mock('framer-motion', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('framer-motion')>()),
+    useReducedMotion: () => reducedMotion,
+}));
 vi.mock('@/components/qr-scanner', () => ({
     QRScanner: ({ onScan }: { onScan: (text: string) => void }) =>
         h(
@@ -36,15 +46,26 @@ vi.mock('@/components/qr-scanner', () => ({
         ),
 }));
 vi.mock('react-qrcode-logo', () => ({
-    QRCode: ({ value }: { value: string }) =>
-        h('output', { 'aria-label': 'Encoded invite' }, value),
+    QRCode: ({ value, size }: { value: string; size: number }) =>
+        h('output', { 'aria-label': 'Encoded invite', 'data-size': size }, value),
 }));
 
 beforeEach(() => {
+    vi.useFakeTimers({
+        toFake: [
+            'setTimeout',
+            'clearTimeout',
+            'setInterval',
+            'clearInterval',
+            'requestAnimationFrame',
+            'cancelAnimationFrame',
+        ],
+    });
     vi.stubGlobal('React', React);
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     send.mockClear();
     connectionStatus = 'OPEN';
+    reducedMotion = false;
     params = new URLSearchParams();
     init({});
     container = document.body.appendChild(document.createElement('main'));
@@ -52,7 +73,13 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-    act(() => root.unmount());
+    try {
+        // input-otp leaves selection-sync callbacks scheduled for 0, 10, and 50 ms.
+        act(() => vi.advanceTimersByTime(50));
+    } finally {
+        act(() => root.unmount());
+        vi.useRealTimers();
+    }
     container.remove();
     destroy();
     useRoomSettingsStore.setState(useRoomSettingsStore.getInitialState());
@@ -192,9 +219,49 @@ it.each([false, true])('joins, creates and opens TV settings (spatial: %s)', (sp
         [{ type: 'createRoom', password: 'tv host' }],
     ]);
     expect(openSettings).toHaveBeenCalledOnce();
+    act(() => vi.advanceTimersByTime(50));
     act(() => root.render(h(TvRoomLobby, { spatial })));
     expect(container.textContent).not.toContain('openSettings');
 });
+
+it.each([
+    { compact: false, reduceMotion: false, sizes: ['200', '240'] },
+    { compact: false, reduceMotion: true, sizes: ['240'] },
+    { compact: true, reduceMotion: false, sizes: ['152'] },
+])(
+    'sizes the idle QR for compact=$compact and reduced motion=$reduceMotion',
+    ({ compact, reduceMotion, sizes }) => {
+        reducedMotion = reduceMotion;
+        const openSettings = vi.fn();
+        const props = {
+            roomId: '0421',
+            roomPassword: null,
+            locale: 'en' as const,
+            isIdle: true,
+            compact,
+            reserveFooterSpace: true,
+            spatialFocusKey: TV_FOCUS_KEYS.idleQr,
+            spatialFocusOnMount: true,
+            onOpenSettingsAction: openSettings,
+        };
+        act(() => root.render(h(TvPlayerQrZone, { ...props, showQR: true })));
+        act(() => vi.advanceTimersByTime(48));
+        expect(getCurrentFocusKey()).toBe(TV_FOCUS_KEYS.idleQr);
+        const codes = [...container.querySelectorAll('output')];
+        expect(codes.map((code) => code.dataset.size)).toEqual(sizes);
+        expect(codes.map((code) => new URL(code.textContent ?? '').search)).toEqual(
+            sizes.map(() => '?roomId=0421'),
+        );
+        expect(container.querySelector('ol') !== null).toBe(!compact);
+        expect(container.firstElementChild?.classList.contains('pb-28')).toBe(true);
+
+        act(() => root.render(h(TvPlayerQrZone, { ...props, showQR: false })));
+        expect(container.querySelector('output')).toBeNull();
+        expect(container.textContent).toContain('tvRoomCode: 0421');
+        pressRemoteEnter(TV_FOCUS_KEYS.idleQr);
+        expect(openSettings).toHaveBeenCalledOnce();
+    },
+);
 
 it('shows a localized QR invite in the compact idle view and falls back to the room code', () => {
     const openSettings = vi.fn();
