@@ -35,7 +35,6 @@ import { toastSessionNotReady } from '@/lib/session-toast';
 import { generateShareableUrl } from '@/lib/room-share';
 import { buildAgentInviteInstructions } from '@/lib/agent-invite-instructions';
 import { copyTextToClipboard } from '@/lib/copy-text-to-clipboard';
-import { getOrCreateDeviceId } from '@/lib/device-id';
 import { mintJoinTokenFromWs } from '@/lib/mint-join-token-from-ws';
 import {
     roomCodeFieldProps,
@@ -52,7 +51,7 @@ type RoomSettingsSectionProps = {
 };
 
 export function RoomSettingsSection({ isRemoteLayout }: RoomSettingsSectionProps) {
-    const { wsId, room, setRoom, enterTvLobby } = useYouTubeStore();
+    const room = useYouTubeStore((s) => s.room);
     const { ensureConnectedAndSend, connectionStatus } = useWebSocket();
     const { roomPassword, showPassword, setRoomPassword, setShowPassword } = useRoomSettingsStore();
     const {
@@ -70,7 +69,7 @@ export function RoomSettingsSection({ isRemoteLayout }: RoomSettingsSectionProps
     const locale = useCurrentLocale();
     const isConnected = connectionStatus === 'OPEN';
     const canJoin = isConnected && isValidRoomId(joinRoomId);
-    const myDeviceId = getOrCreateDeviceId();
+    const myDeviceId = useYouTubeStore((s) => s.participantId);
     const [agentJoinToken, setAgentJoinToken] = useState<string>();
     const [agentJoinTokenPending, setAgentJoinTokenPending] = useState(false);
     const agentJoinTokenRoomRef = useRef<string | undefined>(undefined);
@@ -139,24 +138,14 @@ export function RoomSettingsSection({ isRemoteLayout }: RoomSettingsSectionProps
     const leaveRoom = useCallback(() => {
         if (room?.id) {
             ensureConnectedAndSend({ type: 'leaveRoom' });
-            if (isRemoteLayout) {
-                setRoom(null);
-            } else {
-                enterTvLobby();
-            }
         }
-    }, [ensureConnectedAndSend, room?.id, isRemoteLayout, setRoom, enterTvLobby]);
+    }, [ensureConnectedAndSend, room?.id]);
 
     const closeRoom = useCallback(() => {
         if (room?.id) {
             ensureConnectedAndSend({ type: 'closeRoom' });
-            if (isRemoteLayout) {
-                setRoom(null);
-            } else {
-                enterTvLobby();
-            }
         }
-    }, [ensureConnectedAndSend, room?.id, isRemoteLayout, setRoom, enterTvLobby]);
+    }, [ensureConnectedAndSend, room?.id]);
 
     useEffect(() => {
         if (!room?.id || sharePassword || !isHost || !isConnected) {
@@ -433,7 +422,7 @@ export function RoomSettingsSection({ isRemoteLayout }: RoomSettingsSectionProps
                                 </>
                             }
                         />
-                        {room.creatorId === wsId ? (
+                        {isHost ? (
                             <TooltipButton
                                 buttonText={tRoom('closeRoom')}
                                 tooltipContent={tRoom('closeRoom')}

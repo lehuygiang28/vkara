@@ -64,6 +64,12 @@ export async function assertWsMintBudget(redis: Redis, roomId: string): Promise<
     }
 }
 
+export async function assertWsResumeBudget(redis: Redis, address: string): Promise<void> {
+    if (!(await hitWindow(redis, `rl:resume:ws:${address}:m`, 10, 60))) {
+        throw new RateLimitedError();
+    }
+}
+
 export async function assertMutationBudget(
     redis: Redis,
     sessionToken: string,

@@ -4,7 +4,7 @@ import { isCorsOriginAllowed, resolveWsUpgradeCorsHeaders } from '@vkara/env/ser
 
 import { createRoomService, type RoomService } from '@/modules/room/room-service';
 import { captureUnexpected } from '@/sentry';
-import { RoomError, type ServerMessage } from '@vkara/room';
+import { ErrorCode, RoomError, type ServerMessage } from '@vkara/room';
 import { wsClientMessageSchema } from '@vkara/validators/ws/client-message';
 import { wsLogger, createContextLogger } from '@/utils/logger';
 
@@ -22,12 +22,14 @@ function handleWsError(
     ws: ElysiaWS,
     sendToClient: RoomWsPluginOptions['sendToClient'],
     error: unknown,
+    requestId: string,
 ) {
     if (error instanceof RoomError) {
         sendToClient(ws, {
             type: 'errorWithCode',
             code: error.code,
             message: error.message,
+            requestId,
         });
         // INTERNAL_ERROR is a real bug — still open an Issue.
         captureUnexpected(error, {
@@ -53,9 +55,19 @@ export const createRoomWsPlugin = ({
     wsConnections,
     sendToClient,
     corsOrigins,
-}: RoomWsPluginOptions) =>
-    new Elysia({ name: 'room-ws' }).ws('/ws', {
-        body: wsClientMessageSchema,
+}: RoomWsPluginOptions) => {
+    const pendingBySocket = new Map<string, Promise<void>>();
+    async function serialize(id: string, work: () => Promise<void>) {
+        const previous = pendingBySocket.get(id);
+        const pending = (previous ?? Promise.resolve()).then(work, work);
+        pendingBySocket.set(id, pending);
+        try {
+            await pending;
+        } finally {
+            if (pendingBySocket.get(id) === pending) pendingBySocket.delete(id);
+        }
+    }
+    return new Elysia({ name: 'room-ws' }).ws('/ws', {
         beforeHandle({ request, set }) {
             const origin = request.headers.get('origin');
             if (!isCorsOriginAllowed(origin, corsOrigins)) {
@@ -80,7 +92,9 @@ export const createRoomWsPlugin = ({
         async close(ws) {
             let roomId: string | null = null;
             try {
-                roomId = await roomService.leaveCurrentRoom(ws);
+                await serialize(ws.id, async () => {
+                    roomId = await roomService.leaveCurrentRoom(ws);
+                });
             } catch (error) {
                 wsLogger.error('Error during client disconnect cleanup', {
                     clientId: ws.id,
@@ -100,12 +114,18 @@ export const createRoomWsPlugin = ({
             });
         },
         async message(ws, message) {
+            const parsed = wsClientMessageSchema.safeParse(message);
+            if (!parsed.success) {
+                sendToClient(ws, { type: 'errorWithCode', code: ErrorCode.INVALID_MESSAGE });
+                return;
+            }
             try {
-                await roomService.handleMessage(ws, message);
+                await serialize(ws.id, () => roomService.handleMessage(ws, parsed.data));
             } catch (error) {
-                handleWsError(ws, sendToClient, error);
+                handleWsError(ws, sendToClient, error, parsed.data.id);
             }
         },
     });
+};
 
 export { createRoomService };

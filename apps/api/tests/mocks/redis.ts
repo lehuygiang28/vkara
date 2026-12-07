@@ -6,6 +6,7 @@ import type Redis from 'ioredis';
  * when modules import `@/redis` as a side effect of loading room-store, etc.
  */
 export const redis = {
+    duplicate: vi.fn(() => redis),
     get: vi.fn<Redis['get']>().mockResolvedValue(null),
     mget: vi.fn<Redis['mget']>().mockResolvedValue([]),
     set: vi.fn<Redis['set']>().mockResolvedValue('OK'),

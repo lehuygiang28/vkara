@@ -206,7 +206,7 @@ export default {
     'roomSettings.roomLocked': 'Locked',
     'roomSettings.roomUnlocked': 'Open',
     'roomSettings.lockHint':
-        'New devices cannot join while locked. Devices already in the room can reconnect. Anyone in the room can unlock.',
+        'New devices cannot join while locked. Devices already in the room can reconnect. Only hosts (including co-hosts) can lock or unlock.',
     'roomSettings.participants': 'In this room',
     'roomSettings.participantsEmpty': 'No one else is here yet',
     'roomSettings.participantsCount': '{count} devices · {online} online',

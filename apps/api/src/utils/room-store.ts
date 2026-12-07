@@ -1,5 +1,7 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { isValidRoomId } from '@vkara/room';
 import { ErrorCode, normalizePersistedRoom, RoomError, type Room } from '@vkara/room';
+import type { StoredRoom } from '@/modules/room/guest-resume';
 
 function normalizeRoomCaptionFields(room: Room): void {
     const normalized = normalizePersistedRoom(room);
@@ -13,6 +15,12 @@ import { redis } from '@/redis';
 
 const ROOM_KEY_PREFIX = 'room:';
 const MUTATION_MAX_RETRIES = 12;
+
+export const roomMutationAuthority = new AsyncLocalStorage<{
+    roomId: string;
+    socketId: string;
+    participantId?: string;
+}>();
 
 /** Scan Redis keys without blocking the server (unlike KEYS). */
 export async function scanRedisKeys(pattern: string): Promise<string[]> {
@@ -32,12 +40,12 @@ function roomKey(roomId: string): string {
     return `${ROOM_KEY_PREFIX}${roomId}`;
 }
 
-export async function loadRoom(roomId: string): Promise<Room | null> {
+export async function loadRoom(roomId: string): Promise<StoredRoom | null> {
     const roomData = await redis.get(roomKey(roomId));
     if (!roomData) return null;
 
     try {
-        const room = JSON.parse(roomData) as Room;
+        const room = JSON.parse(roomData) as StoredRoom;
         normalizeRoomCaptionFields(room);
         return room;
     } catch {
@@ -45,7 +53,7 @@ export async function loadRoom(roomId: string): Promise<Room | null> {
     }
 }
 
-export async function requireRoom(roomId: string, isRejoin = false): Promise<Room> {
+export async function requireRoom(roomId: string, isRejoin = false): Promise<StoredRoom> {
     if (!isValidRoomId(roomId)) {
         throw new RoomError(ErrorCode.INVALID_MESSAGE, 'Room ID must be a valid 4-digit code');
     }
@@ -58,7 +66,7 @@ export async function requireRoom(roomId: string, isRejoin = false): Promise<Roo
     return room;
 }
 
-export async function writeRoom(roomId: string, room: Room): Promise<void> {
+export async function writeRoom(roomId: string, room: StoredRoom): Promise<void> {
     room.lastActivity = Date.now();
     await redis.set(roomKey(roomId), JSON.stringify(room));
 }
@@ -70,51 +78,109 @@ export async function writeRoom(roomId: string, room: Room): Promise<void> {
  */
 export async function mutateRoom(
     roomId: string,
-    mutator: (room: Room) => void,
-    options?: { isRejoin?: boolean },
-): Promise<Room> {
+    mutator: (room: StoredRoom, invite?: string | null) => void,
+    options?: {
+        isRejoin?: boolean;
+        remove?: boolean;
+        inviteKey?: string;
+        initialRoom?: StoredRoom;
+        bind?: { socketId: string; participantId: string };
+        unbind?: (room: StoredRoom) => readonly string[];
+    },
+): Promise<StoredRoom> {
     const key = roomKey(roomId);
 
     if (!isValidRoomId(roomId)) {
         throw new RoomError(ErrorCode.INVALID_MESSAGE, 'Room ID must be a valid 4-digit code');
     }
 
-    for (let attempt = 0; attempt < MUTATION_MAX_RETRIES; attempt++) {
-        await redis.watch(key);
+    // WATCH state belongs to the connection, not the room key.
+    const transaction = redis.duplicate({
+        autoResendUnfulfilledCommands: false,
+        retryStrategy: () => null,
+    });
+    try {
+        for (let attempt = 0; attempt < MUTATION_MAX_RETRIES; attempt++) {
+            await transaction.watch(...(options?.inviteKey ? [key, options.inviteKey] : [key]));
 
-        try {
-            const roomData = await redis.get(key);
-            if (!roomData) {
-                await redis.unwatch();
-                throw new RoomError(
-                    options?.isRejoin ? ErrorCode.REJOIN_ROOM_NOT_FOUND : ErrorCode.ROOM_NOT_FOUND,
-                );
-            }
-
-            let room: Room;
             try {
-                room = JSON.parse(roomData) as Room;
-            } catch {
-                await redis.unwatch();
-                throw new RoomError(ErrorCode.INTERNAL_ERROR, 'Failed to parse room data');
-            }
+                const roomData = await transaction.get(key);
+                if (!roomData && !options?.initialRoom) {
+                    await transaction.unwatch();
+                    throw new RoomError(
+                        options?.isRejoin
+                            ? ErrorCode.REJOIN_ROOM_NOT_FOUND
+                            : ErrorCode.ROOM_NOT_FOUND,
+                    );
+                }
 
-            normalizeRoomCaptionFields(room);
-            mutator(room);
-            normalizeRoomCaptionFields(room);
-            room.lastActivity = Date.now();
+                let room: StoredRoom;
+                try {
+                    if (options?.initialRoom) {
+                        if (roomData)
+                            throw new RoomError(ErrorCode.INTERNAL_ERROR, 'Room code taken');
+                        room = structuredClone(options.initialRoom);
+                    } else {
+                        room = JSON.parse(roomData!) as StoredRoom;
+                    }
+                } catch {
+                    await transaction.unwatch();
+                    throw new RoomError(ErrorCode.INTERNAL_ERROR, 'Failed to parse room data');
+                }
 
-            const execResult = await redis.multi().set(key, JSON.stringify(room)).exec();
-            if (execResult !== null) {
-                return room;
+                normalizeRoomCaptionFields(room);
+                const actor = roomMutationAuthority.getStore();
+                if (
+                    actor &&
+                    (actor.roomId !== roomId ||
+                        !room.clients.includes(actor.socketId) ||
+                        (room.guestSession &&
+                            (!actor.participantId ||
+                                !room.participants[actor.participantId]?.connectionIds.includes(
+                                    actor.socketId,
+                                ))))
+                ) {
+                    throw new RoomError(ErrorCode.NOT_IN_ROOM);
+                }
+                const invite = options?.inviteKey
+                    ? await transaction.get(options.inviteKey)
+                    : undefined;
+                mutator(room, invite);
+                normalizeRoomCaptionFields(room);
+                room.lastActivity = Date.now();
+
+                const batch = transaction.multi();
+                if (options?.remove) batch.del(key);
+                else batch.set(key, JSON.stringify(room));
+                if (options?.inviteKey) batch.del(options.inviteKey);
+                if (options?.bind) {
+                    batch.hset(
+                        `client:${options.bind.socketId}`,
+                        'roomId',
+                        roomId,
+                        'deviceId',
+                        options.bind.participantId,
+                    );
+                }
+                for (const id of options?.unbind?.(room) ?? []) {
+                    batch.hdel(`client:${id}`, 'roomId', 'deviceId');
+                }
+                const execResult = await batch.exec();
+                if (execResult !== null) {
+                    const resultError = execResult.find(([error]) => error)?.[0];
+                    if (resultError) throw resultError;
+                    return room;
+                }
+            } catch (error) {
+                await transaction.unwatch().catch(() => undefined);
+                throw error;
             }
-        } catch (error) {
-            await redis.unwatch().catch(() => undefined);
-            throw error;
         }
-    }
 
-    throw new RoomError(ErrorCode.INTERNAL_ERROR, 'Room update conflict, please retry');
+        throw new RoomError(ErrorCode.INTERNAL_ERROR, 'Room update conflict, please retry');
+    } finally {
+        transaction.disconnect();
+    }
 }
 
 export function isVideoAlreadyInRoom(room: Room, videoId: string): boolean {

@@ -1,0 +1,20 @@
+# Phase 01: Server Authority and Protocol
+
+Status: pending. No dependencies. Implement the [spec](../../openspec/changes/guest-room-reconnect/specs/guest-room-reconnect/spec.md) and [design](../../openspec/changes/guest-room-reconnect/design.md) on the API and shared package side. Domain: backend development.
+
+## Tests Before
+
+- Write failing schema/service tests: a current socket returns with another transport ID; room password/public ID cannot restore a private seat; valid proof passes lock without a password; failed proof does not evict the caller's current seat or create a new one. Cover valid/malformed/missing proofs, hash mismatch, same public room code after recreation, and create/join ability to mint only after admission.
+- Write fake-clock scenarios for owner return past both guest expiry windows while the room is active, ordinary guest expiry boundaries, remaining sibling, repeated join/old close, no host handoff on disconnect, stale prune, and revoked seats. Cover restart/sweep reconciliation of stale connections and normal empty-room expiry despite an offline owner record.
+
+## Refactor
+
+- Own shared validators/protocol, `apps/api/src/modules/room`, the WS plugin, public snapshot projection, and room-store/cleanup seams. Introduce focused policy/credential modules with side-effect-free policy and injected clock where useful. Validate a bounded canonical proof only in `reJoinRoom`. Treat `deviceId` as public metadata on target messages or legacy input to ignore, not actor authority. Use a generic `RESUME_DENIED` for denied proof; document a finite limit (e.g. 10 resume attempts per minute per trusted address, counting all well-formed attempts) and map rate limiting distinctly without revealing room state. Invalid schema paths must not echo the frame.
+- Bind only admitted sockets. Within committed mutations, enforce membership, role, ownership, revocation, and room-instance checks rather than trusting cached state. Persist irreversible decisions before subscribe/unsubscribe/notify. Preserve fresh password, invite and HTTP agent paths; old live legacy bindings may remain valid but cannot mint resume proof from a claimed ID. On the updated protocol, issue a token only to the originating socket for its new seat; return `yourParticipantId` and enough server-authoritative ownership metadata for the browser to retain the owner's credential.
+- Keep ordinary seats for the defined retention window and the owner seat for the room lifetime. Remove primary-slot takeover and disconnect succession. Preserve explicit co-host appointment and add an atomic, one-time grant for the first admitted human remote in a TV-created room. In the explicit-leave mutation, hand off only when the last non-TV human host leaves; owner leave still does not revoke ownership. Reject different-room admission before any side effects while bound; test leave commit before reply and concurrent leave/admission. Ensure room expiry cannot race a successful admission into that room instance.
+
+## Tests After
+
+- Assert raw credential absent from Redis data, digest and raw credential absent from snapshots/broadcasts/HTTP, and no credential echoed via validation or telemetry. Cover host/co-host close and unlock, denied close for members or revoked co-hosts, co-host cannot kick/demote owner, legitimate TV creation, eligible first remote receives co-host, ineligible joins do not consume bootstrap, concurrent admissions grant once, departure or demotion does not reopen bootstrap, agent invite/HTTP regression, and duplicate resume from an already attached socket. Assert a revocation that commits first prevents a racing close.
+- Phase proof: `bun run test --project @vkara/api --project @vkara/validators --project @vkara/room`.
+- Cover explicit handoff with TV owner online, non-TV owner leaving and returning, earliest eligible ordering and ties, skipping offline/TV/agent candidates, no promotion with another active remote host or with no eligible candidates, and no handoff on socket loss. Retried/concurrent leave must not promote twice.

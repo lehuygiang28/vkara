@@ -1,4 +1,5 @@
 import { ErrorCode, RoomError, type Room } from '@vkara/room';
+import type { StoredRoom } from './guest-resume';
 
 /** Offline participants older than this are removed when the room is unlocked. */
 export const STALE_PARTICIPANT_TTL_MS = 5 * 60 * 1000;
@@ -21,7 +22,7 @@ export function canJoinWhenLocked(
 
 /** Drop offline participants past the grace window so lock allowlists stay accurate. */
 export function pruneStaleParticipants(
-    room: Room,
+    room: StoredRoom,
     now: number,
     isClientConnected: (clientId: string) => boolean,
 ): boolean {
@@ -36,6 +37,8 @@ export function pruneStaleParticipants(
     let changed = false;
 
     for (const [deviceId, participant] of Object.entries(room.participants)) {
+        const session = room.guestSession;
+        const seat = session?.seats[deviceId];
         const connectionIds = (participant.connectionIds || []).filter((id) =>
             isClientConnected(id),
         );
@@ -43,13 +46,23 @@ export function pruneStaleParticipants(
             participant.connectionIds = connectionIds;
             changed = true;
         }
+        // The owner credential lives as long as this room, not until guest expiry.
+        if (seat && deviceId === room.hostDeviceId) continue;
+        if (seat && connectionIds.length === 0 && seat.offlineUntil === undefined) {
+            // Match resume's fallback deadline when no disconnect was recorded.
+            seat.offlineUntil = participant.lastSeen + ttlMs;
+            changed = true;
+        }
         if (
             participant.connectionIds.length === 0 &&
-            now - (participant.lastSeen || 0) > ttlMs
+            (seat
+                ? now >= (seat.offlineUntil ?? Infinity)
+                : now - (participant.lastSeen || 0) > ttlMs)
         ) {
             delete room.participants[deviceId];
+            if (session) delete session.seats[deviceId];
             changed = true;
-            if (room.hostDeviceId === deviceId) {
+            if (!session && room.hostDeviceId === deviceId) {
                 promoteHostAfterStalePrune(room);
             }
         }
@@ -71,10 +84,7 @@ function promoteHostAfterStalePrune(room: Room): void {
     }
 }
 
-export function isHostParticipant(
-    room: Pick<Room, 'participants'>,
-    deviceId: string,
-): boolean {
+export function isHostParticipant(room: Pick<Room, 'participants'>, deviceId: string): boolean {
     const participant = room.participants[deviceId];
     return Boolean(participant && participant.role === 'host');
 }
@@ -99,9 +109,6 @@ export function applyClaimHost(room: Room, deviceId: string): void {
     }
 }
 
-export function canUnlockRoom(
-    room: Pick<Room, 'participants'>,
-    deviceId: string,
-): boolean {
+export function canUnlockRoom(room: Pick<Room, 'participants'>, deviceId: string): boolean {
     return Boolean(room.participants[deviceId]);
 }

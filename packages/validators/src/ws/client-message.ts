@@ -65,6 +65,12 @@ export const wsClientMessageSchema = z.discriminatedUnion('type', [
     withBase({
         type: z.literal('reJoinRoom'),
         roomId: z.string(),
+        resume: z
+            .object({
+                participantId: z.string().uuid(),
+                token: z.string().regex(/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/),
+            })
+            .optional(),
         password: z.string().optional(),
         joinToken: z.string().optional(),
         isTvClient: z.boolean().optional(),

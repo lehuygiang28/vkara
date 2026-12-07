@@ -1,10 +1,11 @@
 'use client';
 
+import { useYouTubeStore } from '@/store/youtubeStore';
+
 import { useCallback, useId, useMemo, useState } from 'react';
 import type { Participant } from '@vkara/room';
 import { Crown, Monitor, MoreHorizontal, Smartphone, UserMinus, UserX, Bot } from 'lucide-react';
 
-import { getOrCreateDeviceId } from '@/lib/device-id';
 import { useWebSocket } from '@/providers/websocket-provider';
 import { useScopedI18n } from '@/locales/client';
 import { Button } from '@/components/ui/button';
@@ -146,7 +147,7 @@ export function ParticipantsPanel({
 }: ParticipantsPanelProps) {
     const tRoom = useScopedI18n('roomSettings');
     const { ensureConnectedAndSend } = useWebSocket();
-    const myDeviceId = getOrCreateDeviceId();
+    const myDeviceId = useYouTubeStore((s) => s.participantId);
     const list = useSortedParticipants(participants, hostDeviceId);
     const isTv = variant === 'tv';
     const statusId = useId();

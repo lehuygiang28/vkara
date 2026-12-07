@@ -60,7 +60,10 @@ function middleware(request: NextRequest) {
         return response;
     }
 
-    const response = I18nMiddleware(request);
+    // Bun isolated installs on Vercel can hoist two `next` copies; align i18n middleware typing.
+    const response = I18nMiddleware(
+        request as unknown as Parameters<typeof I18nMiddleware>[0],
+    );
 
     if (pathname === '/') {
         response.cookies.set(LOCALE_COOKIE_NAME, DEFAULT_APP_LOCALE, {
