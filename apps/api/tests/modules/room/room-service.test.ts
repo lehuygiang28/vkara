@@ -1,20 +1,31 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import type { ElysiaWS } from 'elysia/ws';
-import { ErrorCode, RoomError, type ServerMessage } from '@vkara/room';
+import { ErrorCode, isValidRoomId, RoomError, type ServerMessage } from '@vkara/room';
 import type { ClientMessage } from '@vkara/validators/ws/client-message';
 import type { StoredRoom } from '@/modules/room/guest-resume';
-import type { mutateRoom } from '@/utils/room-store';
+import { requireRoom, type mutateRoom } from '@/utils/room-store';
 import { createRoomService } from '@/modules/room/room-service';
 import type { YouTubeVideo } from '@vkara/youtube';
 import { bindRoomPublisher } from '@/modules/room/room-broadcast';
 import { createTestRoom } from '@vkara/room/test-fixtures';
+import { joinTokenKey } from '@/modules/url-commands/join-token';
+import {
+    assertWsMintBudget,
+    assertWsResumeBudget,
+    RateLimitedError,
+} from '@/modules/url-commands/http-guardrails';
+import {
+    checkEmbeddable,
+    filterYouTubeVideosByEmbeddability,
+} from '@/modules/youtube/resolve-embed-playability';
+import { STALE_PARTICIPANT_TTL_MS } from '@/modules/room/participant-policy';
 import {
     touchHttpAgentLastSeen,
     upsertHttpAgentParticipant,
 } from '@/modules/room/upsert-http-agent';
 
 const rooms = new Map<string, StoredRoom>();
-const bindings = new Map<string, { roomId: string; deviceId: string }>();
+const bindings = new Map<string, { roomId: string; deviceId?: string }>();
 const publish = vi.fn();
 const tokens = new Map<string, string>();
 const playlist = vi.fn();
@@ -27,10 +38,18 @@ vi.mock('@/redis', () => ({
 }));
 vi.mock('@/utils/room-store', async (original) => ({
     ...(await original<typeof import('@/utils/room-store')>()),
-    requireRoom: (id: string) => structuredClone(rooms.get(id)),
-    mutateRoom: ((id, change, options) => {
-        const room = structuredClone(rooms.get(id) ?? options?.initialRoom);
+    requireRoom: vi.fn(async (id: string) => {
+        if (!isValidRoomId(id)) throw new RoomError(ErrorCode.INVALID_MESSAGE);
+        const room = rooms.get(id);
         if (!room) throw new RoomError(ErrorCode.ROOM_NOT_FOUND);
+        return structuredClone(room);
+    }),
+    mutateRoom: (async (id, change, options) => {
+        const room = structuredClone(rooms.get(id) ?? options?.initialRoom);
+        if (!room)
+            throw new RoomError(
+                options?.isRejoin ? ErrorCode.REJOIN_ROOM_NOT_FOUND : ErrorCode.ROOM_NOT_FOUND,
+            );
         change(room, options?.inviteKey ? tokens.get(options.inviteKey) : undefined);
         if (options?.inviteKey) tokens.delete(options.inviteKey);
         if (options?.remove) rooms.delete(id);
@@ -41,20 +60,20 @@ vi.mock('@/utils/room-store', async (original) => ({
                 roomId: id,
                 deviceId: options.bind.participantId,
             });
-        return Promise.resolve(room);
+        return room;
     }) satisfies typeof mutateRoom,
 }));
 vi.mock('@/modules/youtube/fetch-playlist-details-cached', () => ({
     resolvePlaylistDetails: (...args: unknown[]) => playlist(...args),
 }));
 vi.mock('@/modules/youtube/resolve-embed-playability', () => ({
-    checkEmbeddable: async () => true,
-    filterYouTubeVideosByEmbeddability: (_: unknown, videos: unknown[]) => videos,
+    checkEmbeddable: vi.fn(async () => true),
+    filterYouTubeVideosByEmbeddability: vi.fn(async (_: unknown, videos: unknown[]) => videos),
 }));
-vi.mock('@/modules/url-commands/http-guardrails', () => ({
+vi.mock('@/modules/url-commands/http-guardrails', async (original) => ({
+    ...(await original<typeof import('@/modules/url-commands/http-guardrails')>()),
     assertWsResumeBudget: vi.fn(),
     assertWsMintBudget: vi.fn(),
-    RateLimitedError: class extends Error {},
 }));
 vi.mock('@/utils/logger', () => ({
     roomLogger: { info: vi.fn(), debug: vi.fn() },
@@ -65,14 +84,27 @@ const sockets = new Map<string, ElysiaWS>();
 const send = vi.fn<(ws: ElysiaWS, message: ServerMessage) => void>();
 const service = createRoomService({ wsConnections: sockets, sendToClient: send });
 type Payload<T> = T extends ClientMessage ? Omit<T, 'timestamp' | 'id'> : never;
-function client(id: string) {
-    const ws = { id, subscribe: vi.fn(), unsubscribe: vi.fn() } as unknown as ElysiaWS;
+function client(id: string, remoteAddress?: string) {
+    const ws = {
+        id,
+        remoteAddress,
+        subscribe: vi.fn(),
+        unsubscribe: vi.fn(),
+    } as unknown as ElysiaWS;
     sockets.set(id, ws);
     return {
         ws,
         act: (message: Payload<ClientMessage>) =>
             service.handleMessage(ws, { ...message, id: 'request', timestamp: 1 }),
     };
+}
+function resumeFor(ws: ElysiaWS) {
+    const joined = send.mock.calls.find(
+        ([target, m]) => target === ws && m.type === 'roomJoined',
+    )?.[1];
+    if (joined?.type !== 'roomJoined' || !joined.yourParticipantId || !joined.resumeToken)
+        throw Error('missing resume credentials');
+    return { participantId: joined.yourParticipantId, token: joined.resumeToken };
 }
 async function setup(tv = false) {
     const host = client('host');
@@ -103,7 +135,7 @@ it('locks admission, grants and revokes co-host control, then removes the partic
     await expect(join()).rejects.toMatchObject({ code: ErrorCode.ROOM_LOCKED });
     await host.act({ type: 'unlockRoom' });
     await join();
-    const targetDeviceId = bindings.get('member')!.deviceId;
+    const targetDeviceId = resumeFor(member.ws).participantId;
     await expect(member.act({ type: 'closeRoom' })).rejects.toMatchObject({
         code: ErrorCode.NOT_HOST,
     });
@@ -255,7 +287,7 @@ it('uses one host-issued invite for one agent without granting TV co-host privil
     if (minted?.type !== 'joinTokenMinted') throw Error('no invite');
     const admission = { type: 'joinRoom', roomId: id, joinToken: minted.joinToken } as const;
     await member.act(admission);
-    expect(room().participants[bindings.get('member')!.deviceId]).toMatchObject({
+    expect(room().participants[resumeFor(member.ws).participantId]).toMatchObject({
         role: 'member',
         isAgent: true,
     });
@@ -376,7 +408,7 @@ it('preserves owner and member roles when a moderation request is invalid', asyn
     const owner = room().hostDeviceId!;
     const before = structuredClone(room());
     for (const type of ['demoteParticipant', 'kickParticipant', 'promoteParticipant'] as const) {
-        for (const targetDeviceId of [owner, 'absent', bindings.get('member')!.deviceId]) {
+        for (const targetDeviceId of [owner, 'absent', resumeFor(member.ws).participantId]) {
             await expect(member.act({ type, targetDeviceId })).rejects.toMatchObject({
                 code: ErrorCode.INVALID_MESSAGE,
             });
@@ -419,4 +451,490 @@ it('starts a prioritized song and advances to the suggested song when autoplay i
     });
     await host.act({ type: 'nextVideo' });
     expect(room().playingNow?.id).toBe('two');
+});
+
+it('rejects missing, invalid and duplicate admissions without binding another seat', async () => {
+    const { host, member, id, room, join } = await setup();
+    const resume = resumeFor(host.ws);
+    const missing = id === '4831' ? '4832' : '4831';
+    await expect(member.act({ type: 'joinRoom', roomId: missing })).rejects.toMatchObject({
+        code: ErrorCode.ROOM_NOT_FOUND,
+    });
+    for (const request of [
+        { roomId: missing, resume },
+        { roomId: 'invalid', resume },
+        { roomId: id },
+    ]) {
+        await expect(member.act({ type: 'reJoinRoom', ...request })).rejects.toMatchObject({
+            code: ErrorCode.RESUME_DENIED,
+        });
+    }
+    expect(member.ws.subscribe).not.toHaveBeenCalled();
+    expect(bindings.has(member.ws.id)).toBe(false);
+    const before = structuredClone(room());
+    for (const request of [
+        { type: 'createRoom' },
+        { type: 'joinRoom', roomId: id },
+        { type: 'reJoinRoom', roomId: missing, resume },
+    ] as const) {
+        await expect(host.act(request)).rejects.toMatchObject({ code: ErrorCode.ALREADY_IN_ROOM });
+    }
+    expect(room()).toEqual(before);
+    await join();
+    expect(room().clients).toEqual([host.ws.id, member.ws.id]);
+});
+
+it('rejects an invalid invite without consuming a valid invite for another room', async () => {
+    const { host, member, id, room } = await setup();
+    const other = client('other-host');
+    await other.act({ type: 'createRoom', password: 'other' });
+    const otherId = bindings.get(other.ws.id)!.roomId;
+    await host.act({ type: 'mintJoinToken' });
+    const minted = send.mock.calls.at(-1)?.[1];
+    if (minted?.type !== 'joinTokenMinted') throw Error('missing invite');
+    const key = joinTokenKey(minted.joinToken);
+    const value = tokens.get(key)!;
+    const admission = { type: 'joinRoom', roomId: id, joinToken: minted.joinToken } as const;
+    await expect(member.act({ ...admission, joinToken: 'invalid' })).rejects.toMatchObject({
+        code: ErrorCode.INCORRECT_PASSWORD,
+    });
+    await expect(member.act({ ...admission, roomId: otherId })).rejects.toMatchObject({
+        code: ErrorCode.INCORRECT_PASSWORD,
+    });
+    expect(tokens.get(key)).toBe(value);
+    tokens.set(key, '{');
+    await expect(member.act(admission)).rejects.toMatchObject({
+        code: ErrorCode.INCORRECT_PASSWORD,
+    });
+    expect(room().clients).toEqual([host.ws.id]);
+    expect(member.ws.subscribe).not.toHaveBeenCalled();
+    tokens.set(key, value);
+    await member.act(admission);
+    expect(tokens.has(key)).toBe(false);
+});
+
+it.each([
+    ['locked room', ErrorCode.ROOM_LOCKED],
+    ['recreated room', ErrorCode.ROOM_NOT_FOUND],
+    ['changed password', ErrorCode.INCORRECT_PASSWORD],
+] as const)(
+    'rejects admission when the write sees a %s instead of the snapshot',
+    async (change, code) => {
+        const { member, room, join } = await setup();
+        vi.mocked(requireRoom).mockImplementationOnce(async () => {
+            const snapshot = structuredClone(room());
+            if (change === 'locked room') room().locked = true;
+            else if (change === 'recreated room') room().guestSession!.instanceId = 'new-instance';
+            else room().password = 'new-password';
+            return snapshot;
+        });
+        await expect(join()).rejects.toMatchObject({ code });
+        expect(bindings.has(member.ws.id)).toBe(false);
+        expect(member.ws.subscribe).not.toHaveBeenCalled();
+        expect(Object.keys(room().guestSession!.seats)).toEqual([room().hostDeviceId]);
+    },
+);
+
+it('maps admission budget failures and leaves room state and credentials unchanged', async () => {
+    const { host, id, room } = await setup();
+    const resume = resumeFor(host.ws);
+    const replacement = client('replacement', '192.0.2.1');
+    const budgetError = new RateLimitedError();
+    const unavailable = Error('budget unavailable');
+    const before = structuredClone(room());
+    send.mockClear();
+    vi.mocked(assertWsResumeBudget)
+        .mockRejectedValueOnce(budgetError)
+        .mockRejectedValueOnce(unavailable);
+    const rejoin = () => replacement.act({ type: 'reJoinRoom', roomId: id, resume });
+    await expect(rejoin()).rejects.toMatchObject({ code: ErrorCode.RESUME_RATE_LIMITED });
+    await expect(rejoin()).rejects.toBe(unavailable);
+    expect(assertWsResumeBudget).toHaveBeenCalledWith(expect.anything(), '192.0.2.1');
+    vi.mocked(assertWsMintBudget)
+        .mockRejectedValueOnce(budgetError)
+        .mockRejectedValueOnce(unavailable);
+    await expect(host.act({ type: 'mintJoinToken' })).rejects.toMatchObject({
+        code: ErrorCode.INVALID_MESSAGE,
+        message: 'Too many join tokens',
+    });
+    await expect(host.act({ type: 'mintJoinToken' })).rejects.toBe(unavailable);
+    expect(send).not.toHaveBeenCalled();
+    expect(tokens.size).toBe(0);
+    expect(room()).toEqual(before);
+});
+
+it.each(['recorded disconnect', 'unrecorded disconnect'] as const)(
+    'expires offline member credentials at the grace deadline after a %s',
+    async (disconnect) => {
+        const clock = vi.spyOn(Date, 'now').mockReturnValue(1_000_000);
+        try {
+            const { member, id, room, join } = await setup();
+            await join();
+            const resume = resumeFor(member.ws);
+            const deadline = Date.now() + STALE_PARTICIPANT_TTL_MS;
+            if (disconnect === 'recorded disconnect') await service.leaveCurrentRoom(member.ws);
+            else sockets.delete(member.ws.id);
+            clock.mockReturnValue(deadline);
+            const replacement = client('replacement');
+            const before = structuredClone(room());
+            await expect(
+                replacement.act({ type: 'reJoinRoom', roomId: id, resume }),
+            ).rejects.toMatchObject({
+                code: ErrorCode.RESUME_DENIED,
+            });
+            expect(room()).toEqual(before);
+            expect(replacement.ws.subscribe).not.toHaveBeenCalled();
+        } finally {
+            clock.mockRestore();
+        }
+    },
+);
+
+it('resumes only the matching seat, drops stale sockets and preserves live siblings', async () => {
+    const { host, member, id, room, join } = await setup();
+    await join();
+    const resume = resumeFor(member.ws);
+    const rejoin = { type: 'reJoinRoom', roomId: id, resume } as const;
+    const sibling = client('sibling');
+    await sibling.act(rejoin);
+    sockets.delete(member.ws.id);
+    const replacement = client('replacement');
+    const before = structuredClone(room());
+    await expect(
+        replacement.act({ ...rejoin, resume: { ...resume, token: resumeFor(host.ws).token } }),
+    ).rejects.toMatchObject({
+        code: ErrorCode.RESUME_DENIED,
+    });
+    expect(room()).toEqual(before);
+    await replacement.act({
+        ...rejoin,
+        displayName: 'Ignored on resume',
+        isTvClient: true,
+        isAgent: true,
+    });
+    await replacement.act(rejoin);
+    expect(room().clients).toEqual([host.ws.id, sibling.ws.id, replacement.ws.id]);
+    expect(room().participants[resume.participantId]).toMatchObject({
+        displayName: 'Remote #2',
+        isTvConnection: false,
+        isAgent: false,
+        connectionIds: [sibling.ws.id, replacement.ws.id],
+    });
+    expect(send).toHaveBeenCalledWith(
+        replacement.ws,
+        expect.objectContaining({
+            type: 'roomJoined',
+            yourParticipantId: resume.participantId,
+            resumeToken: undefined,
+        }),
+    );
+    publish.mockClear();
+    expect(await service.leaveCurrentRoom(member.ws)).toBe(id);
+    expect(bindings.has(member.ws.id)).toBe(false);
+    expect(room().clients).toContain(replacement.ws.id);
+    expect(publish).toHaveBeenCalledWith(id, expect.objectContaining({ type: 'roomUpdate' }));
+});
+
+it('keeps the owner seat on explicit leave and hands remote control to the oldest live human', async () => {
+    const { host, member, id, room, join } = await setup();
+    await join();
+    const owner = resumeFor(host.ws);
+    const oldest = resumeFor(member.ws).participantId;
+    const later = client('later');
+    await later.act({ type: 'joinRoom', roomId: id, password: 'pass' });
+    const newer = resumeFor(later.ws).participantId;
+    room().participants[oldest]!.joinedAt = 1;
+    room().participants[newer]!.joinedAt = 2;
+    await client('agent').act({ type: 'joinRoom', roomId: id, password: 'pass', isAgent: true });
+    send.mockClear();
+    await host.act({ type: 'leaveRoom' });
+    expect(room().hostDeviceId).toBe(owner.participantId);
+    expect(room().participants[owner.participantId]?.connectionIds).toEqual([]);
+    expect(room().participants[oldest]?.role).toBe('host');
+    expect(room().participants[newer]?.role).toBe('member');
+    expect(send).toHaveBeenCalledWith(member.ws, { type: 'youAreHost' });
+    await member.act({ type: 'lockRoom' });
+    await host.act({ type: 'reJoinRoom', roomId: id, resume: owner });
+    await host.act({ type: 'unlockRoom' });
+    expect(room().locked).toBe(false);
+});
+
+it('marks a room empty on explicit owner leave and clears the marker when the owner resumes', async () => {
+    const { host, id, room } = await setup();
+    const resume = resumeFor(host.ws);
+    await host.act({ type: 'leaveRoom' });
+    expect(room()).toMatchObject({ clients: [], emptySince: expect.any(Number) });
+    expect(room().guestSession!.seats[resume.participantId]?.offlineUntil).toBeUndefined();
+    await host.act({ type: 'reJoinRoom', roomId: id, resume });
+    expect(room().emptySince).toBeUndefined();
+    expect(room().clients).toEqual([host.ws.id]);
+});
+
+it('persists restored player state but starts with fresh membership and private credentials', async () => {
+    const old = await setup(true);
+    const resume = resumeFor(old.host.ws);
+    const restored = client('restored');
+    const restore = {
+        ...old.room(),
+        playingNow: song('restored'),
+        videoQueue: [song('next')],
+        historyQueue: [song('old')],
+        isPlaying: true,
+        currentTime: 50,
+        volume: 72,
+        captionsEnabled: true,
+        captionsLanguage: 'vi',
+        showQRInPlayer: false,
+    };
+    await restored.act({
+        type: 'createRoom',
+        preferredRoomId: 'invalid',
+        isTvClient: true,
+        displayName: '   ',
+        restore,
+    });
+    const id = bindings.get(restored.ws.id)!.roomId;
+    const owner = resumeFor(restored.ws);
+    expect(isValidRoomId(id)).toBe(true);
+    expect(id).not.toBe(old.id);
+    expect(rooms.get(id)).toMatchObject({
+        clients: [restored.ws.id],
+        hostDeviceId: owner.participantId,
+        locked: false,
+        playingNow: { id: 'restored' },
+        videoQueue: [{ id: 'next' }],
+        historyQueue: [],
+        isPlaying: true,
+        currentTime: 50,
+        volume: 72,
+        captionsEnabled: true,
+        captionsLanguage: 'vi',
+        showQRInPlayer: false,
+        participants: { [owner.participantId]: { displayName: 'TV', role: 'host' } },
+    });
+    const joined = send.mock.calls.find(
+        ([ws, m]) => ws === restored.ws && m.type === 'roomJoined',
+    )?.[1];
+    if (joined?.type !== 'roomJoined') throw Error('missing restored room');
+    expect(joined.room).not.toHaveProperty('guestSession');
+    expect(joined.room).not.toHaveProperty('password');
+    expect(Object.keys(rooms.get(id)!.guestSession!.seats)).toEqual([owner.participantId]);
+    await expect(old.member.act({ type: 'reJoinRoom', roomId: id, resume })).rejects.toMatchObject({
+        code: ErrorCode.RESUME_DENIED,
+    });
+    await old.member.act({ type: 'joinRoom', roomId: id, displayName: `  ${'a'.repeat(50)}  ` });
+    expect(rooms.get(id)?.participants[resumeFor(old.member.ws).participantId]?.displayName).toBe(
+        'a'.repeat(40),
+    );
+});
+
+it('does not authorize a stale room binding or a socket missing from its participant seat', async () => {
+    const { host, id, room } = await setup();
+    const owner = resumeFor(host.ws).participantId;
+    const chat = { type: 'sendMessage', message: 'hello' } as const;
+    const stale = client('stale');
+    bindings.set(stale.ws.id, { roomId: id, deviceId: owner });
+    publish.mockClear();
+    await expect(stale.act(chat)).rejects.toMatchObject({ code: ErrorCode.NOT_IN_ROOM });
+    await expect(stale.act({ type: 'closeRoom' })).rejects.toMatchObject({
+        code: ErrorCode.NOT_HOST,
+    });
+    room().clients.push(stale.ws.id);
+    await expect(stale.act(chat)).rejects.toMatchObject({ code: ErrorCode.NOT_IN_ROOM });
+    await expect(stale.act({ type: 'closeRoom' })).rejects.toMatchObject({
+        code: ErrorCode.NOT_HOST,
+    });
+    expect(publish).not.toHaveBeenCalled();
+    rooms.delete(id);
+    await expect(host.act(chat)).rejects.toMatchObject({ code: ErrorCode.ROOM_NOT_FOUND });
+    await expect(host.act({ type: 'closeRoom' })).rejects.toMatchObject({
+        code: ErrorCode.ROOM_NOT_FOUND,
+    });
+    await expect(service.leaveCurrentRoom(host.ws)).rejects.toMatchObject({
+        code: ErrorCode.ROOM_NOT_FOUND,
+    });
+});
+
+it('allows a legacy client without a device ID to chat but not to act on a participant seat', async () => {
+    const { id, room } = await setup();
+    delete room().guestSession;
+    const legacy = client('legacy');
+    room().clients.push(legacy.ws.id);
+    bindings.set(legacy.ws.id, { roomId: id });
+    await legacy.act({ type: 'sendMessage', message: 'legacy chat' });
+    expect(publish).toHaveBeenLastCalledWith(id, {
+        type: 'message',
+        sender: legacy.ws.id,
+        content: 'legacy chat',
+    });
+    for (const message of [
+        { type: 'lockRoom' },
+        { type: 'unlockRoom' },
+        { type: 'claimHost' },
+        { type: 'promoteParticipant', targetDeviceId: 'other' },
+        { type: 'demoteParticipant', targetDeviceId: 'other' },
+        { type: 'kickParticipant', targetDeviceId: 'other' },
+        { type: 'setDisplayName', displayName: 'Legacy' },
+    ] as const) {
+        await expect(legacy.act(message)).rejects.toMatchObject({ code: ErrorCode.NOT_IN_ROOM });
+    }
+    await expect(legacy.act({ type: 'mintJoinToken' })).rejects.toMatchObject({
+        code: ErrorCode.INVALID_MESSAGE,
+    });
+    await expect(legacy.act({ type: 'closeRoom' })).rejects.toMatchObject({
+        code: ErrorCode.NOT_HOST,
+    });
+    await service.leaveCurrentRoom(legacy.ws);
+    room().clients.push(legacy.ws.id);
+    bindings.set(legacy.ws.id, { roomId: id });
+    await legacy.act({ type: 'leaveRoom' });
+    expect(room().clients).not.toContain(legacy.ws.id);
+    expect(bindings.has(legacy.ws.id)).toBe(false);
+    await legacy.act({ type: 'leaveRoom' });
+    expect(send).toHaveBeenLastCalledWith(legacy.ws, {
+        type: 'leftRoom',
+        roomId: undefined,
+        requestId: 'request',
+    });
+});
+
+it('enforces distinct moderation errors and cleans up an offline legacy primary on transfer', async () => {
+    const { host, member, room, id, join } = await setup();
+    await join();
+    const owner = resumeFor(host.ws).participantId;
+    const coHost = resumeFor(member.ws).participantId;
+    await expect(member.act({ type: 'claimHost' })).rejects.toMatchObject({
+        code: ErrorCode.NOT_HOST,
+    });
+    await expect(
+        host.act({ type: 'promoteParticipant', targetDeviceId: owner }),
+    ).rejects.toMatchObject({ message: 'Cannot promote yourself' });
+    await expect(
+        host.act({ type: 'demoteParticipant', targetDeviceId: coHost }),
+    ).rejects.toMatchObject({ message: 'Participant is not a host' });
+    await host.act({ type: 'promoteParticipant', targetDeviceId: coHost });
+    await expect(
+        member.act({ type: 'kickParticipant', targetDeviceId: owner }),
+    ).rejects.toMatchObject({ code: ErrorCode.INVALID_MESSAGE });
+    delete room().guestSession;
+    await member.act({ type: 'claimHost' });
+    expect(room().hostDeviceId).toBe(owner);
+    const legacyGuest = client('legacy-guest');
+    await legacyGuest.act({ type: 'joinRoom', roomId: id, password: ' pass ' });
+    expect(send).toHaveBeenCalledWith(
+        legacyGuest.ws,
+        expect.objectContaining({
+            type: 'roomJoined',
+            resumeToken: undefined,
+        }),
+    );
+    const legacyGuestId = bindings.get(legacyGuest.ws.id)!.deviceId!;
+    delete room().participants[legacyGuestId];
+    await expect(
+        legacyGuest.act({ type: 'setDisplayName', displayName: 'Gone' }),
+    ).rejects.toMatchObject({ code: ErrorCode.NOT_IN_ROOM });
+    sockets.delete(host.ws.id);
+    send.mockClear();
+    await member.act({ type: 'kickParticipant', targetDeviceId: owner });
+    expect(room().hostDeviceId).toBe(coHost);
+    expect(room().participants[owner]).toBeUndefined();
+    expect(bindings.has(host.ws.id)).toBe(false);
+    expect(send).not.toHaveBeenCalledWith(host.ws, expect.anything());
+    await member.act({ type: 'lockRoom' });
+    expect(room().locked).toBe(true);
+    sockets.delete(legacyGuest.ws.id);
+    await member.act({ type: 'closeRoom' });
+    expect(rooms.has(id)).toBe(false);
+    expect(bindings.has(legacyGuest.ws.id)).toBe(false);
+});
+
+it('rejects malformed commands without persisting or broadcasting changes', async () => {
+    const { host, room } = await setup();
+    const before = structuredClone(room());
+    publish.mockClear();
+    send.mockClear();
+    const malformed = [
+        [{ type: 'kickParticipant', targetDeviceId: '' }, 'Invalid device ID'],
+        [{ type: 'promoteParticipant', targetDeviceId: '' }, 'Invalid device ID'],
+        [{ type: 'demoteParticipant', targetDeviceId: '' }, 'Invalid device ID'],
+        [{ type: 'setDisplayName', displayName: '   ' }, 'Display name cannot be empty'],
+        [{ type: 'setDisplayName' }, 'Invalid display name'],
+        [{ type: 'addVideo' }, 'Missing video data'],
+        [{ type: 'playNow' }, 'Missing video data'],
+        [{ type: 'addVideoAndMoveToTop' }, 'Missing video data'],
+        [{ type: 'setVolume', volume: 'loud' }, 'Invalid volume value'],
+        [{ type: 'setShowQRInPlayer' }, 'Invalid showQRInPlayer value'],
+        [{ type: 'setCaptionsEnabled' }, 'Invalid captionsEnabled value'],
+        [{ type: 'setAutoPlayNext' }, 'Invalid autoPlayNext value'],
+        [{ type: 'setCaptionsLanguage' }, 'Invalid captions language'],
+        [{ type: 'setCaptionsLanguage', languageCode: ' ' }, 'Invalid captions language'],
+        [{ type: 'syncCaptionTracks', videoId: 'song' }, 'Invalid caption tracks payload'],
+        [{ type: 'seek' }, 'Invalid time value'],
+        [{ type: 'tiktokNavigatePhoto', index: 1 }, 'Invalid photo navigation'],
+        [{ type: 'syncTikTokPhotoIndex', index: 1, maxIndex: 1 }, 'Invalid photo index sync'],
+        [{ type: 'syncPlaybackPosition', videoId: 'song' }, 'Invalid time value'],
+        [{ type: 'syncPlaybackPosition', time: 1, videoId: '' }, 'Invalid video ID'],
+        [{ type: 'skipUnplayableVideo', videoId: '' }, 'Invalid video ID'],
+        [{ type: 'moveToTop', videoId: '' }, 'Invalid video ID'],
+        [{ type: 'removeVideoFromQueue', videoId: '' }, 'Invalid video ID'],
+        [{ type: 'importPlaylist', playlistUrlOrId: '' }, 'Invalid playlist URL or ID'],
+        [{ type: 'unknown' }, 'Unknown message type: unknown'],
+    ] as const;
+    for (const [message, error] of malformed) {
+        // Deliberately bypass the decoder to exercise the service's defensive checks.
+        await expect(host.act(message as Payload<ClientMessage>)).rejects.toMatchObject({
+            code: ErrorCode.INVALID_MESSAGE,
+            message: error,
+        });
+    }
+    expect(room()).toEqual(before);
+    expect(publish).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+});
+
+it('keeps the queue intact when a requested song or playable import is unavailable', async () => {
+    const { host, room } = await setup();
+    const before = structuredClone(room());
+    publish.mockClear();
+    await expect(host.act({ type: 'moveToTop', videoId: 'absent' })).rejects.toMatchObject({
+        code: ErrorCode.VIDEO_NOT_FOUND,
+    });
+    vi.mocked(checkEmbeddable).mockResolvedValueOnce(false);
+    await expect(
+        host.act({ type: 'addVideoAndMoveToTop', video: song('blocked') }),
+    ).rejects.toMatchObject({ code: ErrorCode.VIDEO_NOT_EMBEDDABLE });
+    playlist.mockResolvedValueOnce({ videos: [song('blocked')] });
+    vi.mocked(filterYouTubeVideosByEmbeddability).mockResolvedValueOnce([]);
+    await expect(
+        host.act({ type: 'importPlaylist', playlistUrlOrId: 'list' }),
+    ).rejects.toMatchObject({ message: 'No embeddable videos found in this playlist.' });
+    expect(room()).toEqual(before);
+    expect(publish).not.toHaveBeenCalled();
+});
+
+it('persists accepted playback time without broadcasting redundant updates', async () => {
+    const { host, room, id } = await setup();
+    await host.act({ type: 'seek', time: 0 });
+    expect(publish).toHaveBeenLastCalledWith(id, {
+        type: 'currentTimeChanged',
+        currentTime: 0,
+        videoId: null,
+    });
+    await expect(
+        host.act({ type: 'tiktokNavigatePhoto', videoId: 'missing', index: 1 }),
+    ).rejects.toMatchObject({ code: ErrorCode.INVALID_MESSAGE });
+    await host.act({ type: 'playNow', video: song('current') });
+    await host.act({ type: 'seek', time: 10 });
+    publish.mockClear();
+    await host.act({ type: 'syncPlaybackPosition', videoId: 'current', time: 11.1 });
+    expect(room().currentTime).toBe(11);
+    expect(publish).not.toHaveBeenCalled();
+    await host.act({
+        type: 'syncCaptionTracks',
+        videoId: 'current',
+        tracks: [{ languageCode: 'en', displayName: 'English', kind: 'asr' }],
+    });
+    expect(room().captionTracks).toEqual([
+        { languageCode: 'en', displayName: 'English', kind: 'asr' },
+    ]);
 });
