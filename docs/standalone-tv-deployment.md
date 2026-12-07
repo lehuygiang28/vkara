@@ -27,11 +27,10 @@ see [#6](https://github.com/lehuygiang28/vkara/issues/6) if missing on upstream
 
 1. [vercel.com](https://vercel.com) → log in **with GitHub** →
    **Add New → Project** → import your fork.
-2. **Set Root Directory to `apps/web`** — the one critical monorepo setting.
-   Everything else comes from [apps/web/vercel.json](../apps/web/vercel.json)
-   (Bun ≥ 1.4.4 via `bunVersion` `1.4.x` in
-   [apps/web/vercel.json](../apps/web/vercel.json); `bun install` +
-   `bun run build:web` from the repo root, Next.js auto-detected).
+2. **Leave Root Directory at `.` (repo root)** — same as the upstream `vkara`
+   project. Build settings come from [vercel.json](../vercel.json) (Bun ≥
+   1.4.4 via `bunVersion` `1.4.x`, `bun install`, `bun run build:web`, Next.js
+   via `framework`: `nextjs`, output `apps/web/.next`).
 
 ## 2. Set the environment variables
 

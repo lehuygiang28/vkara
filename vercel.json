@@ -1,0 +1,10 @@
+{
+    "$schema": "https://openapi.vercel.sh/vercel.json",
+    "framework": "nextjs",
+    "bunVersion": "1.4.x",
+    "installCommand": "bun install",
+    "buildCommand": "bun run build:web",
+    "devCommand": "bun run dev:web",
+    "outputDirectory": "apps/web/.next",
+    "regions": ["sin1"]
+}
