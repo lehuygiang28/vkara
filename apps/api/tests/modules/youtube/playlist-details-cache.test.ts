@@ -69,9 +69,69 @@ describe('getCachedPlaylistDetails', () => {
 
         await expect(getCachedPlaylistDetails(redis, 'k')).resolves.toBeUndefined();
     });
+
+    it('preserves thumbnail dimensions and live state while discarding invalid nested entries', async () => {
+        const thumbnail = {
+            url: 'https://i.ytimg.com/vi/vid1/hqdefault.jpg',
+            width: 480,
+            height: 360,
+        };
+        const playlist = {
+            ...validPayload.playlist,
+            channelName: 'Artist',
+            thumbnails: [thumbnail],
+        };
+        const liveVideo = { ...video, isLive: true, thumbnails: [thumbnail] };
+        const redis = {
+            get: vi.fn().mockResolvedValue(
+                JSON.stringify({
+                    playlist: { ...playlist, thumbnails: [null, thumbnail] },
+                    videos: [
+                        {
+                            ...liveVideo,
+                            channels: [
+                                null,
+                                { name: 'Invalid', verified: 'yes' },
+                                ...liveVideo.channels,
+                            ],
+                            thumbnails: [{ url: '' }, thumbnail],
+                        },
+                    ],
+                }),
+            ),
+        } as never;
+
+        await expect(getCachedPlaylistDetails(redis, 'k')).resolves.toEqual({
+            playlist,
+            videos: [liveVideo],
+        });
+    });
 });
 
 describe('readCachedPlaylistDetails', () => {
+    it('ignores a corrupt scoped preview and recovers from the full playlist cache', async () => {
+        const get = vi
+            .fn()
+            .mockResolvedValueOnce(
+                JSON.stringify({
+                    ...validPayload,
+                    videos: [{ ...video, channels: [{ name: 'Artist', verified: 'yes' }] }],
+                }),
+            )
+            .mockResolvedValueOnce(JSON.stringify(validPayload));
+
+        await expect(
+            readCachedPlaylistDetails({ get } as never, 'PLabc', {
+                fetchAll: false,
+                videoLimit: 1,
+            }),
+        ).resolves.toEqual(validPayload);
+        expect(get.mock.calls).toEqual([
+            ['youtube-playlist-details:PLabc:limit:1'],
+            ['youtube-playlist-details:PLabc:all'],
+        ]);
+    });
+
     it('slices a full cached playlist for limited preview scopes', async () => {
         const fullPayload = {
             playlist: { id: 'PLabc', title: 'Karaoke', videoCount: 2 },

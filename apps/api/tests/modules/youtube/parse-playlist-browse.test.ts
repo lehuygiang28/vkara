@@ -149,9 +149,109 @@ describe('parsePlaylistBrowseVideos', () => {
             ),
         ).toEqual([]);
     });
+
+    it('reads nested rich-grid rows and salvages sparse lockups without inserting non-videos', () => {
+        const contents = [
+            null,
+            { playlistVideoRenderer: { title: null } },
+            { lockupViewModel: { contentType: 'LOCKUP_CONTENT_TYPE_VIDEO' } },
+            {
+                richItemRenderer: {
+                    content: { lockupViewModel: lockupVideo('aaaaaaaaaaa', 'Rich video') },
+                },
+            },
+            {
+                lockupViewModel: {
+                    contentType: 'LOCKUP_CONTENT_TYPE_VIDEO',
+                    contentId: 'bbbbbbbbbbb',
+                },
+            },
+        ];
+        const data = {
+            contents: {
+                twoColumnBrowseResultsRenderer: {
+                    tabs: [
+                        {
+                            tabRenderer: {
+                                content: {
+                                    sectionListRenderer: {
+                                        contents: [{ richGridRenderer: { contents } }],
+                                    },
+                                },
+                            },
+                        },
+                    ],
+                },
+            },
+        };
+
+        expect(parsePlaylistBrowseVideos(data, client)).toMatchObject([
+            { id: 'aaaaaaaaaaa', title: 'Rich video', duration: 201 },
+            { id: 'bbbbbbbbbbb', title: 'Untitled', duration: 0 },
+        ]);
+    });
+
+    it.each(['onResponseReceivedCommands', 'onResponseReceivedEndpoints'])(
+        'reads legacy video renderers in %s',
+        (key) => {
+            const data = {
+                [key]: [
+                    {
+                        appendContinuationItemsAction: {
+                            continuationItems: [
+                                {
+                                    playlistVideoRenderer: {
+                                        videoId: 'ccccccccccc',
+                                        title: { runs: [{ text: 'Legacy video' }] },
+                                        lengthText: { simpleText: '1:30' },
+                                        thumbnail: {
+                                            thumbnails: [
+                                                {
+                                                    url: 'https://i.ytimg.com/vi/ccccccccccc/hqdefault.jpg',
+                                                },
+                                            ],
+                                        },
+                                    },
+                                },
+                            ],
+                        },
+                    },
+                ],
+            };
+
+            expect(parsePlaylistBrowseVideos(data, client)).toMatchObject([
+                { id: 'ccccccccccc', title: 'Legacy video', duration: 90 },
+            ]);
+        },
+    );
 });
 
 describe('parsePlaylistBrowseContinuation', () => {
+    it('skips unusable tokens and reads the first usable executor command', () => {
+        expect(
+            parsePlaylistBrowseContinuation([
+                {
+                    continuationItemRenderer: {
+                        continuationEndpoint: { continuationCommand: { token: '' } },
+                    },
+                },
+                {
+                    continuationItemRenderer: {
+                        continuationEndpoint: {
+                            commandExecutorCommand: {
+                                commands: [
+                                    { continuationCommand: { token: 42 } },
+                                    { continuationCommand: { token: 'wrapped-page' } },
+                                    { continuationCommand: { token: 'later' } },
+                                ],
+                            },
+                        },
+                    },
+                },
+            ]),
+        ).toBe('wrapped-page');
+    });
+
     it('reads continuation from a sibling sectionList item', () => {
         expect(
             parsePlaylistBrowseContinuation(
