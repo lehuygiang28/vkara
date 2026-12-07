@@ -8,7 +8,9 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useApplyUrlCommands } from '@/hooks/use-apply-url-commands';
 import { getUserDisplayName } from '@/lib/device-label';
 import { searchFirstPage, type SearchPageResult } from '@/lib/search-providers';
+import { useAppSettingsStore } from '@/store/appSettingsStore';
 import { useCuratedStore } from '@/store/curatedStore';
+import { useExperimentsConfigStore } from '@/store/experimentsConfigStore';
 import { usePersonalizationStore } from '@/store/personalizationStore';
 import { useRoomRejoinSecretStore } from '@/store/roomRejoinSecretStore';
 import { useSearchStore } from '@/store/searchStore';
@@ -17,9 +19,10 @@ import { useWebSocketStore } from '@/store/websocketStore';
 import { useYouTubeStore } from '@/store/youtubeStore';
 
 let params: URLSearchParams;
+let pathname: string;
 const router = { replace: vi.fn<(href: string) => void>() };
 vi.mock('next/navigation', () => ({
-    usePathname: () => '/en',
+    usePathname: () => pathname,
     useSearchParams: () => params,
     useRouter: () => router,
 }));
@@ -53,6 +56,7 @@ function Probe() {
 
 beforeEach(() => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    pathname = '/en';
     router.replace.mockReset();
     send.mockReset();
     search.mockReset().mockResolvedValue(page);
@@ -73,12 +77,134 @@ afterEach(() => {
     useUrlCommandStore.setState(useUrlCommandStore.getInitialState());
     useRoomRejoinSecretStore.getState().resetForTests();
     useSearchStore.setState(useSearchStore.getInitialState());
+    useAppSettingsStore.setState(useAppSettingsStore.getInitialState());
     useCuratedStore.setState(useCuratedStore.getInitialState());
+    useExperimentsConfigStore.setState(useExperimentsConfigStore.getInitialState());
     usePersonalizationStore.setState(usePersonalizationStore.getInitialState());
     localStorage.clear();
     sessionStorage.clear();
     vi.unstubAllGlobals();
+    vi.useRealTimers();
 });
+
+it.each(['/en/e2e-recovery', '/en/e2e-recovery/deep'])(
+    'leaves the recovery harness URL and app state untouched at %s',
+    async (path) => {
+        pathname = path;
+        params = new URLSearchParams(
+            'roomId=4821&name=Guest&password=secret&q=ballad&next=1&once=next1234',
+        );
+        await act(() => {
+            useWebSocketStore.setState({ roomSessionEpoch: 2 });
+            root.render(createElement(Probe));
+        });
+        expect(getUserDisplayName()).toBeNull();
+        expect(useRoomRejoinSecretStore.getState().resolvePassword()).toBeUndefined();
+        expect(useUrlCommandStore.getState().snapshot).toBeNull();
+        expect(search).not.toHaveBeenCalled();
+        expect(send).not.toHaveBeenCalled();
+        expect(router.replace).not.toHaveBeenCalled();
+    },
+);
+
+it('ignores remote preferences on the dedicated TV route without discarding the invite name', async () => {
+    pathname = '/en/tv';
+    params = new URLSearchParams('name=Guest&provider=tiktok&q=ballad&layoutMode=remote');
+    await act(() => root.render(createElement(Probe)));
+    expect(getUserDisplayName()).toBe('Guest');
+    expect(useAppSettingsStore.getState().videoProvider).toBe('youtube');
+    expect(useYouTubeStore.getState().layoutModeSource).not.toBe('url');
+    expect(search).not.toHaveBeenCalled();
+});
+
+it('applies search and provider preferences and switches from a URL-pinned layout back to auto', async () => {
+    useExperimentsConfigStore.setState({ status: 'ready', experimentsEnabled: true });
+    params = new URLSearchParams('provider=tiktok&q=ballad&layoutMode=remote');
+    await act(() => root.render(createElement(Probe)));
+    expect(useAppSettingsStore.getState().videoProvider).toBe('tiktok');
+    expect(useSearchStore.getState().searchQuery).toBe('ballad');
+    expect(search).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ query: 'ballad', isKaraoke: false }),
+    );
+    expect(useYouTubeStore.getState()).toMatchObject({
+        layoutMode: 'remote',
+        layoutModeSource: 'url',
+    });
+
+    params = new URLSearchParams('layoutMode=auto');
+    await act(() => root.render(createElement(Probe)));
+    expect(useYouTubeStore.getState().layoutModeSource).toBe('auto');
+    expect(search).toHaveBeenCalledTimes(1);
+});
+
+it('waits for the intended room and sends Next before playing a found video, skipping a missing queue item', async () => {
+    params = new URLSearchParams(
+        'roomId=5732&name=Guest&next=1&queue=missing&play=song&once=combo123',
+    );
+    await act(() => {
+        useWebSocketStore.setState({ roomSessionEpoch: 2 });
+        root.render(createElement(Probe));
+    });
+    expect(send).not.toHaveBeenCalled();
+    expect(search).not.toHaveBeenCalled();
+    expect(router.replace).not.toHaveBeenCalled();
+
+    await act(() => useYouTubeStore.setState({ room: normalizePersistedRoom({ id: '5732' }) }));
+    expect(send.mock.calls.flat()).toEqual([
+        { type: 'nextVideo' },
+        { type: 'playNow', video: song },
+    ]);
+    expect(router.replace).toHaveBeenLastCalledWith('/en');
+});
+
+it.each([
+    {
+        reason: 'expired link',
+        invalidate: () => vi.setSystemTime(new Date('2026-01-01T00:00:02Z')),
+    },
+    {
+        reason: 'changed participant',
+        invalidate: () => useYouTubeStore.setState({ participantId: 'different' }),
+    },
+    {
+        reason: 'closed socket',
+        invalidate: () => useWebSocketStore.setState({ connectionStatus: 'CLOSED' }),
+    },
+    {
+        reason: 'switched room',
+        invalidate: () =>
+            useYouTubeStore.setState({ room: normalizePersistedRoom({ id: '5732' }) }),
+    },
+])('does not send a hydrated queue item after $reason', async ({ invalidate }) => {
+    vi.setSystemTime(new Date('2026-01-01T00:00:00Z'));
+    const expires = Math.floor(Date.now() / 1000) + 1;
+    params = new URLSearchParams(`roomId=4821&name=Guest&queue=song&once=stale123&exp=${expires}`);
+    const pending = Promise.withResolvers<SearchPageResult>();
+    search.mockReturnValueOnce(pending.promise);
+    await act(() => {
+        useWebSocketStore.setState({ roomSessionEpoch: 2 });
+        root.render(createElement(Probe));
+    });
+    expect(search).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ query: song.id }));
+    await act(() => {
+        invalidate();
+        pending.resolve(page);
+    });
+    expect(send).not.toHaveBeenCalled();
+});
+
+it.each([ErrorCode.ROOM_NOT_FOUND, ErrorCode.ROOM_LOCKED])(
+    'strips actions on join failure %s but not on a pong',
+    async (code) => {
+        params = new URLSearchParams('roomId=4821&name=Guest&next=1&once=retry123');
+        await act(() => root.render(createElement(Probe)));
+        act(() => useWebSocketStore.setState({ lastMessage: { type: 'pong' } }));
+        expect(router.replace).not.toHaveBeenCalled();
+        act(() => useWebSocketStore.setState({ lastMessage: { type: 'errorWithCode', code } }));
+        expect(router.replace).toHaveBeenCalledExactlyOnceWith('/en?roomId=4821&name=Guest');
+        expect(send).not.toHaveBeenCalled();
+    },
+);
 
 it('scrubs invite secrets before joining, applies search preferences, and queues once across remounts', async () => {
     const invite = 'roomId=4821&name=Remote&joinToken=join1234';
