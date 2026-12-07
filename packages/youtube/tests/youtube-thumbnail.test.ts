@@ -12,6 +12,16 @@ import {
 } from '../src/youtube-thumbnail';
 
 describe('buildYouTubeThumbnails', () => {
+    it('keeps custom artwork without inventing dimensions or srcset descriptors', () => {
+        const art = { url: 'https://cdn.example/painting.jpg' };
+        const variants = [art, { url: '' }];
+        expect(buildYouTubeThumbnails('abc', variants)[0]).toEqual(art);
+        expect(getYouTubeThumbnailUrl(variants, 'large', 'abc')).toBe(art.url);
+        expect(getYouTubeThumbnailSrcSet(variants, 'abc')).not.toContain(art.url);
+        expect(getNextYouTubeThumbnailFallback(art.url, 'abc', 'list')).toBe(
+            'https://i.ytimg.com/vi/abc/mqdefault.jpg',
+        );
+    });
     it('merges youtubei hqdefault with canonical maxresdefault sizes', () => {
         const thumbnails = buildYouTubeThumbnails('o5NHDzGV5o4', [
             {

@@ -9,6 +9,16 @@ describe('resolvePreviewApiUrls', () => {
     const prodApi = 'https://vkara-api.giang.io.vn';
     const separateTiktok = 'https://vkara-tiktok-api.giang.io.vn';
 
+    it.each([[prodApi, '/tiktok'], ['invalid-url', separateTiktok], [undefined, separateTiktok]])(
+        'preserves the TikTok endpoint when %s and %s cannot be matched by host', (api, tiktok) => {
+            const target = { VERCEL_ENV: 'preview', VERCEL_GIT_PULL_REQUEST_ID: '8',
+                NEXT_PUBLIC_API_URL: api, NEXT_PUBLIC_TIKTOK_API_URL: tiktok };
+            applyPreviewApiUrlEnvOverrides(target);
+            expect(target.NEXT_PUBLIC_API_URL).toBe('https://pr-8-vkara-api.giang.io.vn');
+            expect(target.NEXT_PUBLIC_TIKTOK_API_URL).toBe(tiktok);
+        },
+    );
+
     it('returns Coolify preview URLs for Vercel preview + PR id', () => {
         expect(
             resolvePreviewApiUrls({

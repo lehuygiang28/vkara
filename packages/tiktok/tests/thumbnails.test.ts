@@ -5,7 +5,26 @@ import {
     normalizeTikTokThumbnails,
     pickTikTokThumbnailUrl,
 } from '../src/thumbnails';
-import { getVideoThumbnailUrl as resolveVideoThumbnailUrl } from '../src/thumbnails-resolver';
+import { getVideoThumbnailSrcSet, getVideoThumbnailUrl as resolveVideoThumbnailUrl } from '../src/thumbnails-resolver';
+
+it('prefers original art, then falls back to the largest measured CDN image', () => {
+    const base = 'https://p16.tiktokcdn.com/';
+    const variants = [
+        { url: base + 'large', width: 540, height: 960 },
+        { url: base + 'small', width: 100, height: 100 },
+        { url: base + 'unknown-b' }, { url: base + 'unknown-a' },
+    ];
+    expect(pickTikTokThumbnailUrl({ thumbnails: variants })).toBe(base + 'large');
+    expect(pickTikTokThumbnailUrl({ thumbnails: [...variants, { url: base + 'origin.image' }] })).toBe(base + 'origin.image');
+    expect(pickTikTokThumbnailUrl({ thumbnails: undefined })).toBe('');
+});
+
+it('only offers a YouTube srcset for videos without TikTok artwork or identity', () => {
+    const video = { id: 'clip', url: 'https://www.youtube.com/watch?v=clip', thumbnails: [] };
+    expect(getVideoThumbnailSrcSet({ video })).toContain('/vi/clip/mqdefault.jpg 320w');
+    expect(getVideoThumbnailSrcSet({ video: { ...video, url: 'https://www.tiktok.com/@a/video/123' } })).toBeUndefined();
+    expect(getVideoThumbnailSrcSet({ video: { ...video, thumbnails: [{ url: 'https://p16.tiktokcdn.com/a' }] } })).toBeUndefined();
+});
 
 describe('normalizeTikTokThumbnails', () => {
     it('keeps only TikTok CDN thumbnails', () => {

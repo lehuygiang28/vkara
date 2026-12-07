@@ -3,6 +3,17 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { isExpPast, parseUrlCommands } from '../src/parse';
 
 describe('parseUrlCommands', () => {
+    it('reports repeated unknown and reserved keys once and drops expired playback actions', () => {
+        const params = new URLSearchParams('launch=1&launch=2&x=a&x=b&play=abc&next=1&exp=1&once=abcdefgh&roomId=4821');
+        expect(parseUrlCommands(params)).toEqual({ document: { roomId: '4821' },
+            reservedKeys: ['launch'], unknownKeys: ['x'], droppedKeys: ['play', 'next', 'exp'] });
+    });
+
+    it('ignores absent record values and reports blank names and unguarded play commands', () => {
+        expect(parseUrlCommands({ roomId: undefined, name: ' ', play: 'abc' })).toMatchObject({
+            document: {}, droppedKeys: expect.arrayContaining(['name', 'play']),
+        });
+    });
     afterEach(() => {
         vi.useRealTimers();
     });
