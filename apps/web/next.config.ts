@@ -1,6 +1,9 @@
 import type { NextConfig } from 'next';
 import path from 'node:path';
 import { withSentryConfig } from '@sentry/nextjs';
+import { applyPreviewApiUrlEnvOverrides } from '@vkara/env/resolve-preview-api-urls';
+
+applyPreviewApiUrlEnvOverrides();
 
 const withBundleAnalyzer = require('@next/bundle-analyzer')({
     enabled: process.env.ANALYZE === 'true',
