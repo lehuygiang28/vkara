@@ -199,6 +199,13 @@ export const WebSocketProvider: React.FC<{ children: React.ReactNode }> = ({ chi
                 setRoomRef.current(null);
                 return;
             }
+            if (sessionEndPlan === 'remote-room-not-found-sync') {
+                if (activeRoomId) {
+                    abandonedRoomIdRef.current = activeRoomId;
+                }
+                lastSyncedEpoch.current = -1;
+                return;
+            }
 
             if (
                 lastMessage.type === 'errorWithCode' &&
@@ -220,10 +227,15 @@ export const WebSocketProvider: React.FC<{ children: React.ReactNode }> = ({ chi
                 return;
             }
 
+            const inviteRoomId = useUrlCommandStore.getState().snapshot?.document.roomId;
+            const suppressTvRecovery = Boolean(
+                inviteRoomId && isValidRoomId(inviteRoomId) && !activeRoomId,
+            );
             const rejoinErrorPlan = planTvRejoinErrorResponse(
                 lastMessage.type,
                 lastMessage.type === 'errorWithCode' ? lastMessage.code : undefined,
                 tvLayout,
+                suppressTvRecovery,
             );
             if (rejoinErrorPlan !== 'ignore') {
                 if (activeRoomId) {
@@ -305,7 +317,10 @@ export const WebSocketProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     const syncRoomSession = useCallback(() => {
         if (connectionStatus !== 'OPEN') return;
         if (lastSyncedEpoch.current === connectionEpoch) return;
-        if (recoveryInFlight.current) return;
+        if (recoveryInFlight.current && roomId) return;
+        if (recoveryInFlight.current && !roomId) {
+            recoveryInFlight.current = false;
+        }
         lastSyncedEpoch.current = connectionEpoch;
 
         if (
@@ -423,6 +438,13 @@ export const WebSocketProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             lastSyncedEpoch.current = -1;
         }
     }, [roomId]);
+
+    useEffect(() => {
+        if (connectionStatus === 'OPEN' || roomId) {
+            return;
+        }
+        recoveryInFlight.current = false;
+    }, [connectionStatus, roomId]);
 
     const enhancedWebSocketStore = useMemo<EnhancedWebSocketState>(
         () => ({

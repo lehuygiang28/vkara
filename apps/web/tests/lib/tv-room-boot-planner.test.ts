@@ -106,6 +106,12 @@ describe('tv-room boot planner', () => {
         ).toBe('recover');
     });
 
+    it('invite rejoin does not auto-recover TV on RESUME_DENIED', () => {
+        expect(
+            planTvRejoinErrorResponse('errorWithCode', ErrorCode.RESUME_DENIED, true, true),
+        ).toBe('tv-lobby');
+    });
+
     it('fatal rejoin errors send TV to lobby', () => {
         expect(
             planTvRejoinErrorResponse('errorWithCode', ErrorCode.INCORRECT_PASSWORD, true),
@@ -117,5 +123,8 @@ describe('tv-room boot planner', () => {
         expect(planTvInboundSessionEnd('roomClosed', true)).toBe('tv-lobby');
         expect(planTvInboundSessionEnd('roomNotFound', true)).toBe('tv-lobby');
         expect(planTvInboundSessionEnd('kicked', false)).toBe('remote-clear');
+        expect(planTvInboundSessionEnd('roomNotFound', false)).toBe(
+            'remote-room-not-found-sync',
+        );
     });
 });

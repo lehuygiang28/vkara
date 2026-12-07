@@ -21,8 +21,9 @@ export function shouldRecoverTvRoom(
     messageType: string,
     code: ErrorCode | undefined,
     isTvLayout: boolean,
+    suppressTvRecovery = false,
 ): boolean {
-    if (!isTvLayout || messageType !== 'errorWithCode') return false;
+    if (!isTvLayout || suppressTvRecovery || messageType !== 'errorWithCode') return false;
     return code === ErrorCode.REJOIN_ROOM_NOT_FOUND || code === ErrorCode.RESUME_DENIED;
 }
 
@@ -32,9 +33,10 @@ export function planTvRejoinErrorResponse(
     messageType: string,
     code: ErrorCode | undefined,
     isTvLayout: boolean,
+    suppressTvRecovery = false,
 ): TvRejoinErrorPlan {
     if (messageType !== 'errorWithCode' || code === undefined) return 'ignore';
-    if (shouldRecoverTvRoom(messageType, code, isTvLayout)) return 'recover';
+    if (shouldRecoverTvRoom(messageType, code, isTvLayout, suppressTvRecovery)) return 'recover';
     if (isFatalRejoinError(code) || code === ErrorCode.RESUME_DENIED) {
         if (isTvLayout) return 'tv-lobby';
         if (code === ErrorCode.RESUME_DENIED) return 'remote-clear-resume-denied';
@@ -42,7 +44,11 @@ export function planTvRejoinErrorResponse(
     return 'ignore';
 }
 
-export type TvInboundSessionEndPlan = 'tv-lobby' | 'remote-clear' | 'ignore';
+export type TvInboundSessionEndPlan =
+    | 'tv-lobby'
+    | 'remote-clear'
+    | 'remote-room-not-found-sync'
+    | 'ignore';
 
 export function planTvInboundSessionEnd(
     messageType: string,
@@ -51,8 +57,8 @@ export function planTvInboundSessionEnd(
     if (messageType === 'roomClosed' || messageType === 'kicked') {
         return isTvLayout ? 'tv-lobby' : 'remote-clear';
     }
-    if (messageType === 'roomNotFound' && isTvLayout) {
-        return 'tv-lobby';
+    if (messageType === 'roomNotFound') {
+        return isTvLayout ? 'tv-lobby' : 'remote-room-not-found-sync';
     }
     return 'ignore';
 }
