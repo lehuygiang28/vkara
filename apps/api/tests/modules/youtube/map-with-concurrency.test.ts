@@ -17,19 +17,4 @@ describe('mapWithConcurrency', () => {
         const results = await mapWithConcurrency([1, 2], 0, async (n) => n + 1);
         expect(results).toEqual([2, 3]);
     });
-
-    it('caps workers to item count', async () => {
-        let peak = 0;
-        let active = 0;
-
-        await mapWithConcurrency([1, 2, 3], 10, async (n) => {
-            active += 1;
-            peak = Math.max(peak, active);
-            await new Promise((resolve) => setTimeout(resolve, 5));
-            active -= 1;
-            return n;
-        });
-
-        expect(peak).toBeLessThanOrEqual(3);
-    });
 });

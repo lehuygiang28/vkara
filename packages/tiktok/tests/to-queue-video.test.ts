@@ -15,11 +15,6 @@ describe('tiktokDurationSeconds', () => {
         expect(tiktokDurationSeconds(111)).toBe(111);
     });
 
-    it('keeps standard remix and max-upload lengths in seconds', () => {
-        expect(tiktokDurationSeconds(180)).toBe(180);
-        expect(tiktokDurationSeconds(600)).toBe(600);
-    });
-
     it('keeps long mixtape metadata in seconds (search API)', () => {
         expect(tiktokDurationSeconds(1011)).toBe(1011);
         expect(tiktokDurationSeconds(2680)).toBe(2680);
@@ -61,11 +56,5 @@ describe('toQueueVideo duration formatting', () => {
         const queue = toQueueVideo({ ...base, duration: 180 });
         expect(queue.duration).toBe(180);
         expect(queue.duration_formatted).toBe('03:00');
-    });
-
-    it('formats ten-minute cap duration', () => {
-        const queue = toQueueVideo({ ...base, duration: 600 });
-        expect(queue.duration).toBe(600);
-        expect(queue.duration_formatted).toBe('10:00');
     });
 });

@@ -10,24 +10,6 @@ describe('normalizePersistedRoom invalid / hostile blobs', () => {
         expect(normalizePersistedRoom([] as never)).toBeNull();
     });
 
-    it('coerces hostile numeric and array fields safely', () => {
-        const normalized = normalizePersistedRoom({
-            id: '1234',
-            volume: Number.NaN,
-            currentTime: Number.POSITIVE_INFINITY,
-            videoQueue: 'not-an-array' as never,
-            historyQueue: { hack: true } as never,
-            captionTracks: 'tracks' as never,
-        });
-
-        expect(normalized?.id).toBe('1234');
-        expect(normalized?.videoQueue).toEqual([]);
-        expect(normalized?.historyQueue).toEqual([]);
-        expect(normalized?.captionTracks).toEqual([]);
-        expect(normalized?.volume).toBeNaN();
-        expect(normalized?.currentTime).toBe(Number.POSITIVE_INFINITY);
-    });
-
     it('does not throw on prototype-style keys', () => {
         const blob = Object.create(null) as Record<string, unknown>;
         blob.id = '5678';

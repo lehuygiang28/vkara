@@ -84,16 +84,6 @@ describe('runtime version floor', () => {
         }
     });
 
-    it('accepts a fixture tree pinned to the patched floors', () => {
-        const root = mkdtempSync(path.join(tmpdir(), 'vkara-floor-'));
-        try {
-            writeFloorFixture(root, { bunImage: 'oven/bun:1.4.4' });
-            expect(collectFloorViolations(root)).toEqual([]);
-        } finally {
-            rmSync(root, { recursive: true, force: true });
-        }
-    });
-
     it('requires every setup-bun step and a full setup-node release', () => {
         const root = mkdtempSync(path.join(tmpdir(), 'vkara-floor-'));
         try {

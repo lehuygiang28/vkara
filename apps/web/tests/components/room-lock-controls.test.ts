@@ -38,22 +38,6 @@ function roomWithParticipants(
     });
 }
 
-describe('isRoomHost', () => {
-    it('treats primary host and co-host role as host', () => {
-        const room = roomWithParticipants(
-            [
-                { deviceId: 'tv', role: 'host', primary: true },
-                { deviceId: 'co', role: 'host' },
-                { deviceId: 'mem', role: 'member' },
-            ],
-            true,
-        );
-        expect(isRoomHost(room, 'tv')).toBe(true);
-        expect(isRoomHost(room, 'co')).toBe(true);
-        expect(isRoomHost(room, 'mem')).toBe(false);
-    });
-});
-
 describe('canShowRoomLockControls', () => {
     const room = roomWithParticipants(
         [

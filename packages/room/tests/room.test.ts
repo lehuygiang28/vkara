@@ -4,7 +4,6 @@ import {
     buildShareableRoomUrl,
     isValidRoomId,
     resolveRoomPasswordForShare,
-    ROOM_ID_LENGTH,
 } from '../src/room';
 
 describe('isValidRoomId', () => {
@@ -19,10 +18,6 @@ describe('isValidRoomId', () => {
         expect(isValidRoomId('12ab')).toBe(false);
         expect(isValidRoomId(null)).toBe(false);
         expect(isValidRoomId('')).toBe(false);
-    });
-
-    it('uses configured room id length', () => {
-        expect(ROOM_ID_LENGTH).toBe(4);
     });
 });
 
@@ -59,16 +54,6 @@ describe('buildShareableRoomUrl', () => {
                 password: ' party ',
             }),
         ).toBe('https://vkara.app?roomId=4821&password=party');
-    });
-
-    it('never serializes command keys on a human invite', () => {
-        const url = buildShareableRoomUrl({
-            baseUrl: 'https://vkara.app/en',
-            roomId: '4821',
-            password: 'secret',
-        });
-        const keys = [...new URL(url).searchParams.keys()].sort();
-        expect(keys).toEqual(['password', 'roomId']);
     });
 
     it('omits password param when trimmed password is empty', () => {

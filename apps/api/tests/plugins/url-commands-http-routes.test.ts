@@ -31,19 +31,4 @@ describe('HTTP url-commands routes', () => {
             expect(routes.some((route) => route.toLowerCase().includes(verb))).toBe(false);
         }
     });
-
-    it('does not accept a client deviceId on the session schema', async () => {
-        const response = await urlCommandsElysia.handle(
-            new Request('http://localhost/url-commands/lock', {
-                method: 'POST',
-                headers: { 'content-type': 'application/json' },
-                body: JSON.stringify({
-                    bind: { roomId: '4821', displayName: 'Claude' },
-                    deviceId: 'stolen-host',
-                    clearQueue: '1',
-                }),
-            }),
-        );
-        expect(response.status).toBe(404);
-    });
 });

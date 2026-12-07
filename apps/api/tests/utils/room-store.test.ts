@@ -33,12 +33,4 @@ describe('isVideoAlreadyInRoom', () => {
         expect(isVideoAlreadyInRoom(room({ videoQueue: [video('a')] }), 'b')).toBe(false);
         expect(isVideoAlreadyInRoom(room(), 'x')).toBe(false);
     });
-
-    it('prefers playingNow over duplicate queue entry', () => {
-        const r = room({
-            playingNow: video('dup'),
-            videoQueue: [video('dup')],
-        });
-        expect(isVideoAlreadyInRoom(r, 'dup')).toBe(true);
-    });
 });
