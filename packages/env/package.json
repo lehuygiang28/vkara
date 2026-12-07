@@ -19,7 +19,8 @@
         "./web-public": "./src/web-public.ts",
         "./web-server": "./src/web-server.ts",
         "./flags": "./src/flags.ts",
-        "./experiments": "./src/experiments.ts"
+        "./experiments": "./src/experiments.ts",
+        "./resolve-preview-api-urls": "./src/resolve-preview-api-urls.ts"
     },
     "dependencies": {
         "@t3-oss/env-core": "^0.13.10",

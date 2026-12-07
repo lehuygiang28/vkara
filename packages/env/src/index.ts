@@ -10,3 +10,4 @@ export * from './server';
 export * from './tls';
 export * from './web-public';
 export * from './web-server';
+export * from './resolve-preview-api-urls';
