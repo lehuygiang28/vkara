@@ -68,7 +68,7 @@ describe('tv-room boot planner', () => {
         ).toBe('auto-create');
     });
 
-    it('stored resume key without active room recovers preferred id', () => {
+    it('stored resume key without active room recovers preferred id when credential missing', () => {
         expect(
             planTvBootRoomSession({
                 roomId: null,
@@ -79,6 +79,19 @@ describe('tv-room boot planner', () => {
                 roomSessionAlreadySynced: false,
             }),
         ).toEqual({ kind: 'recover-stored-room-id', roomId: '4321' });
+    });
+
+    it('stored resume key with valid credential rejoins instead of recovering', () => {
+        expect(
+            planTvBootRoomSession({
+                roomId: null,
+                isTvLayout: true,
+                tvSuppressAutoCreate: false,
+                hasResumeForRoom: (id) => id === '4321',
+                storedResumeRoomId: '4321',
+                roomSessionAlreadySynced: false,
+            }),
+        ).toEqual({ kind: 'rejoin', roomId: '4321' });
     });
 
     it('rejoin error planner recovers RESUME_DENIED on TV only', () => {

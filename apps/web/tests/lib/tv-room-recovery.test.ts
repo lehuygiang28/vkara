@@ -117,6 +117,13 @@ describe('tv-room-recovery', () => {
         expect(findPersistedRoomIdFromResumeStorage()).toBe('9012');
     });
 
+    it('findPersistedRoomIdFromResumeStorage prefers hinted id among multiple keys', () => {
+        localStorage.setItem('vkara-room-resume:1000', '{}');
+        localStorage.setItem('vkara-room-resume:2000', '{}');
+        expect(findPersistedRoomIdFromResumeStorage('1000')).toBe('1000');
+        expect(findPersistedRoomIdFromResumeStorage()).toBe('2000');
+    });
+
     it('clearTvRecoveryCredentials drops stored rejoin secret', () => {
         const secrets = useRoomRejoinSecretStore.getState();
         secrets.stashPendingPassword('pw');
@@ -126,14 +133,20 @@ describe('tv-room-recovery', () => {
         expect(secrets.resolvePassword('1111')).toBeUndefined();
     });
 
-    it('recoverTvRoom sends preferred id without password', () => {
+    it('recoverTvRoom sends preferred id with empty restore and no password', () => {
         const send = vi.fn();
         recoverTvRoom(send, null, { preferredRoomId: '2222' });
         expect(send).toHaveBeenCalledWith({
             type: 'createRoom',
             preferredRoomId: '2222',
+            restore: expect.objectContaining({
+                videoQueue: [],
+                playingNow: null,
+                isPlaying: false,
+            }),
             isTvClient: true,
         });
+        expect(send.mock.calls[0][0]).not.toHaveProperty('password');
     });
 
     it('plain recoverTvRoom create includes isTvClient', () => {

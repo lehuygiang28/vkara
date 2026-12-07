@@ -1,6 +1,7 @@
 import { ErrorCode, normalizePersistedRoom, type Room } from '@vkara/room';
 import type { ClientMessage, TvRoomRestoreState } from '@vkara/validators/ws/client-message';
 import type { WebSocketState } from '@/types/websocket.type';
+import { forgetRoomResume, readRoomResume } from '@/lib/room-resume';
 import { isFatalRejoinError } from '@/lib/room-session-lifecycle';
 import { useRoomRejoinSecretStore } from '@/store/roomRejoinSecretStore';
 
@@ -99,6 +100,9 @@ export function planTvBootRoomSession(input: {
 
     if (isTvLayout && !tvSuppressAutoCreate) {
         if (storedResumeRoomId) {
+            if (hasResumeForRoom(storedResumeRoomId)) {
+                return { kind: 'rejoin', roomId: storedResumeRoomId };
+            }
             return { kind: 'recover-stored-room-id', roomId: storedResumeRoomId };
         }
         return { kind: 'auto-create' };
@@ -107,22 +111,53 @@ export function planTvBootRoomSession(input: {
     return { kind: 'idle' };
 }
 
-export function findPersistedRoomIdFromResumeStorage(): string | undefined {
+export function findPersistedRoomIdFromResumeStorage(preferRoomId?: string): string | undefined {
+    const roomIds: string[] = [];
     try {
         for (let index = 0; index < window.localStorage.length; index += 1) {
             const key = window.localStorage.key(index);
             if (!key?.startsWith(RESUME_STORAGE_PREFIX)) continue;
             const roomId = key.slice(RESUME_STORAGE_PREFIX.length);
-            if (roomId) return roomId;
+            if (roomId) roomIds.push(roomId);
         }
     } catch {
         // Storage may be unavailable on a TV webview.
     }
-    return undefined;
+    if (roomIds.length === 0) return undefined;
+    if (preferRoomId && roomIds.includes(preferRoomId)) return preferRoomId;
+    roomIds.sort((left, right) => left.localeCompare(right, undefined, { numeric: true }));
+    return roomIds[roomIds.length - 1];
+}
+
+export function emptyTvRoomRestoreState(): TvRoomRestoreState {
+    return {
+        videoQueue: [],
+        playingNow: null,
+        isPlaying: false,
+        currentTime: 0,
+        volume: 100,
+        showQRInPlayer: true,
+        captionsEnabled: false,
+        captionsLanguage: 'en',
+        captionTracks: [],
+        captionTracksVideoId: null,
+        tiktokPhotoIndex: 0,
+        tiktokPhotoMaxIndex: 0,
+    };
 }
 
 export function clearTvRecoveryCredentials(roomId: string): void {
     useRoomRejoinSecretStore.getState().forgetPassword(roomId);
+    const resume = readRoomResume(roomId);
+    if (resume) {
+        forgetRoomResume(roomId, resume);
+        return;
+    }
+    try {
+        window.localStorage.removeItem(RESUME_STORAGE_PREFIX + roomId);
+    } catch {
+        // Storage may be disabled on a TV webview.
+    }
 }
 
 export function captureTvRoomSnapshot(room: Omit<Room, 'clients'> | null): TvRoomSnapshot | null {
@@ -178,6 +213,7 @@ export function recoverTvRoom(
         ensureConnectedAndSend({
             type: 'createRoom',
             preferredRoomId,
+            restore: emptyTvRoomRestoreState(),
             isTvClient: true,
         });
         return true;

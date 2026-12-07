@@ -328,7 +328,7 @@ export const WebSocketProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             isTvLayout,
             tvSuppressAutoCreate,
             hasResumeForRoom: (id) => Boolean(readRoomResume(id)),
-            storedResumeRoomId: findPersistedRoomIdFromResumeStorage(),
+            storedResumeRoomId: findPersistedRoomIdFromResumeStorage(roomId ?? undefined),
             roomSessionAlreadySynced: Boolean(roomId && roomSessionEpoch === connectionEpoch),
         });
 
