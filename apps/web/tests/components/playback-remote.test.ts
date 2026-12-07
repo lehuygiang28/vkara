@@ -182,6 +182,48 @@ it('disables idle transport and restores the previous nonzero volume after mutin
     ]);
 });
 
+it('disables transport in the bar before joining and switches from Pause to Play', async () => {
+    act(() => useYouTubeStore.setState({ room: null, volume: 0 }));
+    await render(h(PlayerControls));
+    for (const label of ['play', 'replay', 'next', 'captionsMenu']) {
+        expect(button(label).disabled).toBe(true);
+    }
+    expect(button('unmute')).toBeDefined();
+    await click(button('play'));
+    expect(send).not.toHaveBeenCalled();
+
+    setRoom({ isPlaying: true });
+    await click(button('pause'));
+    expect(button('play').disabled).toBe(false);
+    expect(send).toHaveBeenCalledExactlyOnceWith({ type: 'pause' });
+});
+
+it.each(['bar', 'panel'] as const)(
+    'uses TikTok sound and caption toggles in the %s',
+    async (variant) => {
+        const video = { ...song, url: 'https://www.tiktok.com/@artist/video/1234567890123456789' };
+        setRoom({ playingNow: video });
+        await render(h(PlayerControls, { variant }));
+        expect(document.querySelector('[aria-label="volume"]')).toBeNull();
+        expect(button('captionsMenu').getAttribute('aria-pressed')).toBe('false');
+        await click(button('captionsMenu'));
+        await click(button('tiktokSoundOn'));
+        expect(button('tiktokSoundOff').getAttribute('aria-pressed')).toBe('false');
+        await click(button('tiktokSoundOff'));
+
+        setRoom({
+            playingNow: { ...video, type: 'photo', url: video.url.replace('/video/', '/photo/') },
+        });
+        expect(button('captionsMenu').disabled).toBe(true);
+        await click(button('captionsMenu'));
+        expect(send.mock.calls.flat()).toEqual([
+            { type: 'setCaptionsEnabled', enabled: true },
+            { type: 'setVolume', volume: 0 },
+            { type: 'setVolume', volume: 100 },
+        ]);
+    },
+);
+
 it('never offers tracks from the previous song and distinguishes loading from no captions', async () => {
     setRoom({
         captionTracksVideoId: next.id,

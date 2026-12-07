@@ -55,6 +55,68 @@ describe('publishRelatedCandidate', () => {
         checkEmbeddableStatus.mockReset();
     });
 
+    it('never queries related videos with an already canceled request', async () => {
+        await publishRelatedCandidate('now', AbortSignal.abort());
+        expect(getRelatedVideos).not.toHaveBeenCalled();
+        expect(send).not.toHaveBeenCalled();
+    });
+
+    it('discards related results when the song changes before the request returns', async () => {
+        const parent = new AbortController();
+        getRelatedVideos.mockImplementation(async () => {
+            parent.abort();
+            return { items: [related] };
+        });
+        await publishRelatedCandidate('now', parent.signal);
+        expect(checkEmbeddableStatus).not.toHaveBeenCalled();
+        expect(send).not.toHaveBeenCalled();
+    });
+
+    it('does not check candidates when every related item is ineligible', async () => {
+        getRelatedVideos.mockResolvedValue({
+            items: [
+                { ...related, id: 'now' },
+                { ...related, id: 'live', isLive: true },
+                { ...related, id: 'tiktok', source: 'tiktok' },
+                { ...related, id: 'no-channel', channels: [] },
+            ],
+        });
+        await publishRelatedCandidate('now', new AbortController().signal);
+        expect(getRelatedVideos).toHaveBeenCalledTimes(1);
+        expect(checkEmbeddableStatus).not.toHaveBeenCalled();
+        expect(send).not.toHaveBeenCalled();
+    });
+
+    it('does not publish a candidate explicitly rejected by the embed service', async () => {
+        getRelatedVideos.mockResolvedValue({ items: [related] });
+        checkEmbeddableStatus.mockResolvedValue([{ videoId: 'related', canEmbed: false }]);
+        await publishRelatedCandidate('now', new AbortController().signal);
+        expect(checkEmbeddableStatus).toHaveBeenCalledExactlyOnceWith(
+            ['related'],
+            expect.any(AbortSignal),
+        );
+        expect(send).not.toHaveBeenCalled();
+    });
+
+    it('falls back to the first eligible result if the embed service is unavailable', async () => {
+        getRelatedVideos.mockResolvedValue({ items: [related, { ...related, id: 'second' }] });
+        checkEmbeddableStatus.mockRejectedValue(new Error('Unavailable'));
+        await publishRelatedCandidate('now', new AbortController().signal);
+        expect(send).toHaveBeenCalledExactlyOnceWith({
+            type: 'setAutoPlayCandidate',
+            forVideoId: 'now',
+            video: related,
+        });
+    });
+
+    it('retries a failed related-video request exactly once and never publishes on repeated failure', async () => {
+        getRelatedVideos.mockRejectedValue(new Error('Unavailable'));
+        await publishRelatedCandidate('now', new AbortController().signal);
+        expect(getRelatedVideos).toHaveBeenCalledTimes(2);
+        expect(checkEmbeddableStatus).not.toHaveBeenCalled();
+        expect(send).not.toHaveBeenCalled();
+    });
+
     it('retries the embed check after the attempt times out and does not publish the aborted attempt', async () => {
         getRelatedVideos.mockResolvedValue({ items: [related], continuation: null });
         checkEmbeddableStatus
