@@ -2,6 +2,7 @@ import { ErrorCode } from '@vkara/room';
 import { describe, expect, it } from 'vitest';
 
 import {
+    isTvLayoutMode,
     planTvBootRoomSession,
     planTvInboundSessionEnd,
     planTvRejoinErrorResponse,
@@ -137,5 +138,90 @@ describe('tv-room boot planner', () => {
         expect(planTvInboundSessionEnd('roomNotFound', false)).toBe(
             'remote-room-not-found-sync',
         );
+    });
+
+    describe('layoutMode both vs remote (isTvLayout = mode !== remote)', () => {
+        const bootBase = {
+            tvSuppressAutoCreate: false,
+            hasResumeForRoom: () => false,
+            storedResumeRoomId: undefined as string | undefined,
+            roomSessionAlreadySynced: false,
+        };
+
+        it('treats both and player like TV, not remote', () => {
+            expect(isTvLayoutMode('both')).toBe(true);
+            expect(isTvLayoutMode('player')).toBe(true);
+            expect(isTvLayoutMode('remote')).toBe(false);
+        });
+
+        it('both: persisted id without resume token recovers', () => {
+            expect(
+                planTvBootRoomSession({
+                    ...bootBase,
+                    roomId: '6208',
+                    isTvLayout: isTvLayoutMode('both'),
+                }),
+            ).toEqual({ kind: 'recover-missing-resume' });
+        });
+
+        it('both: RESUME_DENIED recovers', () => {
+            expect(
+                planTvRejoinErrorResponse(
+                    'errorWithCode',
+                    ErrorCode.RESUME_DENIED,
+                    isTvLayoutMode('both'),
+                ),
+            ).toBe('recover');
+        });
+
+        it('both: no remembered room auto-creates', () => {
+            expect(
+                planTvBootRoomSession({
+                    ...bootBase,
+                    roomId: null,
+                    isTvLayout: isTvLayoutMode('both'),
+                }).kind,
+            ).toBe('auto-create');
+        });
+
+        it('remote: persisted id without resume token clears (main parity)', () => {
+            expect(
+                planTvBootRoomSession({
+                    ...bootBase,
+                    roomId: '6208',
+                    isTvLayout: isTvLayoutMode('remote'),
+                }).kind,
+            ).toBe('remote-clear-missing-resume');
+        });
+
+        it('remote: RESUME_DENIED clears room session (main parity)', () => {
+            expect(
+                planTvRejoinErrorResponse(
+                    'errorWithCode',
+                    ErrorCode.RESUME_DENIED,
+                    isTvLayoutMode('remote'),
+                ),
+            ).toBe('remote-clear-resume-denied');
+        });
+
+        it('remote: no remembered room stays idle', () => {
+            expect(
+                planTvBootRoomSession({
+                    ...bootBase,
+                    roomId: null,
+                    isTvLayout: isTvLayoutMode('remote'),
+                }).kind,
+            ).toBe('idle');
+        });
+
+        it('remote: RESUME_DENIED on fatal rejoin uses sync plan, not TV lobby', () => {
+            expect(
+                planTvRejoinErrorResponse(
+                    'errorWithCode',
+                    ErrorCode.REJOIN_ROOM_NOT_FOUND,
+                    isTvLayoutMode('remote'),
+                ),
+            ).toBe('remote-sync-session');
+        });
     });
 });
