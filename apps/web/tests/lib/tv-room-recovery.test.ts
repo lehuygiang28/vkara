@@ -1,11 +1,14 @@
 import { ErrorCode } from '@vkara/room';
 import { createTestPersistedRoom } from '@vkara/room/test-fixtures';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
     buildTvRecoveryCreateRoomMessage,
     captureTvRoomSnapshot,
+    clearTvRecoveryCredentials,
+    findPersistedRoomIdFromResumeStorage,
     isTvLayoutMode,
+    recoverTvRoom,
     shouldRecoverTvRoom,
 } from '@/lib/tv-room-recovery';
 import { useRoomRejoinSecretStore } from '@/store/roomRejoinSecretStore';
@@ -77,13 +80,15 @@ describe('tv-room-recovery', () => {
         expect(snapshot?.restore.videoQueue).toHaveLength(1);
         expect(snapshot?.restore.autoPlayNext).toBe(true);
         expect(buildTvRecoveryCreateRoomMessage(snapshot!).preferredRoomId).toBe('5678');
-        expect(buildTvRecoveryCreateRoomMessage(snapshot!).password).toBe('secret');
+        expect(buildTvRecoveryCreateRoomMessage(snapshot!)).not.toHaveProperty('password');
     });
 
-    it('shouldRecoverTvRoom only for TV layout', () => {
+    it('shouldRecoverTvRoom for REJOIN_ROOM_NOT_FOUND and RESUME_DENIED on TV only', () => {
         expect(shouldRecoverTvRoom('errorWithCode', ErrorCode.REJOIN_ROOM_NOT_FOUND, true)).toBe(
             true,
         );
+        expect(shouldRecoverTvRoom('errorWithCode', ErrorCode.RESUME_DENIED, true)).toBe(true);
+        expect(shouldRecoverTvRoom('errorWithCode', ErrorCode.RESUME_DENIED, false)).toBe(false);
         expect(shouldRecoverTvRoom('errorWithCode', ErrorCode.REJOIN_ROOM_NOT_FOUND, false)).toBe(
             false,
         );
@@ -105,5 +110,35 @@ describe('tv-room-recovery', () => {
     it('isTvLayoutMode treats non-remote as TV', () => {
         expect(isTvLayoutMode('player')).toBe(true);
         expect(isTvLayoutMode('remote')).toBe(false);
+    });
+
+    it('findPersistedRoomIdFromResumeStorage reads resume key suffix', () => {
+        localStorage.setItem('vkara-room-resume:9012', '{"token":"x"}');
+        expect(findPersistedRoomIdFromResumeStorage()).toBe('9012');
+    });
+
+    it('clearTvRecoveryCredentials drops stored rejoin secret', () => {
+        const secrets = useRoomRejoinSecretStore.getState();
+        secrets.stashPendingPassword('pw');
+        secrets.commitPassword('1111');
+        expect(secrets.resolvePassword('1111')).toBe('pw');
+        clearTvRecoveryCredentials('1111');
+        expect(secrets.resolvePassword('1111')).toBeUndefined();
+    });
+
+    it('recoverTvRoom sends preferred id without password', () => {
+        const send = vi.fn();
+        recoverTvRoom(send, null, { preferredRoomId: '2222' });
+        expect(send).toHaveBeenCalledWith({
+            type: 'createRoom',
+            preferredRoomId: '2222',
+            isTvClient: true,
+        });
+    });
+
+    it('plain recoverTvRoom create includes isTvClient', () => {
+        const send = vi.fn();
+        recoverTvRoom(send, null);
+        expect(send).toHaveBeenCalledWith({ type: 'createRoom', isTvClient: true });
     });
 });

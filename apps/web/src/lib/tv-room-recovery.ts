@@ -1,7 +1,10 @@
 import { ErrorCode, normalizePersistedRoom, type Room } from '@vkara/room';
 import type { ClientMessage, TvRoomRestoreState } from '@vkara/validators/ws/client-message';
 import type { WebSocketState } from '@/types/websocket.type';
+import { isFatalRejoinError } from '@/lib/room-session-lifecycle';
 import { useRoomRejoinSecretStore } from '@/store/roomRejoinSecretStore';
+
+const RESUME_STORAGE_PREFIX = 'vkara-room-resume:';
 
 export type TvRoomSnapshot = {
     previousRoomId: string;
@@ -18,8 +21,108 @@ export function shouldRecoverTvRoom(
     code: ErrorCode | undefined,
     isTvLayout: boolean,
 ): boolean {
-    if (!isTvLayout) return false;
-    return messageType === 'errorWithCode' && code === ErrorCode.REJOIN_ROOM_NOT_FOUND;
+    if (!isTvLayout || messageType !== 'errorWithCode') return false;
+    return code === ErrorCode.REJOIN_ROOM_NOT_FOUND || code === ErrorCode.RESUME_DENIED;
+}
+
+export type TvRejoinErrorPlan = 'recover' | 'tv-lobby' | 'remote-clear-resume-denied' | 'ignore';
+
+export function planTvRejoinErrorResponse(
+    messageType: string,
+    code: ErrorCode | undefined,
+    isTvLayout: boolean,
+): TvRejoinErrorPlan {
+    if (messageType !== 'errorWithCode' || code === undefined) return 'ignore';
+    if (shouldRecoverTvRoom(messageType, code, isTvLayout)) return 'recover';
+    if (isFatalRejoinError(code) || code === ErrorCode.RESUME_DENIED) {
+        if (isTvLayout) return 'tv-lobby';
+        if (code === ErrorCode.RESUME_DENIED) return 'remote-clear-resume-denied';
+    }
+    return 'ignore';
+}
+
+export type TvInboundSessionEndPlan = 'tv-lobby' | 'remote-clear' | 'ignore';
+
+export function planTvInboundSessionEnd(
+    messageType: string,
+    isTvLayout: boolean,
+): TvInboundSessionEndPlan {
+    if (messageType === 'roomClosed' || messageType === 'kicked') {
+        return isTvLayout ? 'tv-lobby' : 'remote-clear';
+    }
+    if (messageType === 'roomNotFound' && isTvLayout) {
+        return 'tv-lobby';
+    }
+    return 'ignore';
+}
+
+export function shouldDeferTvBootForInvite(
+    hasInviteInUrl: boolean,
+    roomIdParam: string | undefined,
+    activeRoomId: string | null | undefined,
+): boolean {
+    return Boolean(hasInviteInUrl && roomIdParam && !activeRoomId);
+}
+
+export type TvBootRoomPlan =
+    | { kind: 'skip-session-synced' }
+    | { kind: 'rejoin'; roomId: string }
+    | { kind: 'recover-missing-resume' }
+    | { kind: 'recover-stored-room-id'; roomId: string }
+    | { kind: 'auto-create' }
+    | { kind: 'remote-clear-missing-resume' }
+    | { kind: 'idle' };
+
+export function planTvBootRoomSession(input: {
+    roomId: string | null | undefined;
+    isTvLayout: boolean;
+    tvSuppressAutoCreate: boolean;
+    hasResumeForRoom: (roomId: string) => boolean;
+    storedResumeRoomId: string | undefined;
+    roomSessionAlreadySynced: boolean;
+}): TvBootRoomPlan {
+    const {
+        roomId,
+        isTvLayout,
+        tvSuppressAutoCreate,
+        hasResumeForRoom,
+        storedResumeRoomId,
+        roomSessionAlreadySynced,
+    } = input;
+
+    if (roomId) {
+        if (roomSessionAlreadySynced) return { kind: 'skip-session-synced' };
+        if (hasResumeForRoom(roomId)) return { kind: 'rejoin', roomId };
+        if (isTvLayout) return { kind: 'recover-missing-resume' };
+        return { kind: 'remote-clear-missing-resume' };
+    }
+
+    if (isTvLayout && !tvSuppressAutoCreate) {
+        if (storedResumeRoomId) {
+            return { kind: 'recover-stored-room-id', roomId: storedResumeRoomId };
+        }
+        return { kind: 'auto-create' };
+    }
+
+    return { kind: 'idle' };
+}
+
+export function findPersistedRoomIdFromResumeStorage(): string | undefined {
+    try {
+        for (let index = 0; index < window.localStorage.length; index += 1) {
+            const key = window.localStorage.key(index);
+            if (!key?.startsWith(RESUME_STORAGE_PREFIX)) continue;
+            const roomId = key.slice(RESUME_STORAGE_PREFIX.length);
+            if (roomId) return roomId;
+        }
+    } catch {
+        // Storage may be unavailable on a TV webview.
+    }
+    return undefined;
+}
+
+export function clearTvRecoveryCredentials(roomId: string): void {
+    useRoomRejoinSecretStore.getState().forgetPassword(roomId);
 }
 
 export function captureTvRoomSnapshot(room: Omit<Room, 'clients'> | null): TvRoomSnapshot | null {
@@ -54,7 +157,6 @@ export function buildTvRecoveryCreateRoomMessage(
 ): Omit<Extract<ClientMessage, { type: 'createRoom' }>, 'id' | 'timestamp' | 'requiresAck'> {
     return {
         type: 'createRoom',
-        password: snapshot.password,
         preferredRoomId: snapshot.previousRoomId,
         restore: snapshot.restore,
         isTvClient: true,
@@ -64,12 +166,23 @@ export function buildTvRecoveryCreateRoomMessage(
 export function recoverTvRoom(
     ensureConnectedAndSend: WebSocketState['sendMessage'],
     snapshot: TvRoomSnapshot | null,
+    options?: { preferredRoomId?: string },
 ): boolean {
-    if (!snapshot) {
-        ensureConnectedAndSend({ type: 'createRoom' });
+    if (snapshot) {
+        ensureConnectedAndSend(buildTvRecoveryCreateRoomMessage(snapshot));
         return true;
     }
 
-    ensureConnectedAndSend(buildTvRecoveryCreateRoomMessage(snapshot));
+    const preferredRoomId = options?.preferredRoomId;
+    if (preferredRoomId) {
+        ensureConnectedAndSend({
+            type: 'createRoom',
+            preferredRoomId,
+            isTvClient: true,
+        });
+        return true;
+    }
+
+    ensureConnectedAndSend({ type: 'createRoom', isTvClient: true });
     return true;
 }
