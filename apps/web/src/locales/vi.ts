@@ -205,7 +205,7 @@ export default {
     'roomSettings.roomLocked': 'Đang khóa',
     'roomSettings.roomUnlocked': 'Đang mở',
     'roomSettings.lockHint':
-        'Khi khóa, thiết bị mới không vào được. Thiết bị đã từng vào phòng vẫn reconnect bình thường. Ai đang trong phòng cũng có thể mở khóa.',
+        'Khi khóa, thiết bị mới không vào được. Thiết bị đã từng vào phòng vẫn reconnect bình thường. Chỉ host (kể cả đồng host) mới khóa hoặc mở khóa được.',
     'roomSettings.participants': 'Trong phòng',
     'roomSettings.participantsEmpty': 'Chưa có ai khác',
     'roomSettings.participantsCount': '{count} thiết bị · {online} online',

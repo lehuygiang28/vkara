@@ -8,11 +8,26 @@ import { useI18n, useScopedI18n } from '@/locales/client';
 import { SettingsRow } from '@/components/settings/settings-row';
 import { Switch } from '@/components/ui/switch';
 import { toastSessionNotReady } from '@/lib/session-toast';
+import type { Room } from '@vkara/room';
 
 /**
  * Compact lock toggle as a settings row.
- * Host can lock; any member in the room can unlock.
+ * Only participants with host role (primary or co-host) can lock or unlock.
  */
+export function isRoomHost(
+    room: Pick<Room, 'hostDeviceId' | 'participants'> | null | undefined,
+    myDeviceId: string | null | undefined,
+): boolean {
+    if (!room || !myDeviceId) return false;
+    const me = room.participants?.[myDeviceId];
+    return me?.role === 'host' || room.hostDeviceId === myDeviceId;
+}
+
+/** Matches server `requireHost` for lockRoom / unlockRoom. */
+export function canShowRoomLockControls(isInRoom: boolean, isHost: boolean): boolean {
+    return isInRoom && isHost;
+}
+
 export function RoomLockControls() {
     const t = useI18n();
     const tRoom = useScopedI18n('roomSettings');
@@ -20,15 +35,11 @@ export function RoomLockControls() {
     const { ensureConnectedAndSend } = useWebSocket();
     const myDeviceId = useYouTubeStore((s) => s.participantId);
 
-    const isHost = useMemo(() => {
-        if (!room || !myDeviceId) return false;
-        const me = room.participants?.[myDeviceId];
-        return me?.role === 'host' || room.hostDeviceId === myDeviceId;
-    }, [room, myDeviceId]);
+    const isHost = useMemo(() => isRoomHost(room, myDeviceId), [room, myDeviceId]);
 
     const isInRoom = Boolean(room?.id && myDeviceId && room.participants?.[myDeviceId]);
     const locked = Boolean(room?.locked);
-    const canToggle = isInRoom && (locked || isHost);
+    const canToggle = canShowRoomLockControls(isInRoom, isHost);
 
     const onCheckedChange = useCallback(
         (next: boolean) => {
@@ -39,12 +50,8 @@ export function RoomLockControls() {
                 });
                 return;
             }
-            if (next) {
-                if (!isHost) return;
-                ensureConnectedAndSend({ type: 'lockRoom' });
-                return;
-            }
-            ensureConnectedAndSend({ type: 'unlockRoom' });
+            if (!isHost) return;
+            ensureConnectedAndSend(next ? { type: 'lockRoom' } : { type: 'unlockRoom' });
         },
         [room?.id, isHost, ensureConnectedAndSend, t],
     );
