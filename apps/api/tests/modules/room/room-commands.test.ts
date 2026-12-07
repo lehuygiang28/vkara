@@ -83,6 +83,21 @@ describe('addVideoToRoom', () => {
         );
     });
 
+    it.each([
+        ['', ErrorCode.INVALID_MESSAGE],
+        ['queued', ErrorCode.ALREADY_IN_QUEUE],
+        ['blocked', ErrorCode.VIDEO_NOT_EMBEDDABLE],
+    ])('rejects video "%s" without changing the room', async (id, code) => {
+        roomState.current.playingNow = video('now');
+        roomState.current.videoQueue = [video('queued')];
+        if (id === 'blocked') vi.mocked(checkEmbeddable).mockResolvedValueOnce(false);
+        const before = structuredClone(roomState.current);
+
+        await expect(addVideoToRoom('4821', video(id))).rejects.toMatchObject({ code });
+        expect(roomState.current).toEqual(before);
+        expect(publishToRoom).not.toHaveBeenCalled();
+    });
+
     it('appends when something is already playing', async () => {
         roomState.current.playingNow = video('now');
         await addVideoToRoom('4821', video('next'));
@@ -94,6 +109,34 @@ describe('playVideoNowInRoom', () => {
     beforeEach(() => {
         roomState.current = createTestRoom({ id: '4821' });
         publishToRoom.mockClear();
+    });
+
+    it('restarts a paused song without consuming the queue or archiving it', async () => {
+        roomState.current.playingNow = video('now');
+        roomState.current.currentTime = 74;
+        roomState.current.isPlaying = false;
+        roomState.current.videoQueue = [video('later')];
+
+        const room = await playVideoNowInRoom('4821', video('now'));
+
+        expect(room).toMatchObject({
+            playingNow: { id: 'now' }, isPlaying: true, currentTime: 0,
+            historyQueue: [], videoQueue: [video('later')],
+        });
+        expect(publishToRoom).toHaveBeenCalledWith('4821', { type: 'replay' });
+    });
+
+    it('moves the selected song out of queue and history and archives the old song once', async () => {
+        roomState.current.playingNow = video('now');
+        roomState.current.historyQueue = ['older', 'jump', 'now'].map(video);
+        roomState.current.videoQueue = ['first', 'jump', 'last'].map(video);
+
+        const room = await playVideoNowInRoom('4821', video('jump'));
+
+        expect(room.playingNow?.id).toBe('jump');
+        expect(room.historyQueue.map((v) => v.id)).toEqual(['now', 'older']);
+        expect(room.videoQueue.map((v) => v.id)).toEqual(['first', 'last']);
+        expect(publishToRoom).not.toHaveBeenCalledWith('4821', { type: 'replay' });
     });
 
     it('starts the requested video and publishes roomUpdate', async () => {
@@ -111,6 +154,32 @@ describe('nextVideoInRoom', () => {
     beforeEach(() => {
         roomState.current = createTestRoom({ id: '4821' });
         publishToRoom.mockClear();
+    });
+
+    it('overlapping skips consume one song and notify listeners once', async () => {
+        roomState.current.playingNow = video('now');
+        roomState.current.videoQueue = ['first', 'second'].map(video);
+
+        const results = await Promise.all([nextVideoInRoom('4821'), nextVideoInRoom('4821')]);
+
+        for (const room of results) {
+            expect(room).toMatchObject({
+                playingNow: { id: 'first' }, videoQueue: [video('second')],
+                historyQueue: [video('now')],
+            });
+        }
+        expect(publishToRoom).toHaveBeenCalledTimes(1);
+    });
+
+    it('can advance past a failed song without adding it to history', async () => {
+        roomState.current.playingNow = video('failed');
+        roomState.current.historyQueue = [video('older')];
+        roomState.current.videoQueue = [video('next')];
+
+        const room = await nextVideoInRoom('4821', { archiveCurrent: false });
+
+        expect(room?.playingNow?.id).toBe('next');
+        expect(room?.historyQueue).toEqual([video('older')]);
     });
 
     it('plays the autoplay candidate when the queue is empty and clears it', async () => {
@@ -222,6 +291,15 @@ describe('setAutoPlayCandidateInRoom', () => {
         });
         publishToRoom.mockClear();
         vi.mocked(checkEmbeddable).mockResolvedValue(true);
+    });
+
+    it('ignores a late suggestion for the previous song without replacing the current candidate', async () => {
+        const candidate = { forVideoId: 'now', video: video('keep') };
+        roomState.current.autoPlayCandidate = candidate;
+
+        expect(await setAutoPlayCandidateInRoom('4821', video('late'), 'old')).toBeNull();
+        expect(roomState.current.autoPlayCandidate).toEqual(candidate);
+        expect(publishToRoom).not.toHaveBeenCalled();
     });
 
     it('stores an embeddable related video', async () => {

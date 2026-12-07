@@ -17,4 +17,18 @@ describe('mapWithConcurrency', () => {
         const results = await mapWithConcurrency([1, 2], 0, async (n) => n + 1);
         expect(results).toEqual([2, 3]);
     });
+
+    it('never exceeds the requested concurrency while processing the full batch', async () => {
+        let active = 0;
+        let peak = 0;
+        const results = await mapWithConcurrency([1, 2, 3, 4, 5], 2, async (item) => {
+            active++;
+            peak = Math.max(peak, active);
+            await Promise.resolve();
+            active--;
+            return item;
+        });
+        expect(peak).toBeLessThanOrEqual(2);
+        expect(results).toEqual([1, 2, 3, 4, 5]);
+    });
 });
