@@ -16,6 +16,7 @@ import { setUserDisplayName } from '@/lib/device-label';
 import { useUrlCommandStore } from '@/store/urlCommandStore';
 import {
     captureTvRoomSnapshot,
+    clearTvBootCredentialsAfterExplicitLeave,
     clearTvRecoveryCredentials,
     findPersistedRoomIdFromResumeStorage,
     planTvBootRoomSession,
@@ -193,6 +194,19 @@ export const WebSocketProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
             const tvLayout = isTvLayoutRef.current;
             const activeRoomId = roomIdRef.current;
+
+            if (lastMessage.type === 'leftRoom') {
+                const leftRoomId =
+                    lastMessage.roomId ??
+                    activeRoomId ??
+                    pendingRejoinRoomIdRef.current ??
+                    undefined;
+                if (leftRoomId) {
+                    clearTvBootCredentialsAfterExplicitLeave(leftRoomId);
+                }
+                pendingRejoinRoomIdRef.current = null;
+                return;
+            }
 
             const sessionEndPlan = planTvInboundSessionEnd(lastMessage.type, tvLayout);
             if (sessionEndPlan === 'tv-lobby') {

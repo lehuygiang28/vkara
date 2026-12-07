@@ -188,6 +188,11 @@ export function clearTvRecoveryCredentials(roomId: string): void {
     }
 }
 
+/** Drop resume + rejoin secrets after an explicit leave so reload does not rejoin. */
+export function clearTvBootCredentialsAfterExplicitLeave(roomId: string): void {
+    clearTvRecoveryCredentials(roomId);
+}
+
 export function captureTvRoomSnapshot(room: Omit<Room, 'clients'> | null): TvRoomSnapshot | null {
     const normalized = normalizePersistedRoom(room);
     if (!normalized) return null;

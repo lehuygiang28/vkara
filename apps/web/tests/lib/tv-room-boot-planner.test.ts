@@ -140,6 +140,20 @@ describe('tv-room boot planner', () => {
         );
     });
 
+    it('kick and roomClosed reload paths still auto-create once resume storage is cleared', () => {
+        const bootAfterSessionEnd = (storedResumeRoomId: string | undefined) =>
+            planTvBootRoomSession({
+                roomId: null,
+                isTvLayout: true,
+                tvSuppressAutoCreate: false,
+                hasResumeForRoom: () => false,
+                storedResumeRoomId,
+                roomSessionAlreadySynced: false,
+            }).kind;
+
+        expect(bootAfterSessionEnd(undefined)).toBe('auto-create');
+    });
+
     describe('layoutMode both vs remote (isTvLayout = mode !== remote)', () => {
         const bootBase = {
             tvSuppressAutoCreate: false,

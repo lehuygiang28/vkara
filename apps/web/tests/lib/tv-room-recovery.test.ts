@@ -3,8 +3,10 @@ import { createTestPersistedRoom } from '@vkara/room/test-fixtures';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
+    planTvBootRoomSession,
     buildTvRecoveryCreateRoomMessage,
     captureTvRoomSnapshot,
+    clearTvBootCredentialsAfterExplicitLeave,
     clearTvRecoveryCredentials,
     findPersistedRoomIdFromResumeStorage,
     isTvLayoutMode,
@@ -160,6 +162,48 @@ describe('tv-room-recovery', () => {
         expect(resolveTvRecoveryPreferredRoomId(null, '6208')).toBe('6208');
         expect(resolveTvRecoveryPreferredRoomId(undefined, '6208')).toBe('6208');
         expect(resolveTvRecoveryPreferredRoomId('1111', '6208')).toBe('1111');
+    });
+
+    it('explicit leave clears resume so reload boot auto-creates instead of rejoin', () => {
+        const resume = {
+            participantId: '11111111-2222-4333-8444-555555555555',
+            token: `${'a'.repeat(42)}A`,
+            owner: true,
+        };
+        localStorage.setItem('vkara-room-resume:6208', JSON.stringify(resume));
+        clearTvBootCredentialsAfterExplicitLeave('6208');
+        expect(localStorage.getItem('vkara-room-resume:6208')).toBeNull();
+        expect(
+            planTvBootRoomSession({
+                roomId: null,
+                isTvLayout: true,
+                tvSuppressAutoCreate: false,
+                hasResumeForRoom: () => false,
+                storedResumeRoomId: findPersistedRoomIdFromResumeStorage(),
+                roomSessionAlreadySynced: false,
+            }).kind,
+        ).toBe('auto-create');
+    });
+
+    it('orphan resume key without leave still recovers preferred id', () => {
+        localStorage.setItem(
+            'vkara-room-resume:6208',
+            JSON.stringify({
+                participantId: '11111111-2222-4333-8444-555555555555',
+                token: `${'a'.repeat(42)}A`,
+                owner: true,
+            }),
+        );
+        expect(
+            planTvBootRoomSession({
+                roomId: null,
+                isTvLayout: true,
+                tvSuppressAutoCreate: false,
+                hasResumeForRoom: (id) => id === '6208',
+                storedResumeRoomId: findPersistedRoomIdFromResumeStorage(),
+                roomSessionAlreadySynced: false,
+            }),
+        ).toEqual({ kind: 'rejoin', roomId: '6208' });
     });
 
     it('orphan resume rejoin denial keeps preferred id on recovery create', () => {
