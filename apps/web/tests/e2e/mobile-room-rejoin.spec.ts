@@ -24,8 +24,8 @@ type HostGuestFixture = {
     dispose: () => Promise<void>;
 };
 
-function seedTvHostLayout(page: Page): Promise<void> {
-    return page.addInitScript(() => {
+async function seedTvHostLayout(page: Page): Promise<void> {
+    await page.addInitScript(() => {
         window.localStorage.setItem(
             'youtube-storage',
             JSON.stringify({
@@ -40,8 +40,8 @@ function seedTvHostLayout(page: Page): Promise<void> {
     });
 }
 
-function seedRemoteLayout(page: Page): Promise<void> {
-    return page.addInitScript(() => {
+async function seedRemoteLayout(page: Page): Promise<void> {
+    await page.addInitScript(() => {
         window.localStorage.setItem(
             'youtube-storage',
             JSON.stringify({
