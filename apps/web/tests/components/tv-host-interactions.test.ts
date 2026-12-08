@@ -335,6 +335,33 @@ it('lets a guest inspect participants, select a language, and leave without host
     expect(settingsOpen()).toBe(false);
 });
 
+it('lets a guest unlock a locked room and dismisses an open QR dropdown on Up', async () => {
+    const initialRoom = useYouTubeStore.getState().room;
+    if (!initialRoom) throw new Error('Expected a room');
+    useYouTubeStore.setState({ participantId: guest.deviceId, room: { ...initialRoom, locked: true } });
+    await mount();
+    act(() => qrButton()?.click());
+    await settle();
+
+    const scroll = container.querySelector<HTMLElement>('.tv-settings-scroll');
+    if (!scroll) throw new Error('Expected settings scroll container');
+    const scrollTo = vi.spyOn(scroll, 'scrollTo');
+    scroll.scrollTop = 40;
+    await remote(38, keys.settingsQrToggle);
+    expect(scrollTo).toHaveBeenCalledWith({ top: 0, behavior: 'smooth' });
+    expect(getCurrentFocusKey()).toBe(keys.settingsQrToggle);
+
+    await remote(13, keys.settingsQrToggle);
+    expect(container.querySelector('[role=listbox]')).not.toBeNull();
+    await remote(38, keys.settingsQrToggle);
+    expect(container.querySelector('[role=listbox]')).toBeNull();
+    expect(getCurrentFocusKey()).toBe(keys.settingsQrToggle);
+    expect(container.textContent).not.toContain('closeRoom');
+
+    await remote(13, keys.settingsLock);
+    expect(send).toHaveBeenCalledExactlyOnceWith({ type: 'unlockRoom' });
+});
+
 it('drives playback and the queue with the remote, then auto-hides the player controls', async () => {
     await mount();
     const player = connectPlayer();
@@ -377,6 +404,30 @@ it('drives playback and the queue with the remote, then auto-hides the player co
     expect(controlsHidden()).toBe(false);
     await remote(10009);
     expect(controlsHidden()).toBe(true);
+});
+
+it('shows a duration fallback for queued videos, but omits duration and views for live streams', async () => {
+    const initialRoom = useYouTubeStore.getState().room;
+    if (!initialRoom) throw new Error('Expected a room');
+    const live = { ...current, id: 'live', title: 'Live karaoke', isLive: true, views: 999 };
+    const unknown = { ...next, id: 'unknown', title: 'Unknown length', duration: 0, duration_formatted: '' };
+    useYouTubeStore.setState({ room: { ...initialRoom, videoQueue: [
+        { ...next, duration: 65, duration_formatted: '', views: 321 }, live, unknown,
+    ] } });
+    await mount();
+    await remote(38);
+    await remote(40);
+
+    const cardText = (id: string) => container.querySelector(`[data-tv-queue-item="${id}"]`)?.textContent;
+    expect(cardText(next.id)).toContain('1:05');
+    expect(cardText(next.id)).toContain('321 views');
+    expect(cardText(live.id)).toContain(live.title);
+    expect(cardText(live.id)).not.toMatch(/1:40|999 views/);
+    expect(cardText(unknown.id)).toContain(unknown.title);
+    expect(cardText(unknown.id)).not.toContain('0:00');
+    await remote(38, keys.queueItem(next.id));
+    expect(getCurrentFocusKey()).toBe(keys.ctrlPlayPause);
+    expect(send).not.toHaveBeenCalled();
 });
 
 it.each(['back', 'replay', 'play next', 'countdown'])(
@@ -716,4 +767,18 @@ it('focuses Create in the dedicated lobby after leaving a room with settings ope
         isTvClient: true,
         password: undefined,
     });
+});
+
+it('returns focus to Participants when moving up from an empty TV roster', async () => {
+    await mount();
+    act(() => qrButton()?.click());
+    await settle();
+    roomUpdate({ participants: {} });
+    await remote(13, keys.settingsParticipants);
+    expect(container.querySelector('[role=region][aria-label=participants]')?.textContent).toContain('participantsEmpty');
+    expect(getCurrentFocusKey()).toBe(`${keys.settingsParticipants}_list`);
+    await remote(38, keys.settingsParticipants);
+    expect(container.querySelector('[role=region][aria-label=participants]')).toBeNull();
+    expect(getCurrentFocusKey()).toBe(keys.settingsParticipants);
+    expect(send).not.toHaveBeenCalled();
 });

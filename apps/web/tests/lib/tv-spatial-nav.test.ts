@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
     isTvBackKey,
     isTvExitKey,
@@ -6,6 +6,8 @@ import {
     isTvNavigationKey,
     isTvRevealKey,
     resolveTvRemoteKey,
+    tryExitTizenApp,
+    seedTvFocus,
 } from '@/lib/tv-spatial-nav';
 
 function fakeKeyEvent(partial: {
@@ -22,9 +24,9 @@ function fakeKeyEvent(partial: {
 
 describe('resolveTvRemoteKey', () => {
     it('maps Tizen Back keyCode 10009 even when key is Unidentified', () => {
-        expect(
-            resolveTvRemoteKey(fakeKeyEvent({ key: 'Unidentified', keyCode: 10009 })),
-        ).toBe('Back');
+        expect(resolveTvRemoteKey(fakeKeyEvent({ key: 'Unidentified', keyCode: 10009 }))).toBe(
+            'Back',
+        );
     });
 
     it('prefers keyCode over a conflicting key string', () => {
@@ -36,9 +38,9 @@ describe('resolveTvRemoteKey', () => {
     });
 
     it('maps media keyCodes to canonical names', () => {
-        expect(
-            resolveTvRemoteKey(fakeKeyEvent({ key: 'Unidentified', keyCode: 10252 })),
-        ).toBe('MediaPlayPause');
+        expect(resolveTvRemoteKey(fakeKeyEvent({ key: 'Unidentified', keyCode: 10252 }))).toBe(
+            'MediaPlayPause',
+        );
         expect(resolveTvRemoteKey(fakeKeyEvent({ keyCode: 415 }))).toBe('MediaPlay');
         expect(resolveTvRemoteKey(fakeKeyEvent({ keyCode: 19 }))).toBe('MediaPause');
         expect(resolveTvRemoteKey(fakeKeyEvent({ keyCode: 413 }))).toBe('MediaStop');
@@ -57,6 +59,41 @@ describe('resolveTvRemoteKey', () => {
     it('passes through unknown keys', () => {
         expect(resolveTvRemoteKey(fakeKeyEvent({ key: 'a', keyCode: 65 }))).toBe('a');
     });
+});
+
+it('classifies remote key names and falls back to legacy which codes', () => {
+    expect(resolveTvRemoteKey(fakeKeyEvent({ key: 'Unidentified', keyCode: 0, which: 13 }))).toBe(
+        'Enter',
+    );
+    expect(resolveTvRemoteKey(fakeKeyEvent({ key: 'Unidentified' }))).toBe('Unidentified');
+    expect(resolveTvRemoteKey(fakeKeyEvent({}))).toBe('');
+    expect(isTvRevealKey('ArrowDown')).toBe(true);
+    expect(isTvExitKey('Exit')).toBe(true);
+    expect(isTvMediaActionKey('MediaStop')).toBe(true);
+    expect(isTvNavigationKey('MediaStop')).toBe(false);
+});
+
+it('leaves exit and focus to the browser when no TV widget is available', () => {
+    expect(tryExitTizenApp()).toBe(false);
+    expect(() => seedTvFocus('settings')).not.toThrow();
+    try {
+        vi.stubGlobal('window', {});
+        expect(tryExitTizenApp()).toBe(false);
+        vi.stubGlobal('window', {
+            tizen: {
+                application: {
+                    getCurrentApplication: () => ({
+                        exit() {
+                            throw new Error('widget is already closing');
+                        },
+                    }),
+                },
+            },
+        });
+        expect(tryExitTizenApp()).toBe(false);
+    } finally {
+        vi.unstubAllGlobals();
+    }
 });
 
 describe('isTvBackKey / isTvExitKey', () => {
