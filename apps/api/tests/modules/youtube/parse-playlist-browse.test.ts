@@ -8,6 +8,40 @@ import {
 
 const client = {} as Client;
 
+it('ignores absent and incomplete playlist sections without inventing videos', () => {
+    expect(parsePlaylistBrowseVideos(null, client)).toEqual([]);
+    expect(
+        parsePlaylistBrowseVideos(
+            { contents: { twoColumnBrowseResultsRenderer: { tabs: [{}] } } },
+            client,
+        ),
+    ).toEqual([]);
+});
+
+it('ignores unusable continuation renderers and finds the next valid page token', () => {
+    expect(
+        parsePlaylistBrowseContinuation({
+            rows: [
+                { continuationItemRenderer: {} },
+                {
+                    continuationItemRenderer: {
+                        continuationEndpoint: {
+                            commandExecutorCommand: {
+                                commands: [{}, { continuationCommand: { token: '' } }],
+                            },
+                        },
+                    },
+                },
+                {
+                    continuationItemRenderer: {
+                        continuationEndpoint: { continuationCommand: { token: 'next-real-page' } },
+                    },
+                },
+            ],
+        }),
+    ).toBe('next-real-page');
+});
+
 function lockupVideo(contentId: string, title: string, durationText = '3:21') {
     return {
         contentId,
@@ -118,6 +152,24 @@ function browseWithLockups(lockups: ReturnType<typeof lockupVideo>[], continuati
 }
 
 describe('parsePlaylistBrowseVideos', () => {
+    it('keeps the provider title on a repairable lockup and defaults a malformed title', () => {
+        const sparse = (contentId: string, content: unknown) => ({
+            lockupViewModel: {
+                contentId,
+                contentType: 'LOCKUP_CONTENT_TYPE_VIDEO',
+                metadata: { lockupMetadataViewModel: { title: { content } } },
+            },
+        });
+        const data = { onResponseReceivedActions: [{ appendContinuationItemsAction: {
+            continuationItems: [sparse('aaaaaaaaaaa', 'Song title'), sparse('bbbbbbbbbbb', 17)],
+        } }] };
+
+        expect(parsePlaylistBrowseVideos(data, client)).toMatchObject([
+            { id: 'aaaaaaaaaaa', title: 'Song title', duration: 0 },
+            { id: 'bbbbbbbbbbb', title: 'Untitled', duration: 0 },
+        ]);
+    });
+
     it('loads lockupViewModel playlist rows that youtubei PlaylistParser skips', () => {
         const videos = parsePlaylistBrowseVideos(
             browseWithLockups([

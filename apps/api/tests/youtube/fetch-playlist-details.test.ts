@@ -96,4 +96,57 @@ describe('fetchYoutubePlaylistDetails', () => {
         expect(result.playlist.title).toContain('Seed Song');
         expect(result.playlist.videoCount).toBe(1);
     });
+
+    it('describes an empty Mix without pretending it has a cover image or owner', async () => {
+        fetchYoutubePlaylistVideos.mockResolvedValue([]);
+
+        await expect(fetchYoutubePlaylistDetails('RDMMF8kxL8y5hHw')).resolves.toEqual({
+            playlist: {
+                id: 'RDMMF8kxL8y5hHw',
+                title: 'YouTube Mix',
+                videoCount: 0,
+                thumbnails: [],
+            },
+            videos: [],
+        });
+        expect(getPlaylist).not.toHaveBeenCalled();
+    });
+
+    it('uses the SDK item count and retains a best-only cover when summary metadata is missing', async () => {
+        const id = 'PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI';
+        const best = 'https://example.com/playlist-cover.jpg';
+        fetchYoutubePlaylistVideos.mockResolvedValue([]);
+        getPlaylist.mockResolvedValue({
+            id,
+            title: '',
+            thumbnails: { length: 0, best },
+            videos: { items: [{}, {}] },
+        });
+
+        const { playlist } = await fetchYoutubePlaylistDetails(id);
+        expect(playlist).toMatchObject({ id, title: 'Untitled playlist', videoCount: 2 });
+        expect(playlist.thumbnails).toContainEqual(expect.objectContaining({ url: best }));
+    });
+
+    it('rejects metadata without an identity and keeps the videos already fetched', async () => {
+        const id = 'PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI';
+        const videos = [{ id: 'vid1' }];
+        fetchYoutubePlaylistVideos.mockResolvedValue(videos);
+        getPlaylist.mockResolvedValue({ title: 'Wrong playlist' });
+
+        await expect(fetchYoutubePlaylistDetails(id)).resolves.toEqual({
+            playlist: { id, title: 'Untitled playlist', videoCount: 1, thumbnails: [] },
+            videos,
+        });
+    });
+
+    it('does not invent a thumbnail for standard playlists without a provider cover', async () => {
+        const id = 'PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI';
+        fetchYoutubePlaylistVideos.mockResolvedValue([]);
+        getPlaylist.mockResolvedValue({ id, title: 'Karaoke', videoCount: 0, thumbnails: [] });
+
+        await expect(fetchYoutubePlaylistDetails(id)).resolves.toMatchObject({
+            playlist: { id, title: 'Karaoke', videoCount: 0, thumbnails: [] },
+        });
+    });
 });

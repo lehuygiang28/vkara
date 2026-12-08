@@ -30,4 +30,12 @@ describe('getCachedChannel', () => {
         await expect(getCachedChannel(redis, 'UCabc')).resolves.toBeUndefined();
         await expect(getCachedChannel(redis, 'UCabc')).resolves.toBeUndefined();
     });
+
+    it('treats JSON null and scalars as cache misses', async () => {
+        const redis = {
+            get: vi.fn().mockResolvedValueOnce('null').mockResolvedValueOnce('false'),
+        } as never;
+        await expect(getCachedChannel(redis, 'UCabc')).resolves.toBeUndefined();
+        await expect(getCachedChannel(redis, 'UCabc')).resolves.toBeUndefined();
+    });
 });

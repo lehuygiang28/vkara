@@ -161,6 +161,47 @@ describe('standard playlist sources', () => {
 });
 
 describe('Mix playlist sources', () => {
+    it('normalizes sparse raw Mix rows without dropping subsequent songs', async () => {
+        postInnertube.mockResolvedValue({
+            data: mixPayload(
+                { continuationItemRenderer: {} },
+                panel(FIRST_ID, {
+                    title: { runs: [{ text: 'Song' }, {}] },
+                    shortBylineText: { runs: [{}, { text: 'Artist' }] },
+                    lengthText: { simpleText: '45' },
+                }),
+                panel(SECOND_ID, { lengthText: { simpleText: '' } }),
+                panel(THIRD_ID),
+            ),
+        });
+
+        await expect(fetchYoutubePlaylistVideos(MIX_ID)).resolves.toEqual([
+            expect.objectContaining({
+                id: FIRST_ID,
+                title: 'Song',
+                duration: 45,
+                duration_formatted: '00:45',
+                channels: [{ name: 'Artist', verified: false }],
+            }),
+            expect.objectContaining({ id: SECOND_ID, duration: 0 }),
+            expect.objectContaining({ id: THIRD_ID, duration: 0, duration_formatted: '0:00' }),
+        ]);
+        expect(youtubeOutboundFetch).not.toHaveBeenCalled();
+    });
+
+    it('returns the selected seed placeholder when HTML has no Mix panels and the seed is missing', async () => {
+        postInnertube.mockResolvedValue({ data: {} });
+        youtubeOutboundFetch.mockResolvedValue(
+            new Response(`<script>var ytInitialData = ${JSON.stringify(mixPayload())};</script>`),
+        );
+        getVideo.mockResolvedValue(null);
+
+        await expect(fetchYoutubePlaylistVideos(MIX_ID)).resolves.toEqual([
+            expect.objectContaining({ id: SEED_ID, title: 'Untitled', duration: 0 }),
+        ]);
+        expect(getVideo).toHaveBeenCalledExactlyOnceWith(SEED_ID);
+    });
+
     it('uses SDK results without trying raw next, HTML, or the seed', async () => {
         getPlaylist.mockResolvedValue({ videos: [compact(FIRST_ID), compact(SECOND_ID)] });
 
@@ -325,6 +366,23 @@ describe('Redis-backed playlist preparation', () => {
 
     afterEach(() => {
         redisClient.disconnect();
+    });
+
+    it('keeps sparse Mix rows with missing or blank duration during enrichment', async () => {
+        postInnertube.mockResolvedValueOnce({ data: {} });
+        const data = mixPayload(
+            panel(FIRST_ID),
+            panel(SECOND_ID, { lengthText: { simpleText: '' } }),
+        );
+        youtubeOutboundFetch.mockResolvedValue(
+            new Response(`<script>var ytInitialData = ${JSON.stringify(data)};</script>`),
+        );
+
+        await expect(fetchYoutubePlaylistVideos(MIX_ID, { redisClient })).resolves.toEqual([
+            expect.objectContaining({ id: FIRST_ID, duration: 0 }),
+            expect.objectContaining({ id: SECOND_ID, duration: 0 }),
+        ]);
+        expect(youtubeOutboundFetch).toHaveBeenCalledTimes(1);
     });
 
     it('reuses prefetched browse pages when the SDK fails, retaining metadata from both pages', async () => {

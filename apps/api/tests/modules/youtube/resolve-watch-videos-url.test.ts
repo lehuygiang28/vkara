@@ -1,14 +1,12 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
     coercePlaylistFetchInput,
     resolveWatchVideosPlaylistUrl,
 } from '@/modules/youtube/resolve-watch-videos-url';
 
-const SAMPLE =
-    'https://www.youtube.com/watch_videos?video_ids=dQw4w9WgXcQ,9bZkp7q19f0,kJQP7kiw5Fk';
-const LIST_URL =
-    'https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=TLGGph6XLhEqeG8xNDExMjAyNg';
+const SAMPLE = 'https://www.youtube.com/watch_videos?video_ids=dQw4w9WgXcQ,9bZkp7q19f0,kJQP7kiw5Fk';
+const LIST_URL = 'https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=TLGGph6XLhEqeG8xNDExMjAyNg';
 
 describe('coercePlaylistFetchInput', () => {
     it('follows a watch_videos redirect to the list URL', async () => {
@@ -41,7 +39,8 @@ describe('coercePlaylistFetchInput', () => {
                 return new Response(null, {
                     status: 303,
                     headers: {
-                        location: 'https://evil.example/watch?list=PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI',
+                        location:
+                            'https://evil.example/watch?list=PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI',
                     },
                 });
             }),
@@ -81,8 +80,34 @@ describe('coercePlaylistFetchInput', () => {
 
     it('leaves a normal playlist URL untouched', async () => {
         const playlist = 'https://www.youtube.com/playlist?list=PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI';
-        await expect(coercePlaylistFetchInput(playlist, async () => {
-            throw new Error('fetch should not run');
-        })).resolves.toBe(playlist);
+        await expect(
+            coercePlaylistFetchInput(playlist, async () => {
+                throw new Error('fetch should not run');
+            }),
+        ).resolves.toBe(playlist);
+    });
+
+    it('rejects invalid video IDs before contacting the provider', async () => {
+        const fetchImpl = vi.fn();
+        await expect(
+            coercePlaylistFetchInput(
+                'https://www.youtube.com/watch_videos?video_ids=short',
+                fetchImpl,
+            ),
+        ).rejects.toThrow('Invalid playlist URL');
+        expect(fetchImpl).not.toHaveBeenCalled();
+    });
+
+    it('does not retry a redirect with a malformed location', async () => {
+        const fetchImpl = vi.fn().mockResolvedValue(
+            new Response(null, {
+                status: 302,
+                headers: { location: 'https://[' },
+            }),
+        );
+        await expect(coercePlaylistFetchInput(SAMPLE, fetchImpl)).rejects.toThrow(
+            'Invalid playlist URL',
+        );
+        expect(fetchImpl).toHaveBeenCalledTimes(1);
     });
 });

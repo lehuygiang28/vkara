@@ -25,6 +25,14 @@ const validPayload = {
 };
 
 describe('getCachedPlaylistDetails', () => {
+    it.each([null, { playlist: validPayload.playlist, videos: [null] }])(
+        'treats the malformed cache entry %j as a miss',
+        async (payload) => {
+            const redis = { get: vi.fn().mockResolvedValue(JSON.stringify(payload)) } as never;
+            await expect(getCachedPlaylistDetails(redis, 'k')).resolves.toBeUndefined();
+        },
+    );
+
     it('returns validated playlist details from Redis JSON', async () => {
         const redis = {
             get: vi.fn().mockResolvedValue(JSON.stringify(validPayload)),
@@ -161,6 +169,12 @@ describe('readCachedPlaylistDetails', () => {
 });
 
 describe('storeFullPlaylistDetailsCache', () => {
+    it('does not overwrite a full entry with an empty result for a nonempty playlist', async () => {
+        const set = vi.fn();
+        await storeFullPlaylistDetailsCache({ set } as never, { ...validPayload, videos: [] });
+        expect(set).not.toHaveBeenCalled();
+    });
+
     it('writes only the canonical full playlist cache key', async () => {
         const set = vi.fn().mockResolvedValue('OK');
         const redis = { set } as never;

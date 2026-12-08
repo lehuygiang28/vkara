@@ -1,12 +1,19 @@
 import { describe, expect, it, vi } from 'vitest';
 import type Redis from 'ioredis';
 
-import {
-    mgetEmbeddability,
-    setEmbeddabilityMany,
-} from '@/modules/youtube/embed-playability-cache';
+import { mgetEmbeddability, setEmbeddabilityMany } from '@/modules/youtube/embed-playability-cache';
 
 describe('embed-playability-cache', () => {
+    it('does not contact Redis for an empty read or write batch', async () => {
+        const mget = vi.fn<Redis['mget']>();
+        const pipeline = vi.fn();
+        const redis = { mget, pipeline } as unknown as Redis;
+        expect(await mgetEmbeddability(redis, [])).toEqual(new Map());
+        await setEmbeddabilityMany(redis, []);
+        expect(mget).not.toHaveBeenCalled();
+        expect(pipeline).not.toHaveBeenCalled();
+    });
+
     it('maps MGET values to booleans', async () => {
         const mget = vi.fn<Redis['mget']>().mockResolvedValue(['1', '0', null]);
         const redis = { mget } as unknown as Redis;
