@@ -37,6 +37,8 @@ See [test organization](testing.md) for where to place regression tests and how 
 
 ## Test infrastructure
 
+- **TEST-033: GitHub CI loads production React for component tests. Fixed.** Run `NODE_ENV=production bun run test apps/web/tests/hooks/search-edge-voice-session.test.ts`. All 11 tests failed with `act is not a function`, matching [the PR CI failure](https://github.com/lehuygiang28/vkara/actions/runs/48023937522/job/147331709317). CI now applies `NODE_ENV=production` only to the build step.
+
 - **TEST-004: Nickname reset assertion depends on the test machine. Fixed in tests.** Clearing the nickname could return `Linux` instead of the test's expected label. The settings test now supplies a fixed device label and verifies that label is used. [Settings tests](../apps/web/tests/components/settings-room.test.ts).
 - **TEST-005: OTP timers can outlive the test DOM. Mitigated in tests.** The OTP dependency schedules synchronization callbacks that can still run after unmount. The lobby tests now drain those callbacks under fake timers before tearing down the DOM. This does not change the dependency's behavior. [Lobby tests](../apps/web/tests/components/remote-entry-lobbies.test.ts).
 
