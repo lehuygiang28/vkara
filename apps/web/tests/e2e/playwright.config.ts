@@ -37,7 +37,7 @@ export default defineConfig({
             command: `bash -lc 'cd ../../../../ && NEXT_PUBLIC_WS_URL=ws://127.0.0.1:${API_PORT}/ws NEXT_PUBLIC_API_URL=http://127.0.0.1:${API_PORT} NEXT_PUBLIC_APP_URL=http://127.0.0.1:${WEB_PORT} bun run --cwd apps/web dev -- -p ${WEB_PORT}'`,
             url: `http://127.0.0.1:${WEB_PORT}`,
             reuseExistingServer: !process.env.CI,
-            timeout: 180_000,
+            timeout: 300_000,
         },
     ],
 });

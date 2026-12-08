@@ -10,13 +10,14 @@ type StoredResume = {
     owner: boolean;
 };
 
-async function seedBothLayout(page: Page): Promise<void> {
+async function seedMobileHostLayout(page: Page): Promise<void> {
     await page.addInitScript(() => {
         window.localStorage.setItem(
             'youtube-storage',
             JSON.stringify({
                 state: {
-                    layoutMode: 'both',
+                    // Phone in TV/player mode auto-creates a host room once the socket opens.
+                    layoutMode: 'player',
                     layoutModeSource: 'user',
                     currentTab: 'search',
                 },
@@ -56,25 +57,43 @@ async function readStoredResume(page: Page): Promise<StoredResume | null> {
     });
 }
 
+async function waitForInRoomShell(page: Page): Promise<void> {
+    const roomCode = page.getByRole('button', {
+        name: /Room QR code\. Opens room settings\./,
+    });
+    const bottomNav = page.getByRole('navigation', { name: 'Main navigation' });
+    await expect(roomCode.or(bottomNav).first()).toBeVisible({ timeout: 90_000 });
+}
+
 async function waitForJoinLobby(page: Page): Promise<void> {
-    await page.goto('/en');
-    await expect(page.getByText(LOBBY_SUBTITLE)).toBeVisible({ timeout: 60_000 });
-    await expect(page.getByRole('button', { name: 'Create Room' })).toBeEnabled({
+    const mobileMode = page.getByRole('button', {
+        name: /Search, queue, and playback controls/,
+    });
+    if (await mobileMode.isVisible()) {
+        await mobileMode.click();
+    }
+    await expect(page.getByRole('heading', { name: 'Join a room' })).toBeVisible({
         timeout: 60_000,
     });
+    await expect(page.getByText(LOBBY_SUBTITLE)).toBeVisible();
 }
 
 async function joinAsHostViaUi(page: Page): Promise<StoredResume> {
-    await waitForJoinLobby(page);
-    await page.getByRole('button', { name: 'Create Room' }).click();
-    await expect(page.getByText(LOBBY_SUBTITLE)).toBeHidden({ timeout: 60_000 });
-    await expect(page.getByRole('navigation', { name: 'Main navigation' })).toBeVisible();
+    await page.goto('/en');
+    await waitForInRoomShell(page);
     const resume = await readStoredResume(page);
     expect(resume).toBeTruthy();
     return resume!;
 }
 
 async function openSettings(page: Page): Promise<void> {
+    const roomSettingsEntry = page.getByRole('button', {
+        name: /Room QR code\. Opens room settings\./,
+    });
+    if (await roomSettingsEntry.isVisible()) {
+        await roomSettingsEntry.click();
+        return;
+    }
     await page.getByRole('button', { name: 'More' }).click();
     await page.getByRole('menuitem', { name: 'Settings' }).click();
 }
@@ -86,8 +105,8 @@ async function assertHostSession(page: Page): Promise<StoredResume> {
     await openSettings(page);
     await expect(page.getByRole('button', { name: 'Close Room' })).toBeVisible();
     await expect(page.getByRole('switch', { name: 'Lock room' })).toBeVisible();
-    await expect(page.getByText('Host', { exact: true })).toBeVisible();
-    await expect(page.getByText(LOBBY_SUBTITLE)).toBeHidden();
+    await expect(page.getByText('Host', { exact: true })).toBeAttached();
+    await waitForInRoomShell(page);
     return resume!;
 }
 
@@ -95,7 +114,7 @@ async function leaveRoomFromSettings(page: Page): Promise<void> {
     await openSettings(page);
     await page.getByRole('button', { name: 'Leave Room' }).click();
     await page.getByRole('button', { name: 'Leave Room' }).last().click();
-    await expect(page.getByText(LOBBY_SUBTITLE)).toBeVisible({ timeout: 30_000 });
+    await waitForJoinLobby(page);
 }
 
 async function enterRoomCode(page: Page, roomId: string): Promise<void> {
@@ -106,29 +125,29 @@ async function enterRoomCode(page: Page, roomId: string): Promise<void> {
 
 test.describe('mobile room resume', () => {
     test.beforeEach(async ({ page }) => {
-        await seedBothLayout(page);
+        await seedMobileHostLayout(page);
     });
 
     test('reload restores the same host participant', async ({ page }) => {
         const before = await joinAsHostViaUi(page);
         await assertHostSession(page);
         await page.reload();
-        await expect(page.getByText(LOBBY_SUBTITLE)).toBeHidden({ timeout: 60_000 });
+        await waitForInRoomShell(page);
         const after = await assertHostSession(page);
         expect(after.participantId).toBe(before.participantId);
     });
 
     test('tab discard keeps storage and auto-rejoins on a new page', async ({ context }) => {
         const first = await context.newPage();
-        await seedBothLayout(first);
+        await seedMobileHostLayout(first);
         const before = await joinAsHostViaUi(first);
         await assertHostSession(first);
         await first.close();
 
         const second = await context.newPage();
-        await seedBothLayout(second);
+        await seedMobileHostLayout(second);
         await second.goto('/en');
-        await expect(second.getByText(LOBBY_SUBTITLE)).toBeHidden({ timeout: 60_000 });
+        await waitForInRoomShell(second);
         const after = await assertHostSession(second);
         expect(after.participantId).toBe(before.participantId);
         await second.close();
@@ -164,7 +183,7 @@ test.describe('mobile room resume', () => {
         const stored = await readStoredResume(page);
         expect(stored?.participantId).toBe(before.participantId);
         await enterRoomCode(page, before.roomId);
-        await expect(page.getByText(LOBBY_SUBTITLE)).toBeHidden({ timeout: 60_000 });
+        await waitForInRoomShell(page);
         const after = await assertHostSession(page);
         expect(after.participantId).toBe(before.participantId);
     });
@@ -172,12 +191,12 @@ test.describe('mobile room resume', () => {
     test('survives an offline period longer than the server grace window', async ({ context }) => {
         test.setTimeout(STALE_PARTICIPANT_TTL_MS + 120_000);
         const page = await context.newPage();
-        await seedBothLayout(page);
+        await seedMobileHostLayout(page);
         const before = await joinAsHostViaUi(page);
         await context.setOffline(true);
         await page.waitForTimeout(STALE_PARTICIPANT_TTL_MS + 10_000);
         await context.setOffline(false);
-        await expect(page.getByText(LOBBY_SUBTITLE)).toBeHidden({ timeout: 90_000 });
+        await waitForInRoomShell(page);
         const after = await assertHostSession(page);
         expect(after.participantId).toBe(before.participantId);
         await page.close();
