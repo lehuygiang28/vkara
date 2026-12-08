@@ -10,8 +10,21 @@ let element: HTMLElement;
 let state: UsePullToRefreshResult;
 const onRefresh = vi.fn<() => void | Promise<void>>();
 
-function Probe({ isDisabled = false }: { isDisabled?: boolean }) {
-    state = usePullToRefresh({ onRefresh, elementRef, isDisabled });
+function Probe({
+    isDisabled = false,
+    enableResistance = true,
+    canRefresh = true,
+}: {
+    isDisabled?: boolean;
+    enableResistance?: boolean;
+    canRefresh?: boolean;
+}) {
+    state = usePullToRefresh({
+        onRefresh: canRefresh ? onRefresh : undefined,
+        elementRef,
+        isDisabled,
+        enableResistance,
+    });
     return null;
 }
 
@@ -110,4 +123,56 @@ it('rejects a pull from a scrolled list, a resisted short pull and input while d
     });
     expect(state).toEqual({ pullPosition: 0, isRefreshing: false });
     expect(onRefresh).not.toHaveBeenCalled();
+});
+
+it('coalesces moves in one frame and discards the gesture when the list starts scrolling', () => {
+    act(() => root.render(createElement(Probe, { enableResistance: false })));
+    act(() => {
+        touch('touchstart');
+        touch('touchmove', 100);
+        touch('touchstart', 50);
+        touch('touchmove');
+        touch('touchmove', 40);
+        vi.advanceTimersToNextFrame();
+    });
+    expect(state.pullPosition).toBe(0);
+
+    act(() => {
+        touch('touchmove', 55);
+        touch('touchmove', 95);
+        vi.advanceTimersToNextFrame();
+    });
+    expect(state.pullPosition).toBe(45);
+    act(() => {
+        touch('touchmove', 145);
+        element.scrollTop = 1;
+        touch('touchmove', 150);
+        touch('touchend');
+        vi.advanceTimersToNextFrame();
+    });
+    expect(state.pullPosition).toBe(0);
+    expect(onRefresh).not.toHaveBeenCalled();
+});
+
+it('returns to idle after a synchronous callback failure or when there is no callback', () => {
+    const pull = () =>
+        act(() => {
+            touch('touchstart', 20);
+            touch('touchmove', 570);
+            touch('touchend');
+            vi.advanceTimersToNextFrame();
+        });
+    act(() => root.render(createElement(Probe, { canRefresh: false })));
+    pull();
+    expect(state).toEqual({ pullPosition: 0, isRefreshing: false });
+    expect(onRefresh).not.toHaveBeenCalled();
+
+    onRefresh.mockImplementationOnce(() => {
+        throw new Error('Refresh unavailable');
+    });
+    act(() => root.render(createElement(Probe)));
+    pull();
+    expect(state).toEqual({ pullPosition: 0, isRefreshing: false });
+    pull();
+    expect(onRefresh).toHaveBeenCalledTimes(2);
 });

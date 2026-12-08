@@ -17,6 +17,29 @@ const video = (id: string, title: string, channel = 'Alpha Channel'): Personaliz
 });
 
 describe('buildBrowseFeedSources', () => {
+    test('keeps the first search preference and does not fetch the same channel query twice', () => {
+        const profile = {
+            ...createEmptyProfile(),
+            searchHistory: [
+                { query: ' Artist ', isKaraoke: true, at: 3 },
+                { query: 'artist', isKaraoke: false, at: 2 },
+                { query: '  ', isKaraoke: false, at: 1 },
+            ],
+            channelScores: { ARTIST: 10, Another: 5 },
+        };
+
+        expect(buildBrowseFeedSources(profile, { historyQueue: [] })).toEqual([
+            { kind: 'search', query: 'Artist', isKaraoke: true },
+            { kind: 'search', query: 'Another', isKaraoke: false },
+        ]);
+        expect(
+            buildBrowseFeedRankContext(createEmptyProfile(), {
+                playingNow: video('room', 'Room song'),
+                historyQueue: [],
+            }),
+        ).toMatchObject({ query: 'Room song', isKaraoke: false });
+    });
+
     test('prioritizes room playingNow then profile searches', () => {
         let profile = createEmptyProfile();
         profile = recordSearch(profile, 'hoàng luân', false);

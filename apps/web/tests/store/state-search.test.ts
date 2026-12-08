@@ -106,7 +106,9 @@ it('does not let a stale session failure clear the new cursor or finish its pend
     fetchResponse
         .mockResolvedValueOnce(Response.json({ items: [song], cursor: '10', searchId: 'old' }))
         .mockReturnValueOnce(stale.promise)
-        .mockResolvedValueOnce(Response.json({ items: [secondSong], cursor: '20', searchId: 'new' }))
+        .mockResolvedValueOnce(
+            Response.json({ items: [secondSong], cursor: '20', searchId: 'new' }),
+        )
         .mockReturnValueOnce(current.promise);
 
     await search().performSearch('old song');
@@ -248,4 +250,82 @@ it('persists only the karaoke preference, not the query, results, or continuatio
         nextToken: null,
         tiktokSearchId: null,
     });
+});
+
+it('keeps the page token through a transient failure and retries exactly once', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const page = Promise.withResolvers<Response>();
+    fetchResponse
+        .mockResolvedValueOnce(Response.json({ items: [song], continuation: 'retryable-page' }))
+        .mockResolvedValueOnce(new Response(null, { status: 503 }))
+        .mockReturnValueOnce(page.promise);
+    await search().performSearch('duet');
+    await search().retryLoadMore();
+    expect(fetchResponse).toHaveBeenCalledTimes(1);
+    await search().loadMore();
+    expect(search()).toMatchObject({
+        searchResults: [song],
+        nextToken: 'retryable-page',
+        loadMoreFailed: true,
+        isLoadingMore: false,
+    });
+    const retry = search().retryLoadMore();
+    await search().retryLoadMore();
+    await search().refreshSearch();
+    expect(fetchResponse).toHaveBeenCalledTimes(3);
+    expect(fetchResponse.mock.calls[2]?.[1]?.body).toBe(
+        JSON.stringify({ query: 'duet', continuation: 'retryable-page' }),
+    );
+    page.resolve(Response.json({ items: [song, secondSong], continuation: null }));
+    await retry;
+    expect(search()).toMatchObject({
+        searchResults: [song, secondSong],
+        nextToken: null,
+        loadMoreFailed: false,
+        isLoadingMore: false,
+    });
+});
+
+it('clears an in-flight search on blank input and exposes only a genuine first-page outage', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    fetchResponse.mockImplementationOnce(
+        (_url, init) =>
+            new Promise((_resolve, reject) => {
+                init?.signal?.addEventListener('abort', () =>
+                    reject(new DOMException('Canceled', 'AbortError')),
+                );
+            }),
+    );
+    const pending = search().performSearch('cancel this');
+    await search().performSearch('   ');
+    await pending;
+    expect(search()).toMatchObject({
+        searchQuery: '',
+        searchResults: [],
+        error: null,
+        isLoading: false,
+    });
+    expect(fetchResponse).toHaveBeenCalledTimes(1);
+
+    fetchResponse.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    await search().performSearch('real failure');
+    expect(search()).toMatchObject({
+        searchQuery: 'real failure',
+        searchResults: [],
+        error: 'Failed to fetch results',
+        isLoading: false,
+    });
+});
+
+it('shows matching history without a request for short inputs and clears suggestions after an outage', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    usePersonalizationStore.getState().recordSearch('first song', false);
+    await search().fetchSuggestions('  ');
+    expect(search().suggestions).toEqual(['first song']);
+    await search().fetchSuggestions(' f ');
+    expect(search().suggestions).toEqual(['first song']);
+    expect(fetchResponse).not.toHaveBeenCalled();
+    fetchResponse.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    await search().fetchSuggestions('first');
+    expect(search()).toMatchObject({ suggestions: [], isLoadingSuggestions: false });
 });

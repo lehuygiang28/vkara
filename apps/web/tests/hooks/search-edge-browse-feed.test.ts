@@ -137,7 +137,6 @@ it('discards an old in-flight response when a new search resets the feed', async
     expect(feed).toMatchObject({ isLoading: false, loadError: false });
 });
 
-
 it('does not start another page while the new initial search is still loading after an old request settles', async () => {
     const stale = Promise.withResolvers<Awaited<ReturnType<typeof searchYoutube>>>();
     const fresh = Promise.withResolvers<Awaited<ReturnType<typeof searchYoutube>>>();
@@ -153,6 +152,24 @@ it('does not start another page while the new initial search is still loading af
     await act(() => fresh.resolve(page(['fresh'])));
     expect(videoIds()).toEqual(['fresh']);
     expect(feed.isLoading).toBe(false);
+});
+
+it('bounds pagination when a provider repeatedly returns the same empty continuation', async () => {
+    search.mockResolvedValueOnce(page(['first'], 'loop')).mockResolvedValue(page([], 'loop'));
+    await render();
+    await act(() => feed.loadMore());
+
+    expect(search.mock.calls.map(([request]) => request.continuation)).toEqual([
+        null,
+        'loop',
+        'loop',
+        'loop',
+        'loop',
+        'loop',
+        'loop',
+    ]);
+    expect(videoIds()).toEqual(['first']);
+    expect(feed).toMatchObject({ isLoadingMore: false, loadError: false });
 });
 
 it('retains videos and the continuation after an error, then retries and refreshes', async () => {
