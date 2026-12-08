@@ -162,7 +162,7 @@ async function assertRemoteGuestIdentity(
     return resume!;
 }
 
-async function assertTvGuestCount(hostPage: Page, expectedDevices: number): Promise<void> {
+async function assertTvGuestCount(hostPage: Page, expectedDevices: number | RegExp): Promise<void> {
     const roomButton = hostPage.getByRole('button', {
         name: /Room QR code\. Opens room settings\./,
     });
@@ -171,7 +171,11 @@ async function assertTvGuestCount(hostPage: Page, expectedDevices: number): Prom
         await roomButton.click();
         await expect(settingsHeading).toBeVisible({ timeout: 30_000 });
     }
-    const summary = hostPage.getByText(new RegExp(`^${expectedDevices} devices · \\d+ online$`));
+    const summary = hostPage.getByText(
+        expectedDevices instanceof RegExp
+            ? expectedDevices
+            : new RegExp(`^${expectedDevices} devices · \\d+ online$`),
+    );
     await expect(summary).toBeVisible({ timeout: 30_000 });
 }
 
@@ -313,8 +317,8 @@ test.describe('remote guest room resume', () => {
             const after = await readStoredResume(guestPage);
             expect(after).toBeTruthy();
             expect(after!.participantId).not.toBe(fx.guestBefore.participantId);
-            // Expired offline seat can remain in the TV total until background prune.
-            await assertTvGuestCount(fx.hostPage, 3);
+            // Expired seat may still be listed until background prune.
+            await assertTvGuestCount(fx.hostPage, /^(2|3) devices · \d+ online$/);
         } finally {
             await fx.dispose();
         }
