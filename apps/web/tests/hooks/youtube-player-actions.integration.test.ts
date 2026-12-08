@@ -1,10 +1,11 @@
 // @vitest-environment happy-dom
 import { normalizePersistedRoom } from '@vkara/room';
 import type { YouTubeVideo } from '@vkara/youtube';
-import { act, createElement } from 'react';
+import React, { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
+import { PlaybackScrubber } from '@/components/pages/youtube/PlaybackScrubber';
 import { usePlayerAction, type PlayerAction } from '@/hooks/use-player-action';
 import { resetPlaybackSyncForTests } from '@/lib/youtube-playback-sync';
 import { useWebSocketStore } from '@/store/websocketStore';
@@ -42,24 +43,39 @@ const room = {
     currentTime: 12,
 };
 let root: Root;
+let container: HTMLDivElement;
 let actions: PlayerAction;
 function Harness() {
     actions = usePlayerAction();
     return null;
 }
 
+function ScrubberHarness() {
+    const { handleSeekToSeconds } = usePlayerAction();
+    const displayTime = useYouTubeStore((state) => state.room?.currentTime ?? 0);
+    return createElement(PlaybackScrubber, {
+        displayTime,
+        duration: song.duration,
+        onSeek: handleSeekToSeconds,
+    });
+}
+
 beforeEach(() => {
+    vi.stubGlobal('React', React);
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     vi.clearAllMocks();
     layout = 'remote';
     ready.mockResolvedValue(true);
     useWebSocketStore.setState({ connectionStatus: 'OPEN' });
     useYouTubeStore.setState({ room });
-    root = createRoot(document.createElement('div'));
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
     act(() => root.render(createElement(Harness)));
 });
 afterEach(() => {
     act(() => root.unmount());
+    container.remove();
     useYouTubeStore.setState(useYouTubeStore.getInitialState());
     useWebSocketStore.setState(useWebSocketStore.getInitialState());
     resetPlaybackSyncForTests();
@@ -159,6 +175,21 @@ it('ignores seeks without a song and floors relative seeks for an unknown durati
     await act(() => actions.handleSeekRelative(70.9));
     expect(useYouTubeStore.getState().room?.currentTime).toBe(82);
     expect(send).toHaveBeenCalledExactlyOnceWith({ type: 'seek', time: 82 });
+});
+
+it('seeks the room when End moves the playback thumb to the song duration', async () => {
+    await act(() => root.render(createElement(ScrubberHarness)));
+    const thumb = container.querySelector<HTMLElement>('[role="slider"]');
+    if (!thumb) throw new Error('Expected a playback slider thumb');
+    expect(thumb.getAttribute('aria-valuenow')).toBe('12');
+
+    thumb.focus();
+    await act(() => {
+        thumb.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }));
+    });
+
+    expect(thumb.getAttribute('aria-valuenow')).toBe('60');
+    expect(send).toHaveBeenCalledExactlyOnceWith({ type: 'seek', time: 60 });
 });
 
 it('waits for a newly created player room before sending a queue command', async () => {
