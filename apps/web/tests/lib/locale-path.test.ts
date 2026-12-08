@@ -5,8 +5,8 @@ import {
     buildLocalePrefixedPath,
     buildLocaleSharePath,
     buildTvPublicPath,
-    DEFAULT_APP_LOCALE,
     getLocalePublicPath,
+    DEFAULT_APP_LOCALE,
     isAppLocale,
     stripLocaleFromPath,
 } from '@/lib/locale-path';
@@ -71,9 +71,79 @@ describe('buildLocalePrefixedPath', () => {
     });
 });
 
+it('builds english TV routes with a locale prefix', () => {
+    expect(buildTvPublicPath('en')).toBe('/en/tv');
+    expect(getLocalePublicPath('en')).toBe('/en');
+});
+
 describe('buildLocaleSharePath', () => {
     it('matches public locale root', () => {
         expect(buildLocaleSharePath('vi')).toBe('/');
         expect(buildLocaleSharePath('en')).toBe('/en');
+    });
+});
+
+describe('buildLocalePrefixedPath edge cases', () => {
+    it('rewrites en paths into the default locale without a prefix', () => {
+        expect(buildLocalePrefixedPath('/en/settings', 'vi')).toBe('/settings');
+        expect(buildLocalePrefixedPath('/vi/foo', 'en')).toBe('/en/foo');
+    });
+
+    it('accepts relative clean paths for the default locale', () => {
+        expect(buildLocalePrefixedPath('join', 'vi')).toBe('/join');
+    });
+});
+
+describe('stripLocaleFromPath edge cases', () => {
+    it('ignores glued locale blobs that are not valid sequences', () => {
+        expect(stripLocaleFromPath('/vx/room')).toEqual({
+            locale: null,
+            cleanPath: '/vx/room',
+        });
+    });
+
+    it('strips repeated locale prefixes until the route is neutral', () => {
+        expect(stripLocaleFromPath('/en/vi/search')).toEqual({
+            locale: 'vi',
+            cleanPath: '/search',
+        });
+    });
+
+    it('parses glued multi-locale prefixes into the trailing locale', () => {
+        expect(stripLocaleFromPath('/vivi/queue')).toEqual({
+            locale: 'vi',
+            cleanPath: '/queue',
+        });
+        expect(stripLocaleFromPath('/enen/settings')).toEqual({
+            locale: 'en',
+            cleanPath: '/settings',
+        });
+    });
+
+    it('rejects glued blobs that break mid-token', () => {
+        expect(stripLocaleFromPath('/vix/room')).toEqual({
+            locale: null,
+            cleanPath: '/vix/room',
+        });
+    });
+});
+
+describe('buildLocalePrefixedPath locale-only routes', () => {
+    it('returns the locale root when the path is only a locale segment', () => {
+        expect(buildLocalePrefixedPath('/en', 'en')).toBe('/en');
+        expect(buildLocalePrefixedPath('/vi', 'vi')).toBe('/');
+    });
+
+    it('prefixes english paths that omit a leading slash', () => {
+        expect(buildLocalePrefixedPath('room/join', 'en')).toBe('/en/room/join');
+    });
+});
+
+describe('stripLocaleFromPath nested prefixes', () => {
+    it('strips a default-locale prefix before secondary stripping', () => {
+        expect(stripLocaleFromPath('/vi/room')).toEqual({
+            locale: 'vi',
+            cleanPath: '/room',
+        });
     });
 });

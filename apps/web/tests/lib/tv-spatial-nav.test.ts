@@ -1,5 +1,15 @@
 import { describe, expect, it, vi } from 'vitest';
+
+const spatial = vi.hoisted(() => ({
+    init: vi.fn(),
+    setKeyMap: vi.fn(),
+    setFocus: vi.fn(),
+}));
+
+vi.mock('@noriginmedia/norigin-spatial-navigation-core', () => spatial);
+
 import {
+    ensureTvSpatialNavInit,
     isTvBackKey,
     isTvExitKey,
     isTvMediaActionKey,
@@ -59,6 +69,12 @@ describe('resolveTvRemoteKey', () => {
     it('passes through unknown keys', () => {
         expect(resolveTvRemoteKey(fakeKeyEvent({ key: 'a', keyCode: 65 }))).toBe('a');
     });
+
+    it('maps volume and channel remote keys', () => {
+        expect(resolveTvRemoteKey(fakeKeyEvent({ keyCode: 427 }))).toBe('ChannelUp');
+        expect(isTvRevealKey('ChannelDown')).toBe(true);
+        expect(isTvRevealKey(fakeKeyEvent({ keyCode: 449 }))).toBe(true);
+    });
 });
 
 it('classifies remote key names and falls back to legacy which codes', () => {
@@ -75,25 +91,41 @@ it('classifies remote key names and falls back to legacy which codes', () => {
 
 it('leaves exit and focus to the browser when no TV widget is available', () => {
     expect(tryExitTizenApp()).toBe(false);
+    vi.stubGlobal('window', {});
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+        cb(0);
+        return 0;
+    });
+    spatial.setFocus.mockImplementation(() => undefined);
     expect(() => seedTvFocus('settings')).not.toThrow();
     try {
         vi.stubGlobal('window', {});
         expect(tryExitTizenApp()).toBe(false);
+        const exit = vi.fn();
         vi.stubGlobal('window', {
             tizen: {
                 application: {
                     getCurrentApplication: () => ({
-                        exit() {
-                            throw new Error('widget is already closing');
-                        },
+                        exit,
                     }),
                 },
             },
+        });
+        expect(tryExitTizenApp()).toBe(true);
+        exit.mockImplementation(() => {
+            throw new Error('widget is already closing');
         });
         expect(tryExitTizenApp()).toBe(false);
     } finally {
         vi.unstubAllGlobals();
     }
+});
+
+it('initializes spatial navigation in the browser', () => {
+    vi.stubGlobal('window', {});
+    ensureTvSpatialNavInit();
+    expect(spatial.init).toHaveBeenCalled();
+    vi.unstubAllGlobals();
 });
 
 describe('isTvBackKey / isTvExitKey', () => {

@@ -96,6 +96,22 @@ describe('reconcileVideoProviderWithExperiments', () => {
         expect(useAppSettingsStore.getState().videoProvider).toBe('youtube');
     });
 
+    it('does nothing when experiments are off and youtube is already active', () => {
+        expect(reconcileVideoProviderWithExperiments()).toBe(false);
+    });
+
+    it('clears a stale tiktok search id even when provider is youtube', () => {
+        useSearchStore.setState({
+            searchQuery: '',
+            searchResults: [],
+            tiktokSearchId: 'leftover',
+        });
+
+        expect(reconcileVideoProviderWithExperiments()).toBe(true);
+        expect(useSearchStore.getState().tiktokSearchId).toBeNull();
+        expect(vi.mocked(searchFirstPage)).not.toHaveBeenCalled();
+    });
+
     it('clears stale tiktok search session and re-searches on youtube', async () => {
         useAppSettingsStore.setState({ videoProvider: 'tiktok' });
         useSearchStore.setState({

@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
     applyPlaybackIntent,
     applyPlaybackSeek,
+    applyPlaybackVolume,
     bootstrapActivePlayback,
     readPlaybackPositionSeconds,
     syncTikTokPhotoIndex,
@@ -58,6 +59,73 @@ it('keeps the TikTok carousel untouched by YouTube room updates and duplicate sl
         { type: 'navigateTo', value: 3, 'x-tiktok-player': true },
         '*',
     );
+});
+
+it('drives YouTube play intent and volume when a usable player is present', () => {
+    vi.stubGlobal('YT', {
+        PlayerState: { PLAYING: 1, PAUSED: 2, BUFFERING: 3, ENDED: 0, CUED: 5 },
+    });
+    let playerState = 2;
+    const playVideo = vi.fn(() => {
+        playerState = 1;
+    });
+    const pauseVideo = vi.fn(() => {
+        playerState = 2;
+    });
+    const setVolume = vi.fn();
+    const youtubePlayer = {
+        getIframe: () => ({}),
+        getCurrentTime: () => 0,
+        getPlayerState: () => playerState,
+        playVideo,
+        pauseVideo,
+        setVolume,
+    } as unknown as YT.Player;
+    const context = { video, youtubePlayer } satisfies ActivePlaybackContext;
+
+    applyPlaybackIntent({ ...context, isPlaying: true });
+    applyPlaybackVolume({ ...context, volume: 65 });
+    applyPlaybackIntent({ ...context, isPlaying: false });
+
+    expect(playVideo).toHaveBeenCalledOnce();
+    expect(setVolume).toHaveBeenCalledWith(65);
+    expect(pauseVideo).toHaveBeenCalledOnce();
+});
+
+it('skips bootstrap when there is no active video', () => {
+    const setVolume = vi.fn();
+    const youtubePlayer = {
+        getIframe: () => ({}),
+        setVolume,
+        playVideo: vi.fn(),
+        pauseVideo: vi.fn(),
+    } as unknown as YT.Player;
+
+    bootstrapActivePlayback({
+        video: null,
+        youtubePlayer,
+        roomVolume: 80,
+        roomIsPlaying: true,
+    });
+
+    expect(setVolume).toHaveBeenCalledWith(80);
+});
+
+it('ignores volume updates when no embed can receive them', () => {
+    expect(() =>
+        applyPlaybackVolume({ video, youtubePlayer: null, volume: 10 }),
+    ).not.toThrow();
+});
+
+it('returns null for TikTok position when the embed is not ready', () => {
+    expect(
+        readPlaybackPositionSeconds({
+            video: { source: 'tiktok', url: 'https://www.tiktok.com/@u/video/1' },
+            youtubePlayer: null,
+            roomIsPlaying: false,
+            roomCurrentTime: 0,
+        }),
+    ).toBeNull();
 });
 
 describe('readPlaybackPositionSeconds', () => {
