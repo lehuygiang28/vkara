@@ -4,7 +4,9 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createTestRoom } from '../../../../packages/room/tests/fixtures/room';
 import { WebSocketProvider, useWebSocket } from '@/providers/websocket-provider';
+import { useJoinRoom } from '@/hooks/use-join-room';
 import { useWaitForRoomSession } from '@/hooks/use-room-session-ready';
+import { useRoomSettingsStore } from '@/store/roomSettingsStore';
 import { useWebSocketStore } from '@/store/websocketStore';
 import { useYouTubeStore } from '@/store/youtubeStore';
 import { saveRoomResume } from '@/lib/room-resume';
@@ -14,6 +16,9 @@ vi.mock('next/navigation', () => ({
     useSearchParams: () => new URLSearchParams(),
 }));
 vi.mock('@/env', () => ({ env: { NEXT_PUBLIC_WS_URL: 'wss://test.invalid' } }));
+vi.mock('@/locales/client', () => ({ useScopedI18n: () => String }));
+const toastError = vi.hoisted(() => vi.fn());
+vi.mock('sonner', () => ({ toast: { error: toastError } }));
 
 class Socket {
     static OPEN = 1;
@@ -72,12 +77,55 @@ afterEach(() => {
     act(() => root.unmount());
     useWebSocketStore.setState(useWebSocketStore.getInitialState());
     useYouTubeStore.setState(useYouTubeStore.getInitialState());
+    useRoomSettingsStore.setState(useRoomSettingsStore.getInitialState());
+    toastError.mockReset();
     localStorage.clear();
     sessionStorage.clear();
     document.body.replaceChildren();
     sockets.length = 0;
     vi.useRealTimers();
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
+});
+
+it('validates manual room IDs and scans before queuing a password-bearing admission', async () => {
+    function JoinProbe() {
+        const { joinRoom, joinFromScan, joinRoomId } = useJoinRoom();
+        return h(
+            'section',
+            null,
+            h('button', { onClick: () => joinRoom({ roomId: 'invalid' }) }, 'manual'),
+            h('button', { onClick: () => joinFromScan('not a room') }, 'invalid scan'),
+            h('button', { onClick: () => joinFromScan('vkara:5678:scan-password') }, 'valid scan'),
+            h('output', null, joinRoomId),
+        );
+    }
+    await act(async () => {
+        useYouTubeStore.getState().setRoom(null);
+        root.render(h(WebSocketProvider, { children: h(JoinProbe) }));
+    });
+    const [manual, invalid, scan] = document.querySelectorAll('button');
+    act(() => manual.click());
+    act(() => invalid.click());
+    expect(toastError).toHaveBeenCalledTimes(2);
+    expect(toastError).toHaveBeenLastCalledWith(
+        'invalidRoomId',
+        expect.objectContaining({ id: 'invalid-room-id' }),
+    );
+    expect(sockets[0].frames).toEqual([]);
+
+    act(() => scan.click());
+    expect(document.querySelector('output')?.textContent).toBe('5678');
+    expect(sockets[0].frames).toEqual([]);
+    act(() => sockets[0].open());
+    expect(sockets[0].frames.filter(({ type }) => type !== 'ping')).toEqual([
+        expect.objectContaining({
+            type: 'joinRoom',
+            roomId: '5678',
+            password: 'scan-password',
+            isTvClient: false,
+        }),
+    ]);
 });
 
 it('resumes on a new socket only after a matching admission, and clears only the closed room', async () => {
@@ -130,4 +178,39 @@ it('stays disconnected after an intentional close and times out session waiters'
     await vi.advanceTimersByTimeAsync(20000);
     expect(await waiting).toBe(false);
     expect(sockets).toHaveLength(1);
+});
+
+it('ignores background wakes and ordinary page shows, but wakes from the back-forward cache', () => {
+    act(() => sockets[0].open());
+    act(() => document.querySelector('button')?.click());
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    act(() => {
+        document.dispatchEvent(new Event('visibilitychange'));
+        window.dispatchEvent(new Event('online'));
+    });
+    expect(sockets).toHaveLength(1);
+
+    visibility.mockReturnValue('visible');
+    const pageShow = (persisted: boolean) =>
+        act(() => window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted })));
+    pageShow(false);
+    expect(sockets).toHaveLength(1);
+    pageShow(true);
+    expect(sockets).toHaveLength(2);
+    const second = sockets[1];
+    act(() => second.open());
+    const resume = second.frames.find(({ type }) => type === 'reJoinRoom');
+    expect(resume).toBeDefined();
+    act(() =>
+        second.receive({
+            type: 'roomJoined',
+            room,
+            requestId: resume?.id,
+            yourParticipantId: 'host',
+        }),
+    );
+    expect(document.body.textContent).toBe('OPEN:1234:true');
+    pageShow(true);
+    expect(sockets).toHaveLength(2);
+    expect(second.frames.filter(({ type }) => type === 'reJoinRoom')).toEqual([resume]);
 });
