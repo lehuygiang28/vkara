@@ -29,6 +29,8 @@
         "lint:fix": "turbo run lint:fix",
         "build": "turbo run build",
         "dev": "turbo run dev --filter='@vkara/web' --filter='@vkara/api'",
+        "dev:redis": "docker compose --profile dev up -d --wait redis",
+        "test:e2e": "REDIS_HOST=127.0.0.1 REDIS_PORT=6379 bunx playwright test --config apps/web/tests/e2e/playwright.config.ts",
         "format": "prettier --write .",
         "format:check": "prettier --check .",
         "test": "vitest run --config vitest.config.mts",
