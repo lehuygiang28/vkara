@@ -676,9 +676,28 @@ it('updates TV chrome and applies the room seek when a delayed YouTube iframe be
     await remote(38);
     expect(container.querySelector('.tv-player-top-bar h1')?.textContent).toBe(next.title);
     const player = connectPlayer();
+    expect(player.loadVideoById).toHaveBeenCalledWith(next.id);
     expect(player.seekTo).toHaveBeenCalledWith(45, true);
     expect(player.playVideo).toHaveBeenCalledOnce();
     expect(send).not.toHaveBeenCalled();
+});
+
+it('ignores state and error callbacks from the hidden YouTube iframe during a TikTok song', async () => {
+    await mount();
+    const player = connectPlayer({ seconds: 32 });
+    roomUpdate({ playingNow: tikTok, isPlaying: false });
+    await settle();
+    send.mockClear();
+
+    player.readyAgain();
+    player.updateState(YT.PlayerState.PLAYING);
+    player.updateState(YT.PlayerState.ENDED);
+    player.error(100);
+
+    expect(send).not.toHaveBeenCalled();
+    expect(player.setVolume).toHaveBeenCalledOnce();
+    expect(useYouTubeStore.getState().room?.isPlaying).toBe(false);
+    expect(container.querySelector('[aria-label=nextUpTitle]')).toBeNull();
 });
 
 it('focuses Create in the dedicated lobby after leaving a room with settings open', async () => {

@@ -151,8 +151,10 @@ function PlayerColumnInner({
 
     useEffect(() => {
         skippedUnplayableRef.current = null;
-        captionSyncCleanupRef.current?.();
-        captionSyncCleanupRef.current = null;
+        return () => {
+            captionSyncCleanupRef.current?.();
+            captionSyncCleanupRef.current = null;
+        };
     }, [playingNow?.id]);
 
     const playingNowId = playingNow?.id;
@@ -189,7 +191,7 @@ function PlayerColumnInner({
         (player: YT.Player) => {
             const currentRoom = useYouTubeStore.getState().room;
             const videoId = currentRoom?.playingNow?.id;
-            if (!currentRoom?.id || !videoId) {
+            if (!currentRoom?.id || !videoId || isTikTokPlayback({ video: currentRoom.playingNow })) {
                 return;
             }
 
@@ -287,6 +289,14 @@ function PlayerColumnInner({
     const onPlayerReady = (event: YT.PlayerEvent) => {
         setPlayer(event.target);
         const { room: currentRoom, volume: storedVolume } = useYouTubeStore.getState();
+        const currentVideo = currentRoom?.playingNow;
+        if (isTikTokPlayback({ video: currentVideo })) {
+            applyRoomPlaybackToPlayer(event.target, false);
+            return;
+        }
+        if (currentVideo && currentVideo.id !== embedSeedVideoIdRef.current) {
+            loadTrackOnPlayer(event.target, currentVideo.id, currentRoom.isPlaying);
+        }
         const targetVolume = Math.min(100, Math.max(0, currentRoom?.volume ?? storedVolume));
         event.target.setVolume(targetVolume);
         applyPreferredPlaybackQuality(event.target);
@@ -321,14 +331,16 @@ function PlayerColumnInner({
 
     const onPlayerStateChange = (event: YT.PlayerEvent) => {
         const currentRoom = useYouTubeStore.getState().room;
-        if (isTikTokPlayback({ video: currentRoom?.playingNow })) {
+        if (
+            !currentRoom || currentRoom.id !== roomId || isTikTokPlayback({ video: currentRoom.playingNow })
+        ) {
             return;
         }
 
         const playerState = event.target.getPlayerState();
 
-        if (effectiveLayoutMode !== 'remote' && roomId && !shouldSuppressPlaybackBroadcast()) {
-            const serverPlaying = currentRoom?.isPlaying ?? false;
+        if (effectiveLayoutMode !== 'remote' && !shouldSuppressPlaybackBroadcast()) {
+            const serverPlaying = currentRoom.isPlaying;
 
             if (isYoutubePlaybackIntentState(playerState)) {
                 const playing = playerState === YT.PlayerState.PLAYING;
