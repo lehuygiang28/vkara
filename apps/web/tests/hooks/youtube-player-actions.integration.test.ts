@@ -200,14 +200,17 @@ it('waits for a newly created player room before sending a queue command', async
     act(() => {
         pending = actions.handlePlayNextVideo();
     });
-    expect(send).toHaveBeenCalledExactlyOnceWith({ type: 'createRoom' });
+    const beforeJoin = send.mock.calls.slice();
     act(() => useYouTubeStore.setState({ volume: 42 }));
-    expect(send).toHaveBeenCalledTimes(1);
+    const afterUnrelatedUpdate = send.mock.calls.slice();
     await act(async () => {
         useYouTubeStore.setState({ room });
         await pending;
     });
-    expect(send).toHaveBeenLastCalledWith({ type: 'nextVideo' });
+    const create = [{ type: 'createRoom', isTvClient: true }];
+    expect(beforeJoin).toEqual([create]);
+    expect(afterUnrelatedUpdate).toEqual([create]);
+    expect(send.mock.calls).toEqual([create, [{ type: 'nextVideo' }]]);
 });
 
 it('does not wait for a later update when room creation supplies a room immediately', async () => {
@@ -215,7 +218,10 @@ it('does not wait for a later update when room creation supplies a room immediat
     act(() => useYouTubeStore.setState({ room: null }));
     send.mockImplementationOnce(() => useYouTubeStore.setState({ room }));
     await act(() => actions.handlePlayNextVideo());
-    expect(send.mock.calls).toEqual([[{ type: 'createRoom' }], [{ type: 'nextVideo' }]]);
+    expect(send.mock.calls).toEqual([
+        [{ type: 'createRoom', isTvClient: true }],
+        [{ type: 'nextVideo' }],
+    ]);
 });
 
 it('pauses the active TikTok through the room and updates local playback state', async () => {

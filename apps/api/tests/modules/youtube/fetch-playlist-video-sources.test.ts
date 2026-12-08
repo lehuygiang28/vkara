@@ -109,7 +109,7 @@ beforeEach(() => {
 describe('standard playlist sources', () => {
     it('defaults to full SDK pagination and caps the returned rows', async () => {
         const items = [compact(FIRST_ID)];
-        const next = vi.fn(async (_pages: number) => {
+        const next = vi.fn<(pages: number) => Promise<void>>(async () => {
             items.push(compact(SECOND_ID), compact(THIRD_ID));
         });
         getPlaylist.mockResolvedValue({ videos: { items, continuation: 'page-2', next } });

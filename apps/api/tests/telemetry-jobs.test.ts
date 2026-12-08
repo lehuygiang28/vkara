@@ -7,7 +7,9 @@ import { attachWorkerFailureCapture, watchRedisClient, withCronMonitor } from '.
 const sentry = vi.hoisted(() => ({
     isInitialized: vi.fn(),
     isEnabled: vi.fn(),
-    withMonitor: vi.fn((_slug: string, work: () => unknown, _config: object) => work()),
+    withMonitor: vi.fn<(slug: string, work: () => unknown, config: object) => unknown>(
+        (_slug, work) => work(),
+    ),
     captureUnexpected: vi.fn(),
     logError: vi.fn(),
 }));

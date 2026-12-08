@@ -1,8 +1,12 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { normalizePersistedRoom } from '../src/persisted-room';
 
 describe('normalizePersistedRoom invalid / hostile blobs', () => {
+    afterEach(() => {
+        vi.restoreAllMocks();
+    });
+
     it('returns null without throwing for garbage roots', () => {
         expect(normalizePersistedRoom(null)).toBeNull();
         expect(normalizePersistedRoom(undefined)).toBeNull();
@@ -21,7 +25,7 @@ describe('normalizePersistedRoom invalid / hostile blobs', () => {
 
     it('restores a legacy participant with defaults and ignores unreadable records', () => {
         const now = 1_700_000_000_000;
-        using clock = vi.spyOn(Date, 'now').mockReturnValue(now);
+        vi.spyOn(Date, 'now').mockReturnValue(now);
         const blob = JSON.parse(`{
             "id": "5678",
             "participants": {

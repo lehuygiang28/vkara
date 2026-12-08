@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useWhisperRecording } from '@/hooks/use-whisper-recording';
 
 class Recorder {
+    static instance: Recorder;
     static isTypeSupported = vi.fn<(type: string) => boolean>();
 
     state = 'inactive';
@@ -16,7 +17,7 @@ class Recorder {
 
     constructor(_stream: MediaStream, options?: MediaRecorderOptions) {
         this.mimeType = options?.mimeType ?? '';
-        recorder = this;
+        Recorder.instance = this;
     }
 
     start() {
@@ -36,7 +37,6 @@ const getUserMedia = vi.fn();
 const fetchAudio = vi.fn<typeof fetch>();
 const onTranscript = vi.fn();
 const onError = vi.fn();
-let recorder: Recorder;
 let root: Root;
 let recording: ReturnType<typeof useWhisperRecording>;
 
@@ -74,7 +74,7 @@ it('auto-stops at 15 seconds, uploads the MP4, and does not restart while transc
     await toggle();
     expect(getUserMedia).toHaveBeenCalledExactlyOnceWith({ audio: true });
     expect(recording.isRecording).toBe(true);
-    recorder.emitAudio();
+    Recorder.instance.emitAudio();
     act(() => vi.advanceTimersByTime(14_999));
     expect(fetchAudio).not.toHaveBeenCalled();
     await act(async () => vi.advanceTimersByTime(1));
@@ -121,7 +121,7 @@ it.each([
     fetchAudio.mockImplementation(async () => result());
     act(() => root.render(createElement(Probe, {})));
     await toggle();
-    recorder.emitAudio();
+    Recorder.instance.emitAudio();
     await toggle();
     expect(fetchAudio).toHaveBeenCalledTimes(1);
     expect(onTranscript).not.toHaveBeenCalled();
@@ -133,14 +133,14 @@ it('does not upload an empty recording and releases the microphone on recorder e
     act(() => root.render(createElement(Probe, {})));
     act(() => recording.stopListening());
     await toggle();
-    recorder.ondataavailable?.({ data: new Blob([]) });
+    Recorder.instance.ondataavailable?.({ data: new Blob([]) });
     await toggle();
     expect(stopTrack).toHaveBeenCalledTimes(1);
     expect(onError).toHaveBeenCalledExactlyOnceWith('no-speech');
 
     await toggle();
-    recorder.state = 'inactive';
-    act(() => recorder.onerror?.());
+    Recorder.instance.state = 'inactive';
+    act(() => Recorder.instance.onerror?.());
     expect(stopTrack).toHaveBeenCalledTimes(2);
     expect(onError).toHaveBeenLastCalledWith('audio-capture');
     expect(recording.isRecording).toBe(false);

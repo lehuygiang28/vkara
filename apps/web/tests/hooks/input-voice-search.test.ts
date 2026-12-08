@@ -6,8 +6,9 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useVoiceSearch } from '@/hooks/use-voice-search';
 import { useAppSettingsStore } from '@/store/appSettingsStore';
 
-let recognition: BrowserRecognition;
 class BrowserRecognition {
+    static instance: BrowserRecognition;
+
     lang = '';
     onstart: (() => void) | null = null;
     onend: (() => void) | null = null;
@@ -18,7 +19,7 @@ class BrowserRecognition {
     abort = vi.fn();
 
     constructor() {
-        recognition = this;
+        BrowserRecognition.instance = this;
     }
 
     start() {
@@ -33,8 +34,9 @@ class BrowserRecognition {
     }
 }
 
-let recorder: BrowserRecorder;
 class BrowserRecorder {
+    static instance: BrowserRecorder;
+
     static isTypeSupported(type: string) {
         return type === 'audio/mp4';
     }
@@ -46,7 +48,7 @@ class BrowserRecorder {
 
     constructor(_stream: MediaStream, options: MediaRecorderOptions) {
         this.mimeType = options.mimeType ?? '';
-        recorder = this;
+        BrowserRecorder.instance = this;
     }
 
     start() {
@@ -101,13 +103,13 @@ it('uses browser speech by default, reports interim and final text, and aborts o
     await act(() => root.render(createElement(Probe)));
     expect(voice.voiceEngine).toBe('webspeech');
     expect(voice.whisperAvailable).toBe(true);
-    expect(recognition.lang).toBe('vi-VN');
+    expect(BrowserRecognition.instance.lang).toBe('vi-VN');
 
     act(() => voice.toggleListening());
     expect(voice.isRecording).toBe(true);
     act(() => {
-        recognition.emitResult('  tinh ', false);
-        recognition.emitResult('  tinh ca ', true);
+        BrowserRecognition.instance.emitResult('  tinh ', false);
+        BrowserRecognition.instance.emitResult('  tinh ca ', true);
     });
     expect(transcript.mock.calls).toEqual([
         ['tinh', false],
@@ -118,13 +120,13 @@ it('uses browser speech by default, reports interim and final text, and aborts o
     expect(voice.isListening).toBe(false);
 
     act(() => voice.toggleListening());
-    act(() => recognition.onerror?.({ error: 'not-allowed' }));
+    act(() => BrowserRecognition.instance.onerror?.({ error: 'not-allowed' }));
     expect(error).toHaveBeenCalledExactlyOnceWith('not-allowed');
     expect(voice.isListening).toBe(false);
     expect(getUserMedia).not.toHaveBeenCalled();
 
     act(() => root.render(null));
-    expect(recognition.abort).toHaveBeenCalledTimes(1);
+    expect(BrowserRecognition.instance.abort).toHaveBeenCalledTimes(1);
 });
 
 it('uploads recorded audio at the time limit and keeps voice search busy until transcription returns', async () => {
@@ -143,7 +145,7 @@ it('uploads recorded audio at the time limit and keeps voice search busy until t
 
     const chunk = new Blob(['recorded audio'], { type: 'audio/mp4' });
     act(() => {
-        recorder.ondataavailable?.({ data: chunk });
+        BrowserRecorder.instance.ondataavailable?.({ data: chunk });
         vi.advanceTimersByTime(14_999);
     });
     expect(voice.isRecording).toBe(true);

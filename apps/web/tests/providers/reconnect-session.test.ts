@@ -73,7 +73,10 @@ function Consumer() {
     return h(
         'button',
         {
-            onClick: () => ensureConnectedAndSend({ type: 'joinRoom', roomId: room.id }),
+            onClick: () =>
+                isRoomSessionReady && youtube().room
+                    ? ensureConnectedAndSend({ type: 'leaveRoom' })
+                    : ensureConnectedAndSend({ type: 'joinRoom', roomId: room.id }),
         },
         `${connectionStatus}:${isRoomSessionReady}`,
     );
@@ -167,15 +170,57 @@ it.each([
     expect(socket.requests).toMatchObject([{ roomId: room.id, ...expected }]);
 });
 
+it('drops a cold remote room that has no resume proof', async () => {
+    youtube().setRoom(room);
+    const socket = await mount();
+    socket.open();
+    expect(youtube()).toMatchObject({ room: null, tvSuppressAutoCreate: false });
+    expect(socket.requests).toEqual([]);
+});
+
+it('recovers a cold TV snapshot without resume proof and retries on a replacement socket', async () => {
+    youtube().setLayoutMode('player');
+    youtube().setRoom(room);
+    const first = await mount();
+    first.open();
+    const recovery = {
+        type: 'createRoom',
+        isTvClient: true,
+        preferredRoomId: room.id,
+        restore: { volume: 28, currentTime: 17 },
+    };
+    expect(first.requests).toMatchObject([recovery]);
+    expect(youtube().tvSuppressAutoCreate).toBe(false);
+    expect(document.body.textContent).toBe('OPEN:false');
+
+    act(() => first.close());
+    act(() => vi.advanceTimersByTime(800));
+    const second = sockets[1];
+    second.open();
+    expect(second.requests).toMatchObject([recovery]);
+});
+
 it.each(['remote', 'player'] as const)(
-    'drops a cold %s room that has no resume proof',
+    'handles owner resume proof after explicit leave in %s layout',
     async (layout) => {
         youtube().setLayoutMode(layout);
         youtube().setRoom(room);
+        saveRoomResume(room.id, proof);
         const socket = await mount();
         socket.open();
-        expect(youtube()).toMatchObject({ room: null, tvSuppressAutoCreate: layout === 'player' });
-        expect(socket.requests).toEqual([]);
+        socket.receive({
+            type: 'roomJoined',
+            requestId: socket.requests[0].id,
+            room,
+            yourId: 'socket',
+            yourParticipantId: proof.participantId,
+        });
+        act(() => document.querySelector('button')?.click());
+        const leave = socket.requests.at(-1);
+        expect(leave).toMatchObject({ type: 'leaveRoom' });
+        socket.receive({ type: 'leftRoom', requestId: leave?.id, roomId: room.id });
+
+        expect(readRoomResume(room.id)).toEqual(layout === 'remote' ? proof : undefined);
     },
 );
 
@@ -229,6 +274,63 @@ it('opens a fresh TV room when the dedicated TV route has no prior session', asy
     const socket = await mount();
     socket.open();
     expect(socket.requests).toMatchObject([{ type: 'createRoom', isTvClient: true }]);
+});
+
+it('recovers the orphaned TV room code after the server denies its stored proof', async () => {
+    pathname = '/tv';
+    saveRoomResume(room.id, proof);
+    const socket = await mount();
+    socket.open();
+    expect(socket.requests).toMatchObject([
+        { type: 'reJoinRoom', roomId: room.id, resume: { token: proof.token } },
+    ]);
+    socket.receive({
+        type: 'errorWithCode',
+        code: ErrorCode.RESUME_DENIED,
+        requestId: socket.requests[0].id,
+    });
+    act(() => window.dispatchEvent(new Event('focus')));
+    expect(socket.requests).toHaveLength(2);
+    expect(socket.requests[1]).toMatchObject({
+        type: 'createRoom',
+        isTvClient: true,
+        preferredRoomId: room.id,
+        restore: { videoQueue: [], playingNow: null },
+    });
+    expect(socket.requests[1]).not.toHaveProperty('password');
+    expect(readRoomResume(room.id)).toBeUndefined();
+});
+
+it('recovers the TV room code from an unreadable orphaned credential', async () => {
+    pathname = '/tv';
+    localStorage.setItem(`vkara-room-resume:${room.id}`, '{');
+    const socket = await mount();
+    socket.open();
+    expect(socket.requests).toMatchObject([
+        { type: 'createRoom', preferredRoomId: room.id, isTvClient: true, restore: { videoQueue: [] } },
+    ]);
+    expect(localStorage.getItem(`vkara-room-resume:${room.id}`)).toBeNull();
+});
+
+it('prefers a TV invite over orphan recovery without falling back after resume denial', async () => {
+    pathname = '/tv';
+    search = `roomId=${room.id}`;
+    saveRoomResume(room.id, proof);
+    saveRoomResume('5678', proof);
+    const socket = await mount();
+    socket.open();
+    expect(socket.requests).toMatchObject([{ type: 'reJoinRoom', roomId: room.id }]);
+    socket.receive({
+        type: 'errorWithCode',
+        code: ErrorCode.RESUME_DENIED,
+        requestId: socket.requests[0].id,
+    });
+    act(() => window.dispatchEvent(new Event('focus')));
+    expect(youtube()).toMatchObject({ room: null, tvSuppressAutoCreate: true });
+    expect(socket.requests.map(({ type }) => type)).toEqual(['reJoinRoom']);
+    expect(readRoomResume('5678')).toEqual(proof);
+    act(() => document.querySelector('button')?.click());
+    expect(socket.requests.map(({ type }) => type)).toEqual(['reJoinRoom', 'joinRoom']);
 });
 
 it('does not retry an abandoned remote room on a late NOT_IN_ROOM', async () => {

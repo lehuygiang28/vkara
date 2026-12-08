@@ -214,13 +214,13 @@ it('creates a host room before importing a playlist', async () => {
     await act(async () => {
         void actions.handleImportPlaylist(playlist);
     });
-    expect(send.mock.calls.flat()).toEqual([{ type: 'createRoom' }]);
-
+    const beforeJoin = send.mock.calls.flat();
     await act(async () => {
         setRoom({ playingNow: null });
     });
+    expect(beforeJoin).toEqual([{ type: 'createRoom', isTvClient: true }]);
     expect(send.mock.calls.flat()).toEqual([
-        { type: 'createRoom' },
+        { type: 'createRoom', isTvClient: true },
         { type: 'importPlaylist', playlistUrlOrId: playlist },
     ]);
     expect(useActionFeedbackStore.getState()).toMatchObject({
@@ -245,7 +245,7 @@ it('reports a room creation timeout and does not send the queued action on a lat
     await act(async () => {
         setRoom();
     });
-    expect(send.mock.calls.flat()).toEqual([{ type: 'createRoom' }]);
+    expect(send.mock.calls.flat()).toEqual([{ type: 'createRoom', isTvClient: true }]);
 });
 
 it('applies volume locally even if the open socket never rejoins the room', async () => {

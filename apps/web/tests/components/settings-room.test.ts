@@ -102,10 +102,10 @@ it('reveals the saved password and copies the displayed URL and password-backed 
 });
 
 it('waits for a host ticket, reports clipboard failure and allows retry', async () => {
-    let finish = (_token: string) => {};
-    mint.mockReturnValueOnce(new Promise<string>(resolve => { finish = resolve; }));
+    const { promise, resolve } = Promise.withResolvers<string>();
+    mint.mockReturnValueOnce(promise);
     await render(); expect(button('copyAgentInstructions').disabled).toBe(true);
-    await act(async () => finish('fresh-ticket'));
+    await act(async () => resolve('fresh-ticket'));
     copy.mockResolvedValueOnce(false);
     await click('copyAgentInstructions');
     expect(copy).toHaveBeenCalledWith(expect.stringContaining('fresh-ticket'));
