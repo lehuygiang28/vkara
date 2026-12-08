@@ -3,11 +3,21 @@ import { normalizePersistedRoom, type PersistedRoom, type RawClientMessage } fro
 import type { YouTubeVideo } from '@vkara/youtube';
 import React, { act, createElement as h } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { toast as sonner } from 'sonner';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
+import { ConnectionStatusToast } from '@/components/connection-status-toast';
+import { MobileBottomNav } from '@/components/pages/youtube/MobileBottomNav';
 import { PlayerControls } from '@/components/pages/youtube/PlayerControls';
+import { PlayerControlsTabs } from '@/components/pages/youtube/PlayerControlsTabs';
 import { RemoteShell } from '@/components/pages/youtube/RemoteShell';
+import { RemoteChromeProvider } from '@/components/pages/youtube/remote-chrome/provider';
+import { VideoCabinet } from '@/components/pages/youtube/VideoCabinet';
+import { TooltipProvider } from '@/components/ui/tooltip';
+import { REMOTE_CHROME_DATASET } from '@/lib/remote-chrome';
+import { SESSION_NOT_READY_TOAST_ID } from '@/lib/session-toast';
 import { resetPlaybackSyncForTests } from '@/lib/youtube-playback-sync';
+import { useCabinetStore } from '@/store/cabinetStore';
 import { useWebSocketStore } from '@/store/websocketStore';
 import { useYouTubeStore } from '@/store/youtubeStore';
 
@@ -132,8 +142,10 @@ afterEach(() => {
     act(() => root.unmount());
     document.body.replaceChildren();
     useYouTubeStore.setState(useYouTubeStore.getInitialState());
+    useCabinetStore.setState(useCabinetStore.getInitialState());
     useWebSocketStore.setState(useWebSocketStore.getInitialState());
     resetPlaybackSyncForTests();
+    vi.useRealTimers();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
 });
@@ -379,4 +391,154 @@ it('shows a pending autoplay song only while the queue is empty and lets users l
     await click(button('searchCta'));
     expect(document.querySelector('h1')?.textContent).toBe('Search panel');
     expect(button('search').getAttribute('aria-current')).toBe('page');
+});
+
+it('uses the empty controls shortcuts and selects a secondary tab by keyboard', async () => {
+    setRoom({ playingNow: null });
+    useYouTubeStore.setState({ currentTab: 'controls' });
+    await render(h(RemoteChromeProvider, {
+        mode: REMOTE_CHROME_DATASET.modes.full,
+        hasPlaying: false,
+        showNowPlayingBar: false,
+        children: h(React.Fragment, null, h(PlayerControlsTabs), h(MobileBottomNav)),
+    }));
+
+    await click(button('openQueue'));
+    expect(button('youtubePage.queueBadgeLabel: 0').getAttribute('aria-current')).toBe('page');
+    await click(button('controls'));
+    await click(button('openSearch'));
+    expect(button('search').getAttribute('aria-current')).toBe('page');
+
+    const trigger = button('more');
+    await press(trigger, 'ArrowDown');
+    const cabinet = menuItem('menuitem', 'cabinet');
+    expect(document.activeElement).toBe(cabinet);
+    await press(cabinet, 'ArrowDown');
+    const history = menuItem('menuitem', 'history');
+    await act(() => vi.waitFor(() => expect(document.activeElement).toBe(history)));
+    await press(history, 'Enter');
+    expect(useYouTubeStore.getState().currentTab).toBe('history');
+    expect(document.querySelector('[role="menu"]')).toBeNull();
+    await act(() => vi.waitFor(() => expect(document.activeElement).toBe(trigger)));
+
+    await press(trigger, 'Enter');
+    await press(menuItem('menuitem', 'cabinet'), 'Enter');
+    expect(useYouTubeStore.getState().currentTab).toBe('cabinet');
+    await click(button('search'));
+    expect(useYouTubeStore.getState().currentTab).toBe('search');
+    expect(send).not.toHaveBeenCalled();
+});
+
+it('dismisses a redundant session toast only when a sustained outage takes over', async () => {
+    vi.useFakeTimers();
+    const dismiss = vi.spyOn(sonner, 'dismiss').mockImplementation(id => id ?? 'all');
+    const status = () => document.querySelector('[role="status"]');
+    const advance = (ms: number) => act(() => vi.advanceTimersByTime(ms));
+    await render(h(ConnectionStatusToast));
+
+    act(() => useWebSocketStore.setState({ connectionStatus: 'CONNECTING' }));
+    advance(499);
+    expect(status()?.closest('[aria-hidden="true"]')).not.toBeNull();
+    act(() => useWebSocketStore.setState({ connectionStatus: 'OPEN' }));
+    advance(800);
+    expect(dismiss).not.toHaveBeenCalled();
+
+    act(() => useWebSocketStore.setState({ connectionStatus: 'CONNECTING' }));
+    advance(500);
+    expect(dismiss).toHaveBeenCalledExactlyOnceWith(SESSION_NOT_READY_TOAST_ID);
+    expect(status()?.closest('[aria-hidden="true"]')).toBeNull();
+    expect(status()?.textContent).toBe('connecting');
+    act(() => useWebSocketStore.setState({ connectionStatus: 'CLOSED' }));
+    expect(status()?.textContent).toBe('offline');
+    expect(dismiss).toHaveBeenCalledOnce();
+
+    act(() => useWebSocketStore.setState({ connectionStatus: 'OPEN' }));
+    advance(799);
+    expect(status()?.closest('[aria-hidden="true"]')).toBeNull();
+    advance(1);
+    expect(status()?.closest('[aria-hidden="true"]')).not.toBeNull();
+});
+
+it('offers photo navigation instead of seeking and lets users save and remove the active post', async () => {
+    const photo: YouTubeVideo = {
+        ...song,
+        id: '1234567890123456789',
+        url: 'https://www.tiktok.com/@artist/photo/1234567890123456789',
+        source: 'tiktok',
+        type: 'photo',
+        tiktokImageCount: 3,
+    };
+    setRoom({ playingNow: photo });
+    useYouTubeStore.setState({ currentTab: 'controls' });
+    await render(h(RemoteShell));
+    expect(document.querySelector('[aria-label="playbackProgress"]')).toBeNull();
+    const previous = button('tiktokPhotoPrev');
+    expect(previous.disabled).toBe(true);
+    await click(previous);
+    expect(send).not.toHaveBeenCalled();
+    await click(button('tiktokPhotoNext'));
+    expect(send).toHaveBeenCalledExactlyOnceWith({ type: 'tiktokNavigatePhoto', videoId: photo.id, index: 1 });
+
+    await click(button('save'));
+    expect(useCabinetStore.getState().savedIds.has(photo.id)).toBe(true);
+    expect(button('remove').getAttribute('aria-pressed')).toBe('true');
+    await click(button('remove'));
+    expect(useCabinetStore.getState().savedIds.has(photo.id)).toBe(false);
+    expect(button('save').getAttribute('aria-pressed')).toBe('false');
+
+    setRoom({ playingNow: { ...song, isLive: true } });
+    expect(findButton('tiktokPhotoNext')).toBeUndefined();
+    expect(document.querySelector('[aria-label="playbackProgress"]')).toBeNull();
+    setRoom();
+    expect(document.querySelector('[aria-label="playbackProgress"]')).not.toBeNull();
+});
+
+it('commits a volume keyboard adjustment exactly once and clamps at both ends', async () => {
+    await render(h(PlayerControls, { variant: 'panel' }));
+    const thumb = document.querySelector<HTMLElement>('[role="slider"][aria-valuemax="100"]');
+    if (!thumb) throw new Error('Missing volume slider');
+
+    await press(thumb, 'End');
+    expect(useYouTubeStore.getState().volume).toBe(100);
+    await press(thumb, 'ArrowRight');
+    await press(thumb, 'Home');
+    expect(useYouTubeStore.getState().volume).toBe(0);
+    await press(thumb, 'ArrowLeft');
+    expect(send.mock.calls.flat()).toEqual([
+        { type: 'setVolume', volume: 100 },
+        { type: 'setVolume', volume: 0 },
+    ]);
+});
+
+it('dispatches saved-library actions for the selected song and confirms clearing the library', async () => {
+    setRoom({ playingNow: null });
+    useYouTubeStore.setState({ currentTab: 'cabinet' });
+    useCabinetStore.getState().toggle(next);
+    await render(h(TooltipProvider, null, h(VideoCabinet)));
+    const row = [...document.querySelectorAll<HTMLElement>('[role="button"]')].find(element =>
+        element.textContent?.includes(next.title),
+    );
+    if (!row) throw new Error('Missing saved song');
+
+    for (const action of ['playNowShort', 'addToQueueShort', 'playNextShort']) {
+        await press(row, 'Enter');
+        await click(button(action));
+        expect(findButton(action)).toBeUndefined();
+    }
+    await click(button('addAll'));
+    expect(send.mock.calls.flat()).toEqual([
+        { type: 'playNow', video: next },
+        { type: 'addVideo', video: next },
+        { type: 'addVideoAndMoveToTop', video: next },
+        { type: 'addVideos', videos: [next] },
+    ]);
+
+    await click(button('clear'));
+    await click(button('cancel'));
+    expect(useCabinetStore.getState().savedIds.has(next.id)).toBe(true);
+    await click(button('clear'));
+    await click(button('confirm'));
+    expect(useCabinetStore.getState().videos).toEqual([]);
+    await click(button('searchCta'));
+    expect(useYouTubeStore.getState().currentTab).toBe('search');
 });

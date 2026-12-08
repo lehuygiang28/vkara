@@ -1,11 +1,12 @@
 // @vitest-environment happy-dom
-import { act, createElement } from 'react';
+import React, { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import { useRemoteVolumeSlider } from '@/hooks/use-remote-volume-slider';
 import { useScrubberValue } from '@/hooks/use-scrubber-value';
 import { resetVolumeRemoteSyncForTests, shouldApplyRemoteVolumeChange } from '@/lib/remote-gesture-sync';
 import { useYouTubeStore } from '@/store/youtubeStore';
+import { VolumeScrubber } from '@/components/pages/youtube/VolumeScrubber';
 
 function mount<T>(useValue: () => T) {
     const root = createRoot(document.createElement('div'));
@@ -70,6 +71,45 @@ it('does not send an older queued preview after the final keyboard commit', () =
     } finally {
         slider.unmount();
         vi.useRealTimers();
+        vi.unstubAllGlobals();
+    }
+});
+
+it('displays clamped volume and ends a cancelled pointer gesture without committing', () => {
+    vi.stubGlobal('React', React);
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const container = document.createElement('div');
+    const root = createRoot(container);
+    const handlers = {
+        onPointerDown: vi.fn(), onPointerUp: vi.fn(),
+        onPointerCancel: vi.fn(),
+        onValueChange: vi.fn(), onValueCommit: vi.fn(),
+    };
+    function render(shownVolume: number, isAdjusting: boolean, disabled = false) {
+        act(() => root.render(createElement(VolumeScrubber, {
+            shownVolume, isAdjusting, disabled, ariaLabel: 'Volume', handlers, showDragValue: true,
+        })));
+    }
+    try {
+        render(120, true);
+        const slider = container.querySelector('[aria-label=Volume]');
+        const track = slider?.parentElement;
+        if (!track || !slider) throw new Error('Expected a volume control');
+        expect(slider.getAttribute('aria-valuetext')).toBe('100%');
+        expect(container.textContent).toContain('100');
+        act(() => track.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })));
+        act(() => track.dispatchEvent(new PointerEvent('pointercancel', { bubbles: true })));
+        expect(handlers.onPointerDown).toHaveBeenCalledOnce();
+        expect(handlers.onPointerUp).toHaveBeenCalledOnce();
+        expect(handlers.onValueCommit).not.toHaveBeenCalled();
+
+        render(-4, false, true);
+        expect(slider.getAttribute('aria-valuetext')).toBe('0%');
+        expect(container.textContent).not.toContain('100');
+        act(() => track.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })));
+        expect(handlers.onPointerDown).toHaveBeenCalledOnce();
+    } finally {
+        act(() => root.unmount());
         vi.unstubAllGlobals();
     }
 });

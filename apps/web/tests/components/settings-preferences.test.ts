@@ -4,11 +4,13 @@ import { createRoot, type Root } from 'react-dom/client';
 import { ThemeProvider } from 'next-themes';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { AppearanceSettingsInline } from '@/components/settings/appearance-settings-inline';
+import { LayoutModePicker } from '@/components/layout-mode-picker';
 import { SearchHistorySettingsRow } from '@/components/settings/search-history-settings-row';
 import { VoiceSearchSettingsRow } from '@/components/settings/voice-search-settings-row';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { useAppSettingsStore } from '@/store/appSettingsStore';
 import { usePersonalizationStore } from '@/store/personalizationStore';
+import { useYouTubeStore } from '@/store/youtubeStore';
 
 const { push, refresh } = vi.hoisted(() => ({ push: vi.fn(), refresh: vi.fn() }));
 vi.mock('next/navigation', () => ({
@@ -40,7 +42,35 @@ beforeEach(() => {
 afterEach(() => {
     act(() => root.unmount());
     document.body.replaceChildren();
+    useYouTubeStore.setState(useYouTubeStore.getInitialState());
     vi.unstubAllGlobals();
+});
+
+it('describes each layout and changes it from the keyboard-accessible picker', () => {
+    act(() => root.render(h(LayoutModePicker, { tone: 'dark', labelStyle: 'short' })));
+    const select = document.querySelector<HTMLElement>('[role=combobox]');
+    if (!select) throw new Error('Missing layout picker');
+    expect(document.querySelector('label')?.textContent).toBe('youtubePage.layout');
+    expect(document.body.textContent).toContain('youtubePage.layoutAutoDesc');
+
+    for (const [mode, description] of [
+        ['remote', 'layoutRemoteDesc'], ['player', 'layoutPlayerDesc'], ['both', 'layoutBothDesc'],
+    ] as const) {
+        act(() => select.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
+        const label = description.replace(/Desc$/, '');
+        const option = Array.from(document.querySelectorAll<HTMLElement>('[role=option]')).find(
+            (item) => item.textContent === `youtubePage.${label}`,
+        );
+        if (!option) throw new Error(`Missing ${mode} option`);
+        act(() => option.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
+        expect(useYouTubeStore.getState()).toMatchObject({ layoutMode: mode, layoutModeSource: 'user' });
+        expect(document.body.textContent).toContain(`youtubePage.${description}`);
+    }
+
+    act(() => root.render(h(LayoutModePicker, { showLabel: false, showDescription: false })));
+    expect(document.querySelector('label')).toBeNull();
+    expect(document.body.textContent).not.toContain('youtubePage.layoutBothDesc');
+    expect(document.querySelector('[role=combobox]')?.getAttribute('aria-label')).toBe('youtubePage.selectLayoutMode');
 });
 
 function button(name: string) {

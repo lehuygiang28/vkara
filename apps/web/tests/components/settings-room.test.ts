@@ -155,3 +155,45 @@ it.each(['promote', 'kick', 'demote'])('targets the selected participant when ch
     }
     expect(send).toHaveBeenLastCalledWith({ type: `${action}Participant`, targetDeviceId: 'guest' });
 });
+
+it('limits moderation to hosts, allows only demotion of a TV, and discards cancelled actions', async () => {
+    const member = { deviceId: 'host', displayName: 'Phone', role: 'member' as const, joinedAt: 2, lastSeen: 2, connectionIds: [], isTvConnection: false, isAgent: false };
+    const tv = { ...member, deviceId: 'tv', displayName: 'Main TV', role: 'host' as const, isTvConnection: true };
+    const guest = { ...member, deviceId: 'guest', displayName: 'Guest', joinedAt: 1 };
+    const participants = { guest, host: member, tv };
+    const renderParticipants = (hostDeviceId: string) =>
+        act(() => root.render(h(ParticipantsPanel, { participants, hostDeviceId })));
+    const press = (target: HTMLElement, key: string) => act(async () => {
+        target.focus();
+        target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+    });
+    const select = async (label: string) => {
+        await press(button('participantActionsFor'), 'Enter');
+        const item = [...document.querySelectorAll<HTMLElement>('[role=menuitem]')].find(el => el.textContent === label);
+        if (!item) throw new Error(`Missing menu item: ${label}`);
+        await press(item, 'Enter');
+    };
+
+    renderParticipants('tv');
+    expect(document.querySelectorAll('[aria-haspopup="menu"]')).toHaveLength(0);
+    participantId = 'tv';
+    renderParticipants('tv');
+    expect(document.querySelectorAll('[aria-haspopup="menu"]')).toHaveLength(2);
+    await select('kick');
+    await click('cancel');
+    expect(document.querySelector('[role=dialog]')).toBeNull();
+
+    await select('promote');
+    const dialog = document.querySelector<HTMLElement>('[role=dialog]');
+    if (!dialog) throw new Error('Missing promotion dialog');
+    await press(dialog, 'Escape');
+    expect(document.querySelector('[role=dialog]')).toBeNull();
+    expect(send).not.toHaveBeenCalled();
+
+    participantId = 'host';
+    renderParticipants('host');
+    const trigger = [...document.querySelectorAll<HTMLButtonElement>('[aria-haspopup="menu"]')][0];
+    if (!trigger) throw new Error('Missing TV moderation trigger');
+    await press(trigger, 'Enter');
+    expect([...document.querySelectorAll('[role=menuitem]')].map(item => item.textContent)).toEqual(['demote']);
+});
