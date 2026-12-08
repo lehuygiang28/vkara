@@ -15,6 +15,7 @@ export function usePlaylistDetails(listId: string, options?: UsePlaylistDetailsO
     const query = useQuery({
         queryKey: queryKeys.playlist(listId, videoLimit ?? null, fetchAll),
         enabled: listId.length > 0,
+        staleTime: 10 * 60_000,
         queryFn: ({ signal }) => fetchPlaylistDetails(listId, { videoLimit, fetchAll }, signal),
     });
 

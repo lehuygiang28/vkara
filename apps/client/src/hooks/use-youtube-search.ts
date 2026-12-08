@@ -1,9 +1,10 @@
-import { useMemo } from 'react';
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { useEffect, useMemo, useRef } from 'react';
+import { keepPreviousData, useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { blendSuggestions } from '@vkara/personalization';
 import type { YouTubeVideo } from '@vkara/youtube';
 
 import { useExperimentsEnabled } from '@/lib/experiments';
+import { shouldRecordSearch } from '@/lib/record-search';
 import { queryKeys } from '@/query/keys';
 import { nextSearchCursor, type SearchCursor } from '@/query/search-cursor';
 import { searchFirstPage, searchNextPage, type SearchPageResult } from '@/lib/search-providers';
@@ -43,12 +44,12 @@ export function useSearchResults() {
     const query = useInfiniteQuery({
         queryKey: queryKeys.search(provider, trimmed, isKaraoke),
         enabled: trimmed.length > 0,
+        staleTime: 5 * 60_000,
+        gcTime: 30 * 60_000,
         initialPageParam: null as SearchCursor | null,
-        queryFn: async ({ pageParam, signal }) => {
+        queryFn: ({ pageParam, signal }) => {
             if (!pageParam) {
-                const result = await searchFirstPage({ query: trimmed, isKaraoke, signal });
-                usePersonalizationStore.getState().recordSearch(trimmed, isKaraoke);
-                return result;
+                return searchFirstPage({ query: trimmed, isKaraoke, signal });
             }
             return searchNextPage({
                 query: trimmed,
@@ -61,6 +62,34 @@ export function useSearchResults() {
         },
         getNextPageParam: (last) => nextSearchCursor(provider, last),
     });
+
+    const recorded = useRef<{ key: string; at: number } | null>(null);
+    const searchKey = `${provider}:${trimmed}:${isKaraoke}`;
+    useEffect(() => {
+        if (
+            !shouldRecordSearch({
+                fetchedAfterMount: query.isFetchedAfterMount,
+                pageCount: query.data?.pages.length ?? 0,
+                trimmed,
+                key: searchKey,
+                dataUpdatedAt: query.dataUpdatedAt,
+                recordedKey: recorded.current?.key ?? null,
+                recordedAt: recorded.current?.at ?? null,
+            })
+        ) {
+            return;
+        }
+        recorded.current = { key: searchKey, at: query.dataUpdatedAt };
+        usePersonalizationStore.getState().recordSearch(trimmed, isKaraoke);
+    }, [
+        isKaraoke,
+        provider,
+        query.data,
+        query.dataUpdatedAt,
+        query.isFetchedAfterMount,
+        searchKey,
+        trimmed,
+    ]);
 
     const searchResults = useMemo(() => pagesToVideos(query.data?.pages), [query.data]);
     const firstPageFailed = query.isError && searchResults.length === 0;
@@ -85,6 +114,8 @@ export function useSearchSuggestions(input: string, localQueries: string[]) {
     const query = useQuery({
         queryKey: queryKeys.suggestions(trimmed),
         enabled: remoteEnabled,
+        staleTime: 5 * 60_000,
+        placeholderData: keepPreviousData,
         queryFn: ({ signal }) => getYoutubeSuggestions(trimmed, signal),
     });
 

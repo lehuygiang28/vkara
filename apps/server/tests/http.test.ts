@@ -5,9 +5,7 @@ import { createApp } from '../src/app';
 import { readJsonBody } from '../src/http';
 import { memoryRoomStore } from '../src/store';
 
-function testApp(
-    options?: Parameters<typeof createApp>[1],
-) {
+function testApp(options?: Parameters<typeof createApp>[1]) {
     const actor = createRoomActor({ store: memoryRoomStore() });
     return createApp(actor, options).app;
 }
@@ -68,5 +66,90 @@ describe('youtube HTTP routes', () => {
 
         expect(response.status).toBe(200);
         expect(await response.json()).toMatchObject({ playlist: { title: 'Night' } });
+    });
+
+    it('serves a repeated search from the cache', async () => {
+        let calls = 0;
+        const page = {
+            items: [
+                {
+                    id: 'song-1',
+                    duration: 30,
+                    duration_formatted: '0:30',
+                    title: 'Song',
+                    type: 'video',
+                    uploadedAt: '',
+                    url: 'https://www.youtube.com/watch?v=song-1',
+                    views: 1,
+                    channels: [{ name: 'Channel', verified: false }],
+                    thumbnails: [{ url: 'https://i.ytimg.com/vi/song-1/default.jpg' }],
+                },
+            ],
+            continuation: null,
+        };
+        const app = testApp({
+            search: async () => {
+                calls += 1;
+                return page;
+            },
+        });
+        const request = () =>
+            app.request('http://localhost/search', {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({ query: 'karaoke' }),
+            });
+
+        const first = await request();
+        const second = await request();
+        expect(await first.json()).toEqual(page);
+        expect(await second.json()).toEqual(page);
+        expect(calls).toBe(1);
+    });
+
+    it('does not cache a search continuation', async () => {
+        let calls = 0;
+        const app = testApp({
+            search: async (_query, continuation) => {
+                calls += 1;
+                return { items: [], continuation: continuation ? null : 'next' };
+            },
+        });
+        const request = (continuation?: string) =>
+            app.request('http://localhost/search', {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({
+                    query: 'karaoke',
+                    ...(continuation ? { continuation } : {}),
+                }),
+            });
+
+        await request();
+        await request('next');
+        await request('next');
+        expect(calls).toBe(3);
+    });
+
+    it('does not cache a first page that still has a continuation', async () => {
+        let calls = 0;
+        const app = testApp({
+            search: async () => {
+                calls += 1;
+                return { items: [], continuation: `cursor-${calls}` };
+            },
+        });
+        const request = () =>
+            app.request('http://localhost/search', {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({ query: 'karaoke' }),
+            });
+
+        const first = await request();
+        const second = await request();
+        expect(await first.json()).toEqual({ items: [], continuation: 'cursor-1' });
+        expect(await second.json()).toEqual({ items: [], continuation: 'cursor-2' });
+        expect(calls).toBe(2);
     });
 });
