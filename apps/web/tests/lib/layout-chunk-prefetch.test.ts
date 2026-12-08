@@ -1,45 +1,73 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const imports = vi.hoisted(() => ({
-    player: vi.fn(() => Promise.resolve({})),
-    remote: vi.fn(() => Promise.resolve({})),
-    tabs: vi.fn(() => Promise.resolve({})),
+const chunkLoads = vi.hoisted(() => ({
+    player: vi.fn(),
+    remote: vi.fn(),
+    tabs: vi.fn(),
 }));
 
-vi.mock('@/components/pages/youtube/PlayerColumn', () => ({}));
-vi.mock('@/components/pages/youtube/RemoteShell', () => ({}));
-vi.mock('@/components/pages/youtube/PlayerControlsTabs', () => ({}));
-
-import {
-    prefetchLayoutChunksForMode,
-    prefetchPlayerColumn,
-    prefetchPlayerControlsTabs,
-    prefetchRemoteShell,
-} from '@/lib/layout-chunk-prefetch';
+type LayoutChunkPrefetch = typeof import('@/lib/layout-chunk-prefetch');
 
 describe('layout chunk prefetch', () => {
-    beforeEach(() => {
-        imports.player.mockClear();
-        imports.remote.mockClear();
-        imports.tabs.mockClear();
+    let layoutPrefetch: LayoutChunkPrefetch;
+
+    beforeEach(async () => {
+        vi.resetModules();
+        chunkLoads.player.mockClear();
+        chunkLoads.remote.mockClear();
+        chunkLoads.tabs.mockClear();
+
+        vi.doMock('@/components/pages/youtube/PlayerColumn', () => {
+            chunkLoads.player();
+            return { __esModule: true, default: {} };
+        });
+        vi.doMock('@/components/pages/youtube/RemoteShell', () => {
+            chunkLoads.remote();
+            return { __esModule: true, default: {} };
+        });
+        vi.doMock('@/components/pages/youtube/PlayerControlsTabs', () => {
+            chunkLoads.tabs();
+            return { __esModule: true, default: {} };
+        });
+
+        layoutPrefetch = await import('@/lib/layout-chunk-prefetch');
     });
 
-    it('fires dynamic imports without throwing', async () => {
-        prefetchPlayerColumn();
-        prefetchRemoteShell();
-        prefetchPlayerControlsTabs();
+    it('loads each layout chunk from its dedicated prefetch helper', async () => {
+        layoutPrefetch.prefetchPlayerColumn();
+        layoutPrefetch.prefetchRemoteShell();
+        layoutPrefetch.prefetchPlayerControlsTabs();
         await vi.dynamicImportSettled();
-        expect(true).toBe(true);
+
+        expect(chunkLoads.player).toHaveBeenCalledTimes(1);
+        expect(chunkLoads.remote).toHaveBeenCalledTimes(1);
+        expect(chunkLoads.tabs).toHaveBeenCalledTimes(1);
     });
 
-    it('prefetches remote-only, player-only, or both layout chunks', async () => {
-        prefetchLayoutChunksForMode('remote');
+    it('loads only the remote shell chunk in remote layout mode', async () => {
+        layoutPrefetch.prefetchLayoutChunksForMode('remote');
         await vi.dynamicImportSettled();
 
-        prefetchLayoutChunksForMode('player');
+        expect(chunkLoads.remote).toHaveBeenCalledTimes(1);
+        expect(chunkLoads.player).not.toHaveBeenCalled();
+        expect(chunkLoads.tabs).not.toHaveBeenCalled();
+    });
+
+    it('loads only the player column chunk in player layout mode', async () => {
+        layoutPrefetch.prefetchLayoutChunksForMode('player');
         await vi.dynamicImportSettled();
 
-        prefetchLayoutChunksForMode('both');
+        expect(chunkLoads.player).toHaveBeenCalledTimes(1);
+        expect(chunkLoads.remote).not.toHaveBeenCalled();
+        expect(chunkLoads.tabs).not.toHaveBeenCalled();
+    });
+
+    it('loads remote and player chunks in both layout mode', async () => {
+        layoutPrefetch.prefetchLayoutChunksForMode('both');
         await vi.dynamicImportSettled();
+
+        expect(chunkLoads.player).toHaveBeenCalledTimes(1);
+        expect(chunkLoads.remote).toHaveBeenCalledTimes(1);
+        expect(chunkLoads.tabs).not.toHaveBeenCalled();
     });
 });
