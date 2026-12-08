@@ -1,5 +1,4 @@
-import { ErrorCode, RoomError, type Participant, type Room } from '@vkara/room';
-import { assignHostOnJoin } from '@/modules/room/assign-host';
+import { ErrorCode, RoomError, type Room } from '@vkara/room';
 import type { StoredRoom } from './guest-resume';
 
 /** Offline participants older than this are removed when the room is unlocked. */
@@ -112,41 +111,4 @@ export function applyClaimHost(room: Room, deviceId: string): void {
 
 export function canUnlockRoom(room: Pick<Room, 'participants'>, deviceId: string): boolean {
     return Boolean(room.participants[deviceId]);
-}
-
-/**
- * Single join-time host rule for TV-led and remote-created rooms.
- * Skipped for resume and for the creator's initial admission while the room is being created.
- */
-export function applyParticipantRoleOnJoin(
-    room: StoredRoom,
-    participant: Participant,
-    opts: {
-        isTvClient: boolean;
-        isAgent?: boolean;
-        isInitialRoomAdmission?: boolean;
-        isResume?: boolean;
-    },
-): void {
-    if (room.hostDeviceId === participant.deviceId) {
-        participant.role = 'host';
-    }
-
-    if (opts.isResume || opts.isInitialRoomAdmission) {
-        return;
-    }
-
-    assignHostOnJoin(room, participant, {
-        isTvClient: opts.isTvClient,
-        isAgent: opts.isAgent,
-    });
-
-    if (
-        room.guestSession?.tvBootstrapAvailable &&
-        participant.role === 'host' &&
-        !participant.isTvConnection &&
-        !participant.isAgent
-    ) {
-        room.guestSession.tvBootstrapAvailable = false;
-    }
 }

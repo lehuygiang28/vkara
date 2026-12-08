@@ -11,6 +11,7 @@ import { useScopedI18n } from '@/locales/client';
 import { useRoomSettingsStore } from '@/store/roomSettingsStore';
 import { useYouTubeStore } from '@/store/youtubeStore';
 import { roomSecretFieldProps } from '@/lib/room-field-autofill';
+import { buildTvLayoutCreateRoomMessage } from '@/lib/tv-room-recovery';
 import { TV_FOCUS_KEYS } from '@/lib/tv-spatial-nav';
 import { tvSettingsIconPlate, tvSettingsLabel, tvSettingsRow } from '@/lib/tv-focus-styles';
 import { cn } from '@/lib/utils';
@@ -75,11 +76,7 @@ export function TvLobby() {
     const createRoom = useCallback(() => {
         clearLobbyBanner();
         const password = roomPassword.trim();
-        ensureConnectedAndSend({
-            type: 'createRoom',
-            password: password || undefined,
-            isTvClient: true,
-        });
+        ensureConnectedAndSend(buildTvLayoutCreateRoomMessage({ password: password || undefined }));
     }, [roomPassword, ensureConnectedAndSend, clearLobbyBanner]);
 
     const handleJoinRoom = useCallback(() => {

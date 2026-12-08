@@ -12,6 +12,7 @@ import { useJoinRoom } from '@/hooks/use-join-room';
 import { useWebSocket } from '@/providers/websocket-provider';
 import { useScopedI18n } from '@/locales/client';
 import { useRoomSettingsStore } from '@/store/roomSettingsStore';
+import { buildTvLayoutCreateRoomMessage } from '@/lib/tv-room-recovery';
 
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -90,11 +91,7 @@ export function TvRoomLobby({
 
     const createRoom = useCallback(() => {
         const password = roomPassword.trim();
-        ensureConnectedAndSend({
-            type: 'createRoom',
-            password: password || undefined,
-            isTvClient: true,
-        });
+        ensureConnectedAndSend(buildTvLayoutCreateRoomMessage({ password: password || undefined }));
     }, [roomPassword, ensureConnectedAndSend]);
 
     const handleJoin = useCallback(
