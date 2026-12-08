@@ -9,6 +9,7 @@ import { bindRoomPublisher } from '@/modules/room/room-broadcast';
 import { redis } from '@/redis';
 import { urlCommandsElysia } from '@/plugins/url-commands.plugin';
 import { requireRoom, writeRoom } from '@/utils/room-store';
+import { MAX_SESSIONS_PER_IP } from '@/modules/url-commands/agent-session';
 import { offlineRedis, song } from './runtime-fixtures';
 
 vi.mock('@/redis', async () => ({ redis: (await import('./runtime-fixtures')).offlineRedis }));
@@ -213,4 +214,75 @@ it('maps expired, unresolved, unavailable and rate-limited requests to stable HT
     expect(await request('mint-join-token', 429, { bind, password }, undefined, ip)).toEqual({
         error: 'rateLimited',
     });
+});
+
+it.each([
+    ['build-url', 'origin'],
+    ['mint-once', 'bind'],
+    ['mint-join-token', 'bind'],
+    ['session', 'bind'],
+    ['leave', 'sessionToken'],
+    ['queue', 'sessionToken'],
+    ['play', 'sessionToken'],
+    ['next', 'sessionToken'],
+])('returns a field error for an incomplete %s request', async (route, field) => {
+    expect(await request(route, 400, {})).toHaveProperty(`error.fieldErrors.${field}`);
+    expect(searchFirstPageItems).not.toHaveBeenCalled();
+    expect((await requireRoom(bind.roomId)).participants).toEqual({});
+});
+
+it('preserves an unused invite when a room is locked or the session limit is reached', async () => {
+    const ip = '192.0.2.5';
+    const { joinToken } = mintedSchema.parse(
+        await request('mint-join-token', 200, { bind, password }),
+    );
+    const room = await requireRoom(bind.roomId);
+    await writeRoom(bind.roomId, { ...room, locked: true });
+    expect(await request('session', 401, { bind, joinToken })).toEqual(
+        await request('session', 401),
+    );
+    await writeRoom(bind.roomId, room);
+    const sessions = [];
+    for (let i = 0; i < MAX_SESSIONS_PER_IP; i++) {
+        sessions.push(
+            sessionSchema.parse(await request('session', 200, { bind, password }, undefined, ip)),
+        );
+    }
+    expect(await request('session', 429, { bind, joinToken }, undefined, ip)).toEqual({
+        error: 'rateLimited',
+    });
+    const [session] = sessions;
+    if (!session) throw new Error('Expected an active session');
+    await request('leave', 200, { bind, sessionToken: session.sessionToken });
+    expect(
+        await request('session', 200, { bind, joinToken }, undefined, '192.0.2.6'),
+    ).toHaveProperty('sessionToken');
+});
+
+it('returns stable errors for missing video input, unresolved playback and a deleted room', async () => {
+    const { sessionToken } = sessionSchema.parse(await request('session', 200, { bind, password }));
+    const command = { bind, sessionToken, once: generateOnceToken() };
+    expect(await request('queue', 400, command)).toEqual({ error: 'videoId required' });
+    expect(await request('play', 404, { ...command, videoId: '   ' })).toEqual({
+        error: 'videoUnresolved',
+    });
+    expect(searchFirstPageItems).not.toHaveBeenCalled();
+    await offlineRedis.del(`room:${bind.roomId}`);
+    const denied = await request('session', 401);
+    expect(await request('session', 401, undefined, sessionToken)).toEqual(denied);
+    expect(await request('leave', 401, command)).toEqual(denied);
+});
+
+it('discards a corrupt hydration cache entry and reuses its replacement', async () => {
+    const { sessionToken } = sessionSchema.parse(await request('session', 200, { bind, password }));
+    await offlineRedis.set(`hydrate:${first.id}`, '{');
+    const command = { bind, sessionToken, videoId: first.id };
+    for (let i = 0; i < 2; i++) {
+        expect(await request('play', 200, { ...command, once: generateOnceToken() })).toMatchObject(
+            {
+                room: { playingNow: { id: first.id } },
+            },
+        );
+    }
+    expect(searchFirstPageItems).toHaveBeenCalledExactlyOnceWith(first.id);
 });

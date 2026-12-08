@@ -8,6 +8,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useApplyUrlCommands } from '@/hooks/use-apply-url-commands';
 import { getUserDisplayName } from '@/lib/device-label';
 import { searchFirstPage, type SearchPageResult } from '@/lib/search-providers';
+import { hydrateVideoById } from '@/lib/url-command-hydrate';
 import { useAppSettingsStore } from '@/store/appSettingsStore';
 import { useCuratedStore } from '@/store/curatedStore';
 import { useExperimentsConfigStore } from '@/store/experimentsConfigStore';
@@ -155,6 +156,31 @@ it('waits for the intended room and sends Next before playing a found video, ski
         { type: 'playNow', video: song },
     ]);
     expect(router.replace).toHaveBeenLastCalledWith('/en');
+});
+
+it('does not retry a failed queue lookup or replay it when the same session becomes ready again', async () => {
+    params = new URLSearchParams('roomId=4821&name=Guest&queue=missing&play=song&once=failed123');
+    search.mockRejectedValueOnce(new Error('search provider unavailable'));
+
+    await act(() => {
+        useWebSocketStore.setState({ roomSessionEpoch: 2 });
+        root.render(createElement(Probe));
+    });
+    expect(search.mock.calls.map(([request]) => request.query)).toEqual(['missing', 'song']);
+    expect(send).toHaveBeenCalledExactlyOnceWith({ type: 'playNow', video: song });
+
+    act(() => useWebSocketStore.setState({ connectionStatus: 'CLOSED' }));
+    await act(() => useWebSocketStore.setState({ connectionStatus: 'OPEN', connectionEpoch: 3, roomSessionEpoch: 3 }));
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(search).toHaveBeenCalledTimes(2);
+});
+
+it('avoids searching for a blank video ID and forwards the caller abort signal for a valid ID', async () => {
+    const { signal } = new AbortController();
+    await expect(hydrateVideoById('  ', signal)).resolves.toBeNull();
+    expect(search).not.toHaveBeenCalled();
+    await expect(hydrateVideoById('  song  ', signal)).resolves.toEqual(song);
+    expect(search).toHaveBeenCalledExactlyOnceWith({ query: 'song', isKaraoke: false, signal });
 });
 
 it.each([
