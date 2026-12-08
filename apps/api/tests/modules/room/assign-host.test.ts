@@ -1,4 +1,4 @@
-import { createTestRoom } from '@vkara/room/test-fixtures';
+import { createTestRoom } from '../../../../../packages/room/tests/fixtures/room';
 import { describe, expect, it } from 'vitest';
 
 import { assignHostOnJoin } from '@/modules/room/assign-host';

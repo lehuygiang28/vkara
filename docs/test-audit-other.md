@@ -2,7 +2,7 @@
 
 ## Retained Vitest cases
 
-Each case in `containers/runtime-floor.test.ts` catches a different way to ship or recommend an unpatched runtime.
+Each case in `containers/tests/runtime-floor.test.ts` catches a different way to ship or recommend an unpatched runtime.
 
 | Case | Bug it catches |
 | --- | --- |

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { createTestRoom } from '@vkara/room/test-fixtures';
+import { createTestRoom } from '../../../../packages/room/tests/fixtures/room';
 
 import {
     canShowRoomLockControls,

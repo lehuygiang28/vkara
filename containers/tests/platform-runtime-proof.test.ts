@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { expect, it, vi, type TestContext } from 'vitest';
-import { runCli } from './platform-runtime-support/tests/cli';
+import { runCli } from './helpers/cli';
 
 function proof({ onTestFinished }: TestContext) {
     const root = mkdtempSync(join(tmpdir(), 'vkara-runtime-proof-'));
@@ -161,9 +161,9 @@ function proof({ onTestFinished }: TestContext) {
             const file = 'scripts/prove-container-runtimes.mjs';
             try {
                 const result = await runCli(
-                    new URL(`../${file}`, import.meta.url),
+                    new URL(`../../${file}`, import.meta.url),
                     join(root, file),
-                    () => import('../scripts/prove-container-runtimes.mjs'),
+                    () => import('../../scripts/prove-container-runtimes.mjs'),
                 );
                 return { ...result, runtimeCalls: spawnSync.mock.calls };
             } finally {

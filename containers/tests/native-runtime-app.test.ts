@@ -1,8 +1,8 @@
-import * as React from '../apps/web/node_modules/react';
-import { createRoot } from '../apps/web/node_modules/react-dom/client';
-import { Window } from '../apps/web/node_modules/happy-dom';
+import * as React from '../../apps/web/node_modules/react';
+import { createRoot } from '../../apps/web/node_modules/react-dom/client';
+import { Window } from '../../apps/web/node_modules/happy-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import App from '../apps/android-tv/App';
+import App from '../../apps/android-tv/App';
 
 type Navigation = { url: string; canGoBack: boolean; loading: boolean };
 type NativeWebView = {
@@ -26,19 +26,19 @@ const native = vi.hoisted(() => ({
     clearHistory: vi.fn(),
 }));
 
-vi.mock('../apps/android-tv/node_modules/react', () => React);
-vi.mock('../apps/android-tv/node_modules/expo-constants', () => ({
+vi.mock('../../apps/android-tv/node_modules/react', () => React);
+vi.mock('../../apps/android-tv/node_modules/expo-constants', () => ({
     default: { expoConfig: native.config },
 }));
-vi.mock('../apps/android-tv/node_modules/expo-network', () => ({
+vi.mock('../../apps/android-tv/node_modules/expo-network', () => ({
     getNetworkStateAsync: native.network,
 }));
-vi.mock('../apps/android-tv/node_modules/expo-keep-awake', () => ({
+vi.mock('../../apps/android-tv/node_modules/expo-keep-awake', () => ({
     activateKeepAwakeAsync: native.activateKeepAwake,
     deactivateKeepAwake: native.deactivateKeepAwake,
 }));
-vi.mock('../apps/android-tv/node_modules/expo-status-bar', () => ({ StatusBar: () => null }));
-vi.mock('../apps/android-tv/node_modules/react-native', () => ({
+vi.mock('../../apps/android-tv/node_modules/expo-status-bar', () => ({ StatusBar: () => null }));
+vi.mock('../../apps/android-tv/node_modules/react-native', () => ({
     View: ({ children }: { children: React.ReactNode }) => React.createElement('div', {}, children),
     Text: ({ children }: { children: React.ReactNode }) =>
         React.createElement('span', {}, children),
@@ -55,7 +55,7 @@ vi.mock('../apps/android-tv/node_modules/react-native', () => ({
         exitApp: native.exitApp,
     },
 }));
-vi.mock('../apps/android-tv/node_modules/react-native-webview', () => ({
+vi.mock('../../apps/android-tv/node_modules/react-native-webview', () => ({
     WebView: React.forwardRef<unknown, NativeWebView>(function WebView(props, ref) {
         React.useImperativeHandle(ref, () => ({
             goBack: native.goBack,

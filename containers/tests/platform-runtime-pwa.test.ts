@@ -3,10 +3,10 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, type TestContext } from 'vitest';
-import { runCli } from './platform-runtime-support/tests/cli';
+import { runCli } from './helpers/cli';
 
-const entry = new URL('../apps/web/scripts/generate-pwa-icons.mjs', import.meta.url);
-const sharp: typeof import('../apps/web/node_modules/sharp') = createRequire(entry)('sharp');
+const entry = new URL('../../apps/web/scripts/generate-pwa-icons.mjs', import.meta.url);
+const sharp: typeof import('../../apps/web/node_modules/sharp') = createRequire(entry)('sharp');
 
 function assets({ onTestFinished }: TestContext) {
     const root = mkdtempSync(join(tmpdir(), 'vkara-pwa-'));
@@ -34,7 +34,7 @@ function assets({ onTestFinished }: TestContext) {
             runCli(
                 entry,
                 join(web, 'scripts/generate-pwa-icons.mjs'),
-                () => import('../apps/web/scripts/generate-pwa-icons.mjs'),
+                () => import('../../apps/web/scripts/generate-pwa-icons.mjs'),
             ),
     };
 }

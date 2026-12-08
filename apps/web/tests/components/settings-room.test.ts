@@ -2,7 +2,7 @@
 import React, { act, createElement as h } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { beforeEach, afterEach, it, expect, vi } from 'vitest';
-import { createTestRoom } from '@vkara/room/test-fixtures';
+import { createTestRoom } from '../../../../packages/room/tests/fixtures/room';
 import { RoomSettingsSection } from '@/components/settings/room-settings-section';
 import { ParticipantsPanel } from '@/components/room/participants-panel';
 import { TooltipProvider } from '@/components/ui/tooltip';

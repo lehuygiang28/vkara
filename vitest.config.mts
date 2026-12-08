@@ -25,7 +25,7 @@ export default defineConfig({
                 test: {
                     name: 'containers',
                     root: repoRoot,
-                    include: ['containers/**/*.test.ts'],
+                    include: ['containers/tests/**/*.test.ts'],
                     environment: 'node',
                 },
             },

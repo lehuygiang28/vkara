@@ -6,7 +6,7 @@ import {
     selectTikTokPhotoSyncPlayingNowId,
     type TikTokHostRoomSlice,
 } from '@/lib/tiktok-host-store-selectors';
-import { createTestPersistedRoom } from '@vkara/room/test-fixtures';
+import { createTestPersistedRoom } from '../../../../packages/room/tests/fixtures/room';
 
 const tiktokVideo = {
     id: 'tt-playing',

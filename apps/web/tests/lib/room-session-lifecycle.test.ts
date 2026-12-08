@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { clearStaleRoomSession } from '@/lib/room-session-lifecycle';
 import { useRoomRejoinSecretStore } from '@/store/roomRejoinSecretStore';
 import { useYouTubeStore } from '@/store/youtubeStore';
-import { createTestPersistedRoom } from '@vkara/room/test-fixtures';
+import { createTestPersistedRoom } from '../../../../packages/room/tests/fixtures/room';
 
 function createMapStorage(): Storage {
     const map = new Map<string, string>();

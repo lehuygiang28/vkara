@@ -1,6 +1,6 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import { ErrorCode } from '@vkara/room';
-import { createTestRoom } from '@vkara/room/test-fixtures';
+import { createTestRoom } from '../../../../packages/room/tests/fixtures/room';
 import { generateOnceToken, isOnceToken } from '@vkara/url-commands';
 import { z } from 'zod';
 

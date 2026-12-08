@@ -1,8 +1,8 @@
 import { fileURLToPath } from 'node:url';
 import { afterEach, expect, it, vi } from 'vitest';
-import { runCli } from './platform-runtime-support/tests/cli';
+import { runCli } from './helpers/cli';
 
-const entry = new URL('../scripts/sentry/create-dashboards.ts', import.meta.url);
+const entry = new URL('../../scripts/sentry/create-dashboards.ts', import.meta.url);
 const base = 'https://sentry.invalid/api/0/organizations/test-org/dashboards/';
 const manifest = {
     org: 'test-org',
@@ -25,7 +25,7 @@ vi.mock('node:fs', async (importOriginal) => {
     return {
         ...fs,
         readFileSync: (...args: Parameters<typeof fs.readFileSync>) =>
-            args[0] === fileURLToPath(new URL('../scripts/sentry/dashboards.json', import.meta.url))
+            args[0] === fileURLToPath(new URL('../../scripts/sentry/dashboards.json', import.meta.url))
                 ? JSON.stringify(manifest)
                 : fs.readFileSync(...args),
     };
@@ -33,7 +33,7 @@ vi.mock('node:fs', async (importOriginal) => {
 
 function runDashboards(token: string | undefined) {
     vi.stubEnv('SENTRY_AUTH_TOKEN', token);
-    return runCli(entry, fileURLToPath(entry), () => import('../scripts/sentry/create-dashboards'));
+    return runCli(entry, fileURLToPath(entry), () => import('../../scripts/sentry/create-dashboards'));
 }
 
 afterEach(() => {

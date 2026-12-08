@@ -12,9 +12,9 @@ import {
     nodePinError,
     pinsFromDockerfile,
     semverFromTag,
-} from './runtime-floor';
+} from '../runtime-floor';
 
-const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
 describe('runtime version floor', () => {
     it('accepts only full releases at or above the October 2026 patches', () => {

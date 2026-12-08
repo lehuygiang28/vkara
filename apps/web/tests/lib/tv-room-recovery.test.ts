@@ -1,5 +1,5 @@
 import { ErrorCode } from '@vkara/room';
-import { createTestPersistedRoom } from '@vkara/room/test-fixtures';
+import { createTestPersistedRoom } from '../../../../packages/room/tests/fixtures/room';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import {

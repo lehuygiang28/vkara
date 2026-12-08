@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { expect, it, type TestContext } from 'vitest';
 
-const android = new URL('../apps/android-tv/', import.meta.url);
+const android = new URL('../../apps/android-tv/', import.meta.url);
 
 function androidProject({ onTestFinished }: TestContext) {
     const root = mkdtempSync(join(tmpdir(), 'vkara-android-'));

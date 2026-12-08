@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ErrorCode, type ServerMessage } from '@vkara/room';
-import { createTestRoom } from '@vkara/room/test-fixtures';
+import { createTestRoom } from '../../../../packages/room/tests/fixtures/room';
 import type { ClientMessage } from '@vkara/validators/ws/client-message';
 import { readRoomResume, saveRoomResume } from '@/lib/room-resume';
 import { initializeWebSocket, useWebSocketStore } from '@/store/websocketStore';

@@ -33,7 +33,7 @@ import {
     resetTikTokPlaybackStateForTests,
 } from '@/lib/tiktok-playback-sync';
 import { useYouTubeStore } from '@/store/youtubeStore';
-import { createTestPersistedRoom } from '@vkara/room/test-fixtures';
+import { createTestPersistedRoom } from '../../../../packages/room/tests/fixtures/room';
 
 const samplePlayingNow = {
     id: 'vid-1',

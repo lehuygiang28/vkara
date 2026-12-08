@@ -1,5 +1,5 @@
 import type { YouTubeVideo } from '@vkara/youtube';
-import { createTestRoom } from '@vkara/room/test-fixtures';
+import { createTestRoom } from '../../../../packages/room/tests/fixtures/room';
 import { describe, expect, it } from 'vitest';
 
 import { isVideoAlreadyInRoom } from '@/utils/room-store';

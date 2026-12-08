@@ -3,9 +3,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runInNewContext } from 'node:vm';
 import { expect, it, vi, type TestContext } from 'vitest';
-import { runCli } from './platform-runtime-support/tests/cli';
+import { runCli } from './helpers/cli';
 
-const web = new URL('../apps/web/', import.meta.url);
+const web = new URL('../../apps/web/', import.meta.url);
 
 function fixture({ onTestFinished }: TestContext) {
     const root = mkdtempSync(join(tmpdir(), 'vkara-tv-build-'));
@@ -35,8 +35,8 @@ function fixture({ onTestFinished }: TestContext) {
             try {
                 return await runCli(new URL(file, web), join(root, file), () =>
                     script === 'tv-downlevel'
-                        ? import('../apps/web/scripts/tv-downlevel.mjs')
-                        : import('../apps/web/scripts/tv-verify.mjs'),
+                        ? import('../../apps/web/scripts/tv-downlevel.mjs')
+                        : import('../../apps/web/scripts/tv-verify.mjs'),
                 );
             } finally {
                 vi.unstubAllEnvs();

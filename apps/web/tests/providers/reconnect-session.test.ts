@@ -3,7 +3,7 @@ import { act, createElement as h } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ErrorCode, type ServerMessage } from '@vkara/room';
-import { createTestRoom } from '@vkara/room/test-fixtures';
+import { createTestRoom } from '../../../../packages/room/tests/fixtures/room';
 import type { ClientMessage } from '@vkara/validators/ws/client-message';
 import { readRoomResume, saveRoomResume } from '@/lib/room-resume';
 import { WebSocketProvider, useWebSocket } from '@/providers/websocket-provider';

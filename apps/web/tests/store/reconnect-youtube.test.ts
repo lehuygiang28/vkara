@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, expect, it, vi } from 'vitest';
 import { ErrorCode, type ServerMessage } from '@vkara/room';
-import { createTestRoom } from '@vkara/room/test-fixtures';
+import { createTestRoom } from '../../../../packages/room/tests/fixtures/room';
 import type { YouTubeVideo } from '@vkara/youtube';
 import { toast } from 'sonner';
 import { resetPlaybackSyncForTests } from '@/lib/youtube-playback-sync';

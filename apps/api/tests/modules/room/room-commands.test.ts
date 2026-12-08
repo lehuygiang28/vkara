@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { createTestRoom } from '@vkara/room/test-fixtures';
+import { createTestRoom } from '../../../../../packages/room/tests/fixtures/room';
 import type { YouTubeVideo } from '@vkara/youtube';
 
 const { roomState, publishToRoom } = vi.hoisted(() => ({

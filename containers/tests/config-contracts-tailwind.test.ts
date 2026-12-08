@@ -2,9 +2,9 @@ import { createRequire } from 'node:module';
 
 import { beforeAll, describe, expect, it } from 'vitest';
 
-import config from '../apps/web/tailwind.config';
+import config from '../../apps/web/tailwind.config';
 
-const requireFromWeb = createRequire(new URL('../apps/web/package.json', import.meta.url));
+const requireFromWeb = createRequire(new URL('../../apps/web/package.json', import.meta.url));
 const postcss = requireFromWeb('postcss');
 const tailwindcss = requireFromWeb('tailwindcss');
 

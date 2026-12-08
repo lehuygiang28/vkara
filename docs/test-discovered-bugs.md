@@ -2,6 +2,8 @@
 
 Record each finding here when a test, fixture, or manual check first exposes it. Include reproduction steps, expected and actual results, status, and a link to the regression test when one exists. Keep product bugs separate from test infrastructure problems. Mark a bug fixed only after the regression fails before the fix and passes after it.
 
+See [test organization](testing.md) for where to place regression tests and how to run the suite.
+
 ## Product bugs
 
 - **TEST-001: Late pagination overwrites a newer search. Fixed.** Start loading another page, submit a new query, then resolve the old request. Its results could append to the new search and overwrite its cursor. A late TikTok session-expired error could also clear the new session and stop its loading indicator. Pagination now ignores results, errors, and cleanup from a superseded search. [Regression tests](../apps/web/tests/store/state-search.test.ts).
@@ -18,6 +20,6 @@ Record each finding here when a test, fixture, or manual check first exposes it.
 
 ## Developer tooling
 
-- **TEST-009: Relative import restrictions miss deeper paths. Open.** ESLint accepts a web-to-API import that goes up five directories and a package-to-app import that goes up four. The restrictions are intended to enforce the layer boundary regardless of directory depth. [ESLint config tests](../containers/config-contracts-eslint.test.ts).
-- **TEST-010: The browser experiment flag rule misses arrow functions. Open.** ESLint rejects an `isExperimentsEnabledOnWeb` function declaration that reads `env.VKARA_EXPERIMENTS`, but accepts the same read in an arrow function with that name. [ESLint config tests](../containers/config-contracts-eslint.test.ts).
-- **TEST-011: Some safelisted opacity classes are not emitted. Needs triage.** Tailwind emits `opacity-45` but not `opacity-46` when compiling the configured safelist. Check whether any caller needs values outside the theme's opacity scale before changing the config. [Tailwind config tests](../containers/config-contracts-tailwind.test.ts).
+- **TEST-009: Relative import restrictions miss deeper paths. Open.** ESLint accepts a web-to-API import that goes up five directories and a package-to-app import that goes up four. The restrictions are intended to enforce the layer boundary regardless of directory depth. [ESLint config tests](../containers/tests/config-contracts-eslint.test.ts).
+- **TEST-010: The browser experiment flag rule misses arrow functions. Open.** ESLint rejects an `isExperimentsEnabledOnWeb` function declaration that reads `env.VKARA_EXPERIMENTS`, but accepts the same read in an arrow function with that name. [ESLint config tests](../containers/tests/config-contracts-eslint.test.ts).
+- **TEST-011: Some safelisted opacity classes are not emitted. Needs triage.** Tailwind emits `opacity-45` but not `opacity-46` when compiling the configured safelist. Check whether any caller needs values outside the theme's opacity scale before changing the config. [Tailwind config tests](../containers/tests/config-contracts-tailwind.test.ts).

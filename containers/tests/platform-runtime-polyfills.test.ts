@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { createContext, Script } from 'node:vm';
 import { expect, it } from 'vitest';
 
-const entry = new URL('../apps/web/public/tv-polyfills.js', import.meta.url);
+const entry = new URL('../../apps/web/public/tv-polyfills.js', import.meta.url);
 const polyfills = new Script(readFileSync(entry, 'utf8'), { filename: entry.pathname });
 
 function browser(setup: string) {

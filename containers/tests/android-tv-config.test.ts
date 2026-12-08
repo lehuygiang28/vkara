@@ -3,13 +3,13 @@ import fs from 'node:fs';
 import { afterEach, expect, it, vi } from 'vitest';
 
 const load = createRequire(import.meta.url);
-const configure = load('../apps/android-tv/app.config.js');
-const pkg = load('../apps/android-tv/package.json');
+const configure = load('../../apps/android-tv/app.config.js');
+const pkg = load('../../apps/android-tv/package.json');
 
 afterEach(() => vi.unstubAllEnvs());
 
 it('requires a URL when package defaults are absent and supplies a fallback release version', () => {
-    const entry = load.resolve('../apps/android-tv/app.config.js');
+    const entry = load.resolve('../../apps/android-tv/app.config.js');
     delete load.cache[entry];
     const manifest = vi.spyOn(fs, 'readFileSync');
     try {

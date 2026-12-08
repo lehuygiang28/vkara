@@ -12,11 +12,11 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, expect, it, vi, type TestContext } from 'vitest';
-import { runCli } from './platform-runtime-support/tests/cli';
+import { runCli } from './helpers/cli';
 
-const android = new URL('../apps/android-tv/', import.meta.url);
-const webRequire = createRequire(new URL('../apps/web/package.json', import.meta.url));
-const sharp: typeof import('../apps/web/node_modules/sharp') = webRequire('sharp');
+const android = new URL('../../apps/android-tv/', import.meta.url);
+const webRequire = createRequire(new URL('../../apps/web/package.json', import.meta.url));
+const sharp: typeof import('../../apps/web/node_modules/sharp') = webRequire('sharp');
 const bakedUrl = 'https://tv.invalid/default';
 
 function androidProject({ onTestFinished }: TestContext) {
@@ -44,9 +44,9 @@ function androidProject({ onTestFinished }: TestContext) {
         app,
         writePackage,
         checkBake: () =>
-            run('check-bake.mjs', () => import('../apps/android-tv/scripts/check-bake.mjs')),
+            run('check-bake.mjs', () => import('../../apps/android-tv/scripts/check-bake.mjs')),
         syncAssets: () =>
-            run('sync-assets.mjs', () => import('../apps/android-tv/scripts/sync-assets.mjs')),
+            run('sync-assets.mjs', () => import('../../apps/android-tv/scripts/sync-assets.mjs')),
         async buildEas(profile?: string) {
             const previous = process.argv;
             process.argv = profile
@@ -55,7 +55,7 @@ function androidProject({ onTestFinished }: TestContext) {
             try {
                 return await run(
                     'build-eas.mjs',
-                    () => import('../apps/android-tv/scripts/build-eas.mjs'),
+                    () => import('../../apps/android-tv/scripts/build-eas.mjs'),
                 );
             } finally {
                 process.argv = previous;

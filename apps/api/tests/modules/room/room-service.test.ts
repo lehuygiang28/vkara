@@ -7,7 +7,7 @@ import { requireRoom, type mutateRoom } from '@/utils/room-store';
 import { createRoomService } from '@/modules/room/room-service';
 import type { YouTubeVideo } from '@vkara/youtube';
 import { bindRoomPublisher } from '@/modules/room/room-broadcast';
-import { createTestRoom } from '@vkara/room/test-fixtures';
+import { createTestRoom } from '../../../../../packages/room/tests/fixtures/room';
 import { joinTokenKey } from '@/modules/url-commands/join-token';
 import {
     assertWsMintBudget,

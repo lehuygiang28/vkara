@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { wsClientMessageSchema } from '@vkara/validators/ws/client-message';
-import { createTestRoom } from '@vkara/room/test-fixtures';
+import { createTestRoom } from '../../../../../packages/room/tests/fixtures/room';
 import type { Participant } from '@vkara/room';
 import {
     handOffRemoteHost,

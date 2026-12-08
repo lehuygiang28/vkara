@@ -3,8 +3,8 @@ import { fileURLToPath } from 'node:url';
 import { ESLint } from 'eslint';
 import { describe, expect, it } from 'vitest';
 
-const repoLint = new ESLint({ cwd: fileURLToPath(new URL('../', import.meta.url)) });
-const webLint = new ESLint({ cwd: fileURLToPath(new URL('../apps/web/', import.meta.url)) });
+const repoLint = new ESLint({ cwd: fileURLToPath(new URL('../../', import.meta.url)) });
+const webLint = new ESLint({ cwd: fileURLToPath(new URL('../../apps/web/', import.meta.url)) });
 
 async function diagnostics(eslint: ESLint, filePath: string, source: string) {
     const [result] = await eslint.lintText(source, { filePath });

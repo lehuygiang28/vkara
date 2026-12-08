@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { afterEach, expect, it, vi } from 'vitest';
 
-const entry = new URL('../apps/tizen/src/js/main.js', import.meta.url);
+const entry = new URL('../../apps/tizen/src/js/main.js', import.meta.url);
 
 function boot(onLine: boolean, device = false) {
     vi.useFakeTimers();

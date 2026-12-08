@@ -1,8 +1,8 @@
 import { fileURLToPath } from 'node:url';
 import { expect, it, vi } from 'vitest';
-import { runCli } from './platform-runtime-support/tests/cli';
+import { runCli } from './helpers/cli';
 
-const entry = new URL('../scripts/sentry/test-error-recovery.mjs', import.meta.url);
+const entry = new URL('../../scripts/sentry/test-error-recovery.mjs', import.meta.url);
 const base = 'http://localhost:3000';
 const playwright = vi.hoisted(() => ({ launch: vi.fn() }));
 
@@ -11,7 +11,7 @@ vi.mock('node:module', async (importOriginal) => {
     return {
         ...actual,
         createRequire: (filename: string | URL) =>
-            String(filename) === new URL('../apps/api/package.json', import.meta.url).href
+            String(filename) === new URL('../../apps/api/package.json', import.meta.url).href
                 ? (name: string) => {
                       if (name !== 'playwright') throw new Error(`Unexpected dependency: ${name}`);
                       return { chromium: playwright };
@@ -87,7 +87,7 @@ function browserFixture({ softAt = 1200, hardAt = 5100, retrying = true } = {}) 
             return await runCli(
                 entry,
                 fileURLToPath(entry),
-                () => import('../scripts/sentry/test-error-recovery.mjs'),
+                () => import('../../scripts/sentry/test-error-recovery.mjs'),
             );
         } finally {
             now.mockRestore();

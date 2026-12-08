@@ -2,7 +2,7 @@
 import { act, createElement as h } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { createTestRoom } from '@vkara/room/test-fixtures';
+import { createTestRoom } from '../../../../packages/room/tests/fixtures/room';
 import { WebSocketProvider, useWebSocket } from '@/providers/websocket-provider';
 import { useWaitForRoomSession } from '@/hooks/use-room-session-ready';
 import { useWebSocketStore } from '@/store/websocketStore';
