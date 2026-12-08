@@ -320,10 +320,15 @@ function PlayerColumnInner({
     };
 
     const onPlayerStateChange = (event: YT.PlayerEvent) => {
+        const currentRoom = useYouTubeStore.getState().room;
+        if (isTikTokPlayback({ video: currentRoom?.playingNow })) {
+            return;
+        }
+
         const playerState = event.target.getPlayerState();
 
         if (effectiveLayoutMode !== 'remote' && roomId && !shouldSuppressPlaybackBroadcast()) {
-            const serverPlaying = useYouTubeStore.getState().room?.isPlaying ?? false;
+            const serverPlaying = currentRoom?.isPlaying ?? false;
 
             if (isYoutubePlaybackIntentState(playerState)) {
                 const playing = playerState === YT.PlayerState.PLAYING;
@@ -371,10 +376,11 @@ function PlayerColumnInner({
             return;
         }
 
-        const currentVideoId = useYouTubeStore.getState().room?.playingNow?.id;
-        if (!currentVideoId || !roomId) {
+        const currentVideo = useYouTubeStore.getState().room?.playingNow;
+        if (!currentVideo?.id || !roomId || isTikTokPlayback({ video: currentVideo })) {
             return;
         }
+        const currentVideoId = currentVideo.id;
 
         if (skippedUnplayableRef.current === currentVideoId) {
             return;

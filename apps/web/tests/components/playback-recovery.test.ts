@@ -207,6 +207,8 @@ it('restores a room anchor and reuses the YouTube iframe across TikTok and the n
     await act(() => vi.dynamicImportSettled());
     expect(iframe?.closest('[aria-hidden="true"]')).not.toBeNull();
     expect(api.pauseVideo).toHaveBeenCalledOnce();
+    act(() => embed.onError?.({ target: api.target, data: 101 }));
+    expect(send).not.toHaveBeenCalledWith({ type: 'skipUnplayableVideo', videoId: photo.id });
     tiktokMessage('onPlayerError');
     tiktokMessage('onPlayerError');
     expect(send.mock.calls.flat()).toEqual([{ type: 'skipUnplayableVideo', videoId: photo.id }]);
@@ -219,6 +221,20 @@ it('restores a room anchor and reuses the YouTube iframe across TikTok and the n
     setRoom({ playingNow: null });
     expect(youtube()).toBeNull();
     expect(useYouTubeStore.getState().player).toBeNull();
+});
+
+it('does not advance a TikTok track when the hidden YouTube iframe reports an end', async () => {
+    setRoom({ videoQueue: [next], isPlaying: true });
+    await render(playerColumn());
+    const api = connectIframe(YT.PlayerState.PLAYING);
+
+    setRoom({ playingNow: photo, videoQueue: [next], isPlaying: true });
+    await act(() => vi.dynamicImportSettled());
+    api.change(YT.PlayerState.ENDED);
+
+    expect(container.querySelector('[role="timer"]')).toBeNull();
+    act(() => vi.advanceTimersByTime(5_000));
+    expect(send).not.toHaveBeenCalledWith({ type: 'videoFinished' });
 });
 
 it('cancels a stale next-up countdown on track change and finishes the new track only once', async () => {
