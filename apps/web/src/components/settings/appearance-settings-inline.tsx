@@ -39,6 +39,7 @@ export function AppearanceSettingsInline() {
                                 <button
                                     key={value}
                                     type="button"
+                                    aria-label={t(labelKey)}
                                     aria-pressed={theme === value}
                                     onClick={() => setTheme(value)}
                                     className={cn(

@@ -37,6 +37,7 @@ it('changes providers, reruns a nonblank query, and leaves the selected provider
     expect(search.clearSearchResultsForProviderSwitch).toHaveBeenCalledTimes(2); expect(search.performSearch).toHaveBeenCalledOnce();
 });
 it('hides unsupported features, enables voice search when available, and confirms clearing history', () => {
+    vi.stubGlobal('SpeechRecognition', class {});
     experiments = available = false; render(); expect(document.querySelector('[aria-label=videoProviderGroup]')).toBeNull(); expect(document.querySelector('[role=switch]')).toBeNull();
     available = true; render(); act(() => document.querySelector<HTMLElement>('[role=switch]')?.click());
     expect(useAppSettingsStore.getState().useWhisperVoiceSearch).toBe(true);
