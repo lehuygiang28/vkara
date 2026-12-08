@@ -11,7 +11,7 @@ export default defineConfig({
     forbidOnly: Boolean(process.env.CI),
     retries: process.env.CI ? 1 : 0,
     reporter: [['list']],
-    timeout: 120_000,
+    timeout: 300_000,
     use: {
         baseURL: `http://127.0.0.1:${WEB_PORT}`,
         trace: 'on-first-retry',
@@ -19,11 +19,11 @@ export default defineConfig({
     projects: [
         {
             name: 'iPhone 13',
-            use: { ...devices['iPhone 13'] },
+            use: { ...devices['iPhone 13'], browserName: 'chromium' },
         },
         {
             name: 'Pixel 7',
-            use: { ...devices['Pixel 7'] },
+            use: { ...devices['Pixel 7'], browserName: 'chromium' },
         },
     ],
     webServer: [

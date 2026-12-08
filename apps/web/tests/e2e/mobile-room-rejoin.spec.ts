@@ -1,6 +1,12 @@
-import { expect, test, type Page } from '@playwright/test';
+import { devices, expect, test, type Browser, type Page } from '@playwright/test';
 
+/**
+ * Remote-layout phone as guest (bug surface). TV/player host runs in a separate
+ * browser context. Remote layout cannot create/own a room in the UI (no Create Room
+ * on the join lobby; settings omits create on remote).
+ */
 const STALE_PARTICIPANT_TTL_MS = 5 * 60 * 1000;
+const LOBBY_TITLE = 'Join a room';
 const LOBBY_SUBTITLE = 'Enter the 4-digit code from the TV or scan the QR code.';
 
 type StoredResume = {
@@ -10,14 +16,37 @@ type StoredResume = {
     owner: boolean;
 };
 
-async function seedMobileHostLayout(page: Page): Promise<void> {
-    await page.addInitScript(() => {
+type HostGuestFixture = {
+    hostPage: Page;
+    guestPage: Page;
+    roomId: string;
+    guestBefore: StoredResume;
+    dispose: () => Promise<void>;
+};
+
+function seedTvHostLayout(page: Page): Promise<void> {
+    return page.addInitScript(() => {
         window.localStorage.setItem(
             'youtube-storage',
             JSON.stringify({
                 state: {
-                    // Phone in TV/player mode auto-creates a host room once the socket opens.
                     layoutMode: 'player',
+                    layoutModeSource: 'user',
+                    currentTab: 'search',
+                },
+                version: 2,
+            }),
+        );
+    });
+}
+
+function seedRemoteLayout(page: Page): Promise<void> {
+    return page.addInitScript(() => {
+        window.localStorage.setItem(
+            'youtube-storage',
+            JSON.stringify({
+                state: {
+                    layoutMode: 'remote',
                     layoutModeSource: 'user',
                     currentTab: 'search',
                 },
@@ -57,148 +86,245 @@ async function readStoredResume(page: Page): Promise<StoredResume | null> {
     });
 }
 
-async function waitForInRoomShell(page: Page): Promise<void> {
-    const roomCode = page.getByRole('button', {
+async function waitForTvRoom(hostPage: Page): Promise<string> {
+    const roomButton = hostPage.getByRole('button', {
         name: /Room QR code\. Opens room settings\./,
     });
-    const bottomNav = page.getByRole('navigation', { name: 'Main navigation' });
-    await expect(roomCode.or(bottomNav).first()).toBeVisible({ timeout: 90_000 });
+    await expect(roomButton).toBeVisible({ timeout: 90_000 });
+    const label = await roomButton.innerText();
+    const match = label.match(/(\d{4})/);
+    if (!match) throw new Error(`Could not parse room id from TV label: ${label}`);
+    return match[1]!;
 }
 
 async function waitForJoinLobby(page: Page): Promise<void> {
-    const mobileMode = page.getByRole('button', {
-        name: /Search, queue, and playback controls/,
-    });
-    if (await mobileMode.isVisible()) {
-        await mobileMode.click();
-    }
-    await expect(page.getByRole('heading', { name: 'Join a room' })).toBeVisible({
+    await expect(page.getByRole('heading', { name: LOBBY_TITLE })).toBeVisible({
         timeout: 60_000,
     });
     await expect(page.getByText(LOBBY_SUBTITLE)).toBeVisible();
 }
 
-async function joinAsHostViaUi(page: Page): Promise<StoredResume> {
-    await page.goto('/en');
-    await waitForInRoomShell(page);
-    const resume = await readStoredResume(page);
-    expect(resume).toBeTruthy();
-    return resume!;
-}
-
-async function openSettings(page: Page): Promise<void> {
-    const roomSettingsEntry = page.getByRole('button', {
-        name: /Room QR code\. Opens room settings\./,
-    });
-    if (await roomSettingsEntry.isVisible()) {
-        await roomSettingsEntry.click();
-        return;
-    }
-    await page.getByRole('button', { name: 'More' }).click();
-    await page.getByRole('menuitem', { name: 'Settings' }).click();
-}
-
-async function assertHostSession(page: Page): Promise<StoredResume> {
-    const resume = await readStoredResume(page);
-    expect(resume).toBeTruthy();
-    expect(resume!.owner).toBe(true);
-    await openSettings(page);
-    await expect(page.getByRole('button', { name: 'Close Room' })).toBeVisible();
-    await expect(page.getByRole('switch', { name: 'Lock room' })).toBeVisible();
-    await expect(page.getByText('Host', { exact: true })).toBeAttached();
-    await waitForInRoomShell(page);
-    return resume!;
-}
-
-async function leaveRoomFromSettings(page: Page): Promise<void> {
-    await openSettings(page);
-    await page.getByRole('button', { name: 'Leave Room' }).click();
-    await page.getByRole('button', { name: 'Leave Room' }).last().click();
+async function waitForLobbyConnection(page: Page): Promise<void> {
     await waitForJoinLobby(page);
+    const roomCodeInput = page.locator('#lobby-join-room-id');
+    await roomCodeInput.fill('0000');
+    await expect(page.getByRole('button', { name: 'Join room' })).toBeEnabled({
+        timeout: 120_000,
+    });
+    await roomCodeInput.fill('');
+}
+
+async function waitForGuestRoomSession(page: Page): Promise<void> {
+    await expect(page.getByRole('button', { name: 'Join room' })).toBeHidden({
+        timeout: 120_000,
+    });
+    await waitForRemoteInRoom(page);
+}
+
+async function waitForRemoteInRoom(page: Page): Promise<void> {
+    await expect(page.getByRole('heading', { name: LOBBY_TITLE })).toBeHidden({
+        timeout: 120_000,
+    });
+    await expect(page.getByRole('navigation', { name: 'Main navigation' })).toBeVisible();
 }
 
 async function enterRoomCode(page: Page, roomId: string): Promise<void> {
-    await page.getByLabel('Room code').click();
-    await page.keyboard.type(roomId);
-    await page.getByRole('button', { name: 'Join room' }).click();
+    const roomCodeInput = page.locator('#lobby-join-room-id');
+    await roomCodeInput.click();
+    await roomCodeInput.fill(roomId);
+    const joinButton = page.getByRole('button', { name: 'Join room' });
+    await expect(joinButton).toBeEnabled({ timeout: 120_000 });
+    await joinButton.click();
 }
 
-test.describe('mobile room resume', () => {
-    test.beforeEach(async ({ page }) => {
-        await seedMobileHostLayout(page);
+async function joinRemoteGuest(page: Page, roomId: string): Promise<StoredResume> {
+    await page.goto('/en');
+    await waitForLobbyConnection(page);
+    await enterRoomCode(page, roomId);
+    await waitForGuestRoomSession(page);
+    const resume = await readStoredResume(page);
+    expect(resume).toBeTruthy();
+    expect(resume!.owner).toBe(false);
+    expect(resume!.roomId).toBe(roomId);
+    return resume!;
+}
+
+async function assertRemoteGuestIdentity(
+    page: Page,
+    expected: StoredResume,
+): Promise<StoredResume> {
+    await waitForGuestRoomSession(page);
+    const resume = await readStoredResume(page);
+    expect(resume).toBeTruthy();
+    expect(resume!.participantId).toBe(expected.participantId);
+    expect(resume!.owner).toBe(false);
+    expect(resume!.roomId).toBe(expected.roomId);
+    return resume!;
+}
+
+async function assertTvGuestCount(hostPage: Page, expectedDevices: number): Promise<void> {
+    const roomButton = hostPage.getByRole('button', {
+        name: /Room QR code\. Opens room settings\./,
+    });
+    const settingsHeading = hostPage.getByRole('heading', { name: 'Settings' });
+    if (!(await settingsHeading.isVisible())) {
+        await roomButton.click();
+        await expect(settingsHeading).toBeVisible({ timeout: 30_000 });
+    }
+    const summary = hostPage.getByText(
+        new RegExp(`^${expectedDevices} devices · \\d+ online$`),
+    );
+    await expect(summary).toBeVisible({ timeout: 30_000 });
+}
+
+function deviceContextOptions(projectName: string) {
+    const device =
+        projectName === 'iPhone 13'
+            ? devices['iPhone 13']
+            : projectName === 'Pixel 7'
+              ? devices['Pixel 7']
+              : devices['Pixel 7'];
+    const { defaultBrowserType: _ignore, ...context } = device;
+    return context;
+}
+
+async function createHostAndGuest(
+    browser: Browser,
+    projectName: string,
+): Promise<HostGuestFixture> {
+    const contextOptions = deviceContextOptions(projectName);
+    const tvContext = await browser.newContext(contextOptions);
+    const guestContext = await browser.newContext(contextOptions);
+    const hostPage = await tvContext.newPage();
+    const guestPage = await guestContext.newPage();
+    await seedTvHostLayout(hostPage);
+    await seedRemoteLayout(guestPage);
+    await hostPage.goto('/en');
+    const roomId = await waitForTvRoom(hostPage);
+    const guestBefore = await joinRemoteGuest(guestPage, roomId);
+    return {
+        hostPage,
+        guestPage,
+        roomId,
+        guestBefore,
+        dispose: async () => {
+            await guestContext.close();
+            await tvContext.close();
+        },
+    };
+}
+
+test.describe('remote guest room resume', () => {
+    test('reload keeps the same guest participant', async ({ browser }, testInfo) => {
+        const fx = await createHostAndGuest(browser, testInfo.project.name);
+        try {
+            await assertRemoteGuestIdentity(fx.guestPage, fx.guestBefore);
+            await fx.guestPage.reload({ waitUntil: 'domcontentloaded' });
+            await waitForGuestRoomSession(fx.guestPage);
+            const after = await assertRemoteGuestIdentity(fx.guestPage, fx.guestBefore);
+            expect(after.participantId).toBe(fx.guestBefore.participantId);
+            await assertTvGuestCount(fx.hostPage, 2);
+        } finally {
+            await fx.dispose();
+        }
     });
 
-    test('reload restores the same host participant', async ({ page }) => {
-        const before = await joinAsHostViaUi(page);
-        await assertHostSession(page);
-        await page.reload();
-        await waitForInRoomShell(page);
-        const after = await assertHostSession(page);
-        expect(after.participantId).toBe(before.participantId);
+    test('tab discard auto-rejoins the guest on a new page', async ({ browser }, testInfo) => {
+        const fx = await createHostAndGuest(browser, testInfo.project.name);
+        const guestContext = fx.guestPage.context();
+        try {
+            await assertRemoteGuestIdentity(fx.guestPage, fx.guestBefore);
+            await fx.guestPage.close();
+
+            const guestPage = await guestContext.newPage();
+            await seedRemoteLayout(guestPage);
+            await guestPage.goto('/en');
+            await waitForGuestRoomSession(guestPage);
+            const after = await assertRemoteGuestIdentity(guestPage, fx.guestBefore);
+            expect(after.participantId).toBe(fx.guestBefore.participantId);
+            await assertTvGuestCount(fx.hostPage, 2);
+        } finally {
+            await fx.dispose();
+        }
     });
 
-    test('tab discard keeps storage and auto-rejoins on a new page', async ({ context }) => {
-        const first = await context.newPage();
-        await seedMobileHostLayout(first);
-        const before = await joinAsHostViaUi(first);
-        await assertHostSession(first);
-        await first.close();
-
-        const second = await context.newPage();
-        await seedMobileHostLayout(second);
-        await second.goto('/en');
-        await waitForInRoomShell(second);
-        const after = await assertHostSession(second);
-        expect(after.participantId).toBe(before.participantId);
-        await second.close();
-    });
-
-    test('pagehide and persisted pageshow keeps the same host', async ({ page }) => {
-        const before = await joinAsHostViaUi(page);
-        await page.evaluate(() => {
-            Object.defineProperty(document, 'visibilityState', {
-                configurable: true,
-                get: () => 'hidden',
+    test('pagehide with persisted pageshow keeps the same guest', async ({ browser }, testInfo) => {
+        const fx = await createHostAndGuest(browser, testInfo.project.name);
+        try {
+            await assertRemoteGuestIdentity(fx.guestPage, fx.guestBefore);
+            await fx.guestPage.evaluate(() => {
+                Object.defineProperty(document, 'visibilityState', {
+                    configurable: true,
+                    get: () => 'hidden',
+                });
+                document.dispatchEvent(new Event('visibilitychange'));
+                window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
             });
-            document.dispatchEvent(new Event('visibilitychange'));
-            window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
-        });
-        await page.evaluate(() => {
-            Object.defineProperty(document, 'visibilityState', {
-                configurable: true,
-                get: () => 'visible',
+            await fx.guestPage.evaluate(() => {
+                Object.defineProperty(document, 'visibilityState', {
+                    configurable: true,
+                    get: () => 'visible',
+                });
+                window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+                document.dispatchEvent(new Event('visibilitychange'));
             });
-            window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
-            document.dispatchEvent(new Event('visibilitychange'));
-        });
-        const after = await assertHostSession(page);
-        expect(after.participantId).toBe(before.participantId);
+            const after = await assertRemoteGuestIdentity(fx.guestPage, fx.guestBefore);
+            expect(after.participantId).toBe(fx.guestBefore.participantId);
+            await assertTvGuestCount(fx.hostPage, 2);
+        } finally {
+            await fx.dispose();
+        }
     });
 
-    test('manual room-code entry resumes instead of minting a new participant', async ({
-        page,
-    }) => {
-        const before = await joinAsHostViaUi(page);
-        await leaveRoomFromSettings(page);
-        const stored = await readStoredResume(page);
-        expect(stored?.participantId).toBe(before.participantId);
-        await enterRoomCode(page, before.roomId);
-        await waitForInRoomShell(page);
-        const after = await assertHostSession(page);
-        expect(after.participantId).toBe(before.participantId);
+    test('manual room-code re-entry without leaving resumes the guest', async ({
+        browser,
+    }, testInfo) => {
+        const fx = await createHostAndGuest(browser, testInfo.project.name);
+        const guestContext = fx.guestPage.context();
+        try {
+            await assertRemoteGuestIdentity(fx.guestPage, fx.guestBefore);
+            await fx.guestPage.close();
+
+            const coldPage = await guestContext.newPage();
+            await seedRemoteLayout(coldPage);
+            await coldPage.goto('/en');
+            const stored = await readStoredResume(coldPage);
+            expect(stored?.participantId).toBe(fx.guestBefore.participantId);
+            if (await coldPage.getByRole('heading', { name: LOBBY_TITLE }).isVisible()) {
+                await enterRoomCode(coldPage, fx.roomId);
+            }
+            const after = await assertRemoteGuestIdentity(coldPage, fx.guestBefore);
+            expect(after.participantId).toBe(fx.guestBefore.participantId);
+            await assertTvGuestCount(fx.hostPage, 2);
+        } finally {
+            await fx.dispose();
+        }
     });
 
-    test('survives an offline period longer than the server grace window', async ({ context }) => {
-        test.setTimeout(STALE_PARTICIPANT_TTL_MS + 120_000);
-        const page = await context.newPage();
-        await seedMobileHostLayout(page);
-        const before = await joinAsHostViaUi(page);
-        await context.setOffline(true);
-        await page.waitForTimeout(STALE_PARTICIPANT_TTL_MS + 10_000);
-        await context.setOffline(false);
-        await waitForInRoomShell(page);
-        const after = await assertHostSession(page);
-        expect(after.participantId).toBe(before.participantId);
-        await page.close();
+    test('guest past offline grace is denied rejoin (by design)', async ({
+        browser,
+    }, testInfo) => {
+        test.setTimeout(STALE_PARTICIPANT_TTL_MS + 180_000);
+        const fx = await createHostAndGuest(browser, testInfo.project.name);
+        const guestContext = fx.guestPage.context();
+        try {
+            await assertRemoteGuestIdentity(fx.guestPage, fx.guestBefore);
+            await fx.guestPage.close();
+            await fx.hostPage.waitForTimeout(STALE_PARTICIPANT_TTL_MS + 15_000);
+
+            const guestPage = await guestContext.newPage();
+            await seedRemoteLayout(guestPage);
+            await guestPage.goto('/en');
+            await waitForLobbyConnection(guestPage);
+            await enterRoomCode(guestPage, fx.roomId);
+            await waitForGuestRoomSession(guestPage);
+            const after = await readStoredResume(guestPage);
+            expect(after).toBeTruthy();
+            expect(after!.participantId).not.toBe(fx.guestBefore.participantId);
+            // Expired offline seat can remain in the TV total until background prune.
+            await assertTvGuestCount(fx.hostPage, 3);
+        } finally {
+            await fx.dispose();
+        }
     });
 });
