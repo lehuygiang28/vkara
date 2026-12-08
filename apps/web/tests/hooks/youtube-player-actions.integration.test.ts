@@ -243,6 +243,31 @@ it('applies seeks immediately but does not broadcast a superseded seek after rec
     expect(send.mock.calls).toEqual([[{ type: 'seek', time: 60 }]]);
 });
 
+
+it.each([
+    { label: 'left the room', replacement: null },
+    { label: 'joined a different room', replacement: { ...room, id: 'other' } },
+    { label: 'advanced the queue', replacement: { ...room, playingNow: { ...song, id: 'two' } } },
+])('does not send a deferred seek after the user $label', async ({ replacement }) => {
+    let reconnect!: (ready: boolean) => void;
+    ready.mockReturnValueOnce(
+        new Promise((resolve) => {
+            reconnect = resolve;
+        }),
+    );
+    const pending = actions.handleSeekToSeconds(25);
+    expect(useYouTubeStore.getState().room?.currentTime).toBe(25);
+
+    await act(async () => {
+        useYouTubeStore.setState({ room: replacement });
+        reconnect(true);
+        await pending;
+    });
+
+    expect(send).not.toHaveBeenCalled();
+    expect(useYouTubeStore.getState().room).toEqual(replacement);
+});
+
 it('replays the current selection but sends playNow for a different song', async () => {
     const next = { ...song, id: 'two', title: 'Two' };
     await actions.handlePlayVideoNow(song);
