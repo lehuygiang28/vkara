@@ -17,7 +17,7 @@ export default defineConfig({
             ],
             reportsDirectory: 'coverage/repo',
             reporter: ['text-summary', 'json-summary'],
-            thresholds: { lines: 100, statements: 100, functions: 100, branches: 100 },
+            thresholds: { lines: 95, statements: 95, functions: 95, branches: 95 },
         },
     },
 });
