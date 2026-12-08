@@ -444,6 +444,18 @@ it('only offers autoplay when the recommendation belongs to the song that ended'
     expect(send).toHaveBeenCalledWith({ type: 'videoFinished' });
 });
 
+it('sends Play Next once even when the room update arrives after the countdown', async () => {
+    await mount();
+    const player = connectPlayer();
+    player.updateState(YT.PlayerState.ENDED);
+    await settle();
+    await remote(13, keys.nextUpPlayNext);
+    expect(send.mock.calls.filter(([msg]) => msg.type === 'videoFinished')).toHaveLength(1);
+
+    act(() => vi.advanceTimersByTime(NEXT_VIDEO_COUNTDOWN_SECONDS * 1000));
+    expect(send.mock.calls.filter(([msg]) => msg.type === 'videoFinished')).toHaveLength(1);
+});
+
 it('does not echo room playback commands but sends an independent player pause', async () => {
     await mount();
     const player = connectPlayer();
