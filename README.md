@@ -229,7 +229,7 @@ E2e is not part of `bun run ci`.
 | `lehuygiang28/vkara-api`       | 8000 | API only (bring your own Redis)                      |
 | `lehuygiang28/vkara-api-redis` | 8000 | API + Redis in one container; Redis is internal only |
 
-Compose profiles: `aio`, `web`, `api`, `bundle`, `whisper`, `dev` (local Redis). See [containers/README.md](containers/README.md).
+Compose profiles: `aio`, `web`, `api`, `bundle`, `whisper`. See [containers/README.md](containers/README.md).
 
 </details>
 

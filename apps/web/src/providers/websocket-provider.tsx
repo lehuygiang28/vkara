@@ -202,7 +202,8 @@ export const WebSocketProvider: React.FC<{ children: React.ReactNode }> = ({ chi
                     activeRoomId ??
                     pendingRejoinRoomIdRef.current ??
                     undefined;
-                if (tvLayout && leftRoomId) {
+                if (leftRoomId) {
+                    abandonedRoomIdRef.current = leftRoomId;
                     clearTvBootCredentialsAfterExplicitLeave(leftRoomId);
                 }
                 pendingRejoinRoomIdRef.current = null;
@@ -392,7 +393,11 @@ export const WebSocketProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             connectionStatus === 'OPEN'
         ) {
             const storedResumeRoomId = findPersistedRoomIdFromResumeStorage();
-            if (storedResumeRoomId && readRoomResume(storedResumeRoomId)) {
+            if (
+                storedResumeRoomId &&
+                storedResumeRoomId !== abandonedRoomIdRef.current &&
+                readRoomResume(storedResumeRoomId)
+            ) {
                 pendingRejoinRoomIdRef.current = storedResumeRoomId;
                 ensureConnectedAndSend({
                     type: 'reJoinRoom',

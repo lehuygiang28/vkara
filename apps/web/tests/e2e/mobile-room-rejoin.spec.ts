@@ -162,6 +162,43 @@ async function assertRemoteGuestIdentity(
     return resume!;
 }
 
+async function setStoredLayoutMode(page: Page, layoutMode: 'player' | 'remote'): Promise<void> {
+    await page.evaluate((mode) => {
+        const raw = window.localStorage.getItem('youtube-storage');
+        const parsed = raw
+            ? (JSON.parse(raw) as { state?: Record<string, unknown>; version?: number })
+            : { state: {}, version: 2 };
+        parsed.state = {
+            ...(parsed.state ?? {}),
+            layoutMode: mode,
+            layoutModeSource: 'user',
+            currentTab: 'search',
+        };
+        parsed.version = 2;
+        window.localStorage.setItem('youtube-storage', JSON.stringify(parsed));
+    }, layoutMode);
+}
+
+async function leaveRemoteRoom(page: Page): Promise<void> {
+    await page
+        .getByRole('navigation', { name: 'Main navigation' })
+        .getByRole('button', { name: 'More' })
+        .click();
+    await page.getByRole('menuitem', { name: 'Settings' }).click();
+    await page.getByRole('button', { name: 'Leave Room' }).click();
+    await page.getByRole('button', { name: 'Confirm' }).click();
+    await expect(page.getByRole('heading', { name: LOBBY_TITLE })).toBeVisible({
+        timeout: 30_000,
+    });
+}
+
+async function expectLobbyStaysAfterReload(page: Page): Promise<void> {
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForTimeout(10_000);
+    await expect(page.getByRole('heading', { name: LOBBY_TITLE })).toBeVisible();
+    await expect(page.getByRole('navigation', { name: 'Main navigation' })).toBeHidden();
+}
+
 async function assertTvGuestCount(hostPage: Page, expectedDevices: number | RegExp): Promise<void> {
     const roomButton = hostPage.getByRole('button', {
         name: /Room QR code\. Opens room settings\./,
@@ -319,6 +356,42 @@ test.describe('remote guest room resume', () => {
             expect(after!.participantId).not.toBe(fx.guestBefore.participantId);
             // Expired seat may still be listed until background prune.
             await assertTvGuestCount(fx.hostPage, /^(2|3) devices · \d+ online$/);
+        } finally {
+            await fx.dispose();
+        }
+    });
+
+    test('remote owner stays in the lobby after explicit leave and reload', async ({
+        browser,
+    }, testInfo) => {
+        const context = await browser.newContext(deviceContextOptions(testInfo.project.name));
+        const page = await context.newPage();
+        try {
+            await page.goto('/en');
+            await setStoredLayoutMode(page, 'player');
+            await page.reload({ waitUntil: 'domcontentloaded' });
+            await expect(
+                page.getByRole('button', { name: /Room QR code\. Opens room settings\./ }),
+            ).toBeVisible({ timeout: 90_000 });
+            await setStoredLayoutMode(page, 'remote');
+            await page.reload({ waitUntil: 'domcontentloaded' });
+            await expect(page.getByRole('navigation', { name: 'Main navigation' })).toBeVisible({
+                timeout: 60_000,
+            });
+            await leaveRemoteRoom(page);
+            await expectLobbyStaysAfterReload(page);
+        } finally {
+            await context.close();
+        }
+    });
+
+    test('remote guest stays in the lobby after explicit leave and reload', async ({
+        browser,
+    }, testInfo) => {
+        const fx = await createHostAndGuest(browser, testInfo.project.name);
+        try {
+            await leaveRemoteRoom(fx.guestPage);
+            await expectLobbyStaysAfterReload(fx.guestPage);
         } finally {
             await fx.dispose();
         }
