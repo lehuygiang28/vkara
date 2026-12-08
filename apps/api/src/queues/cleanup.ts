@@ -124,13 +124,13 @@ async function cleanupInactiveRooms() {
 
     for (const key of keys) {
         const roomId = key.slice('room:'.length);
-        const room = await loadRoom(roomId);
-        if (!room) {
-            logger.warn(`Room data not found for key: ${key}`);
-            continue;
-        }
-
         try {
+            const room = await loadRoom(roomId);
+            if (!room) {
+                logger.warn(`Room data not found for key: ${key}`);
+                continue;
+            }
+
             const connectedClientIds = getConnectedClientIds(room);
 
             if (connectedClientIds.length > 0) {
