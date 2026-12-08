@@ -137,6 +137,24 @@ it('discards an old in-flight response when a new search resets the feed', async
     expect(feed).toMatchObject({ isLoading: false, loadError: false });
 });
 
+
+it('does not start another page while the new initial search is still loading after an old request settles', async () => {
+    const stale = Promise.withResolvers<Awaited<ReturnType<typeof searchYoutube>>>();
+    const fresh = Promise.withResolvers<Awaited<ReturnType<typeof searchYoutube>>>();
+    search.mockReturnValueOnce(stale.promise).mockReturnValueOnce(fresh.promise);
+    await render();
+    await render(recordSearch(emptyProfile, 'blue moon', false));
+    await act(() => stale.resolve(page(['stale'])));
+
+    expect(feed.isLoading).toBe(true);
+    await act(() => feed.loadMore());
+    expect(search).toHaveBeenCalledTimes(2);
+
+    await act(() => fresh.resolve(page(['fresh'])));
+    expect(videoIds()).toEqual(['fresh']);
+    expect(feed.isLoading).toBe(false);
+});
+
 it('retains videos and the continuation after an error, then retries and refreshes', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const pending = Promise.withResolvers<Awaited<ReturnType<typeof searchYoutube>>>();

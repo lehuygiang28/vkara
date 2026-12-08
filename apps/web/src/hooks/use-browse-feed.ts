@@ -253,8 +253,8 @@ export function useBrowseFeed(profile: PersonalizationProfile, room: BrowseRoomC
                 setLoadError(true);
                 setHasMore(true);
             } finally {
-                loadingRef.current = false;
                 if (generation === generationRef.current) {
+                    loadingRef.current = false;
                     setIsLoading(false);
                     setIsLoadingMore(false);
                 }
