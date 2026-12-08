@@ -216,7 +216,7 @@ it.each([false, true])('joins, creates and opens TV settings (spatial: %s)', (sp
 
     expect(send.mock.calls).toEqual([
         [{ type: 'joinRoom', roomId: '0025', password: 'guest', isTvClient: false }],
-        [{ type: 'createRoom', password: 'tv host' }],
+        [{ type: 'createRoom', password: 'tv host', isTvClient: true }],
     ]);
     expect(openSettings).toHaveBeenCalledOnce();
     act(() => vi.advanceTimersByTime(50));

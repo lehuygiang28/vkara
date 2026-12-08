@@ -19,7 +19,11 @@ import {
 import { isValidRoomId, ROOM_ID_LENGTH } from '@vkara/room';
 import type { ClientMessage, TvRoomRestoreState } from '@vkara/validators/ws/client-message';
 import { applyTvRestoreToRoom } from '@/modules/room/apply-tv-restore';
-import { applyClaimHost, staleParticipantTtlMs } from '@/modules/room/participant-policy';
+import {
+    applyClaimHost,
+    applyParticipantRoleOnJoin,
+    staleParticipantTtlMs,
+} from '@/modules/room/participant-policy';
 import {
     handOffRemoteHost,
     issueResumeCredential,
@@ -389,17 +393,12 @@ export function createRoomService({ wsConnections, sendToClient }: RoomServiceDe
                 opts.resumeToken ? undefined : opts.displayName,
                 existing?.isAgent ?? opts.isAgent,
             );
-            if (room.hostDeviceId === opts.deviceId) participant.role = 'host';
-            if (
-                !opts.resumeToken &&
-                !opts.initialRoom &&
-                session?.tvBootstrapAvailable &&
-                !participant.isTvConnection &&
-                !participant.isAgent
-            ) {
-                session.tvBootstrapAvailable = false;
-                participant.role = 'host';
-            }
+            applyParticipantRoleOnJoin(room, participant, {
+                isTvClient: opts.isTvClient,
+                isAgent: opts.isAgent,
+                isInitialRoomAdmission: Boolean(opts.initialRoom),
+                isResume: Boolean(opts.resumeToken),
+            });
         };
         const room = await mutateRoom(roomId, admit, {
             initialRoom: opts.initialRoom,

@@ -162,6 +162,54 @@ it('locks admission, grants and revokes co-host control, then removes the partic
     );
 });
 
+it('makes the first phone a co-host when the TV auto-create path sends isTvClient', async () => {
+    const { host, member, room, id, join } = await setup(true);
+    send.mockClear();
+    await join();
+    const phoneId = resumeFor(member.ws).participantId;
+    expect(room().participants[phoneId]?.role).toBe('host');
+    expect(send).toHaveBeenCalledWith(member.ws, { type: 'youAreHost' });
+    expect(room().guestSession?.tvBootstrapAvailable).toBe(false);
+
+    const second = client('second');
+    await second.act({ type: 'joinRoom', roomId: id, password: 'pass' });
+    const secondId = resumeFor(second.ws).participantId;
+    expect(room().participants[secondId]?.role).toBe('member');
+    send.mockClear();
+});
+
+it('makes the first phone a co-host when the TV manual lobby create payload includes isTvClient', async () => {
+    const host = client('tv-manual');
+    await host.act({ type: 'createRoom', password: 'lobby', isTvClient: true });
+    const joined = send.mock.calls.find(([, m]) => m.type === 'roomJoined')?.[1];
+    if (joined?.type !== 'roomJoined') throw Error('missing roomJoined');
+    const id = joined.room.id;
+    const room = () => rooms.get(id)!;
+
+    const member = client('phone');
+    send.mockClear();
+    await member.act({ type: 'joinRoom', roomId: id, password: 'lobby' });
+    const phoneId = resumeFor(member.ws).participantId;
+    expect(room().participants[phoneId]?.role).toBe('host');
+    expect(send).toHaveBeenCalledWith(member.ws, { type: 'youAreHost' });
+});
+
+it('rejects host for the first phone when the TV createRoom payload omits isTvClient', async () => {
+    const host = client('tv-bug');
+    await host.act({ type: 'createRoom', password: 'lobby' });
+    const joined = send.mock.calls.find(([, m]) => m.type === 'roomJoined')?.[1];
+    if (joined?.type !== 'roomJoined') throw Error('missing roomJoined');
+    const id = joined.room.id;
+    const room = () => rooms.get(id)!;
+
+    const member = client('phone');
+    send.mockClear();
+    await member.act({ type: 'joinRoom', roomId: id, password: 'lobby' });
+    const phoneId = resumeFor(member.ws).participantId;
+    expect(room().participants[phoneId]?.role).toBe('member');
+    expect(send).not.toHaveBeenCalledWith(member.ws, { type: 'youAreHost' });
+});
+
 it('resumes a disconnected remote into a locked TV room, but not after explicit leave', async () => {
     const { host, member, room, id, join } = await setup(true);
     await join();

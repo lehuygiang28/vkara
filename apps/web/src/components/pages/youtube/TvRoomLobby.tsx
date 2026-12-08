@@ -93,6 +93,7 @@ export function TvRoomLobby({
         ensureConnectedAndSend({
             type: 'createRoom',
             password: password || undefined,
+            isTvClient: true,
         });
     }, [roomPassword, ensureConnectedAndSend]);
 
