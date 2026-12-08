@@ -342,6 +342,11 @@ it.for([
         error: /linux\/amd64 manifest not found/,
     },
     {
+        part: '/manifests/',
+        response: () => Response.json({}),
+        error: /linux\/amd64 manifest not found/,
+    },
+    {
         part: '/blobs/',
         response: () => new Response(null, { status: 503 }),
         error: /blob sha256:current failed: 503/,
@@ -356,3 +361,26 @@ it.for([
         ).rejects.toThrow(error);
     },
 );
+
+it.for([
+    { name: 'no image config', blob: {}, image: 'oven/bun' },
+    { name: 'no Bun labels', blob: { config: {} }, image: 'oven/bun' },
+    {
+        name: 'revision but no Bun version',
+        blob: { config: { Labels: { 'org.opencontainers.image.revision': 'revision-only' } } },
+        image: 'oven/bun',
+    },
+    { name: 'no Node environment', blob: { config: {} }, image: 'library/node' },
+])('reports missing version evidence when the registry has $name', async ({ blob, image }, ctx) => {
+    const tag = image === 'oven/bun' ? '1.4.4-alpine' : '22.23.4-alpine';
+    const result = await proof(ctx).run({
+        registryFault: (url) =>
+            url.pathname === `/v2/${image}/blobs/sha256:current` ? Response.json(blob) : undefined,
+    });
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain(`MISMATCH ${image}:${tag} image=(none)`);
+    expect(result.stderr).toContain(
+        `${image}:${tag} advertises null, expected ${tag.replace('-alpine', '')}`,
+    );
+    expect(result.stdout).not.toContain('proof ok');
+});

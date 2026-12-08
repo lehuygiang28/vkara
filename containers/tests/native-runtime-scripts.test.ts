@@ -153,6 +153,14 @@ it('requires both assets and reports the actual Expo bake after they are present
     expect(missingIcon.stderr).toContain('missing assets/icon.png');
     writeFileSync(join(assets, 'icon.png'), 'icon');
 
+    const defaults = await project.checkBake();
+    expect(defaults.status, defaults.stderr).toBe(0);
+    expect(JSON.parse(defaults.stdout)).toMatchObject({
+        vkaraTvUrl: bakedUrl,
+        allowCleartext: false,
+        source: 'vkara.defaultTvUrl',
+    });
+
     vi.stubEnv('VKARA_TV_URL', ' http://tv.invalid/lan ');
     vi.stubEnv('VKARA_ALLOW_CLEARTEXT', '1');
     const ready = await project.checkBake();
@@ -164,6 +172,19 @@ it('requires both assets and reports the actual Expo bake after they are present
         vkaraTvUrl: 'http://tv.invalid/lan',
         allowCleartext: true,
         source: 'VKARA_TV_URL',
+    });
+});
+
+it('reports a thrown string from an Expo config as a bake diagnostic', async (ctx) => {
+    const project = androidProject(ctx);
+    writeFileSync(join(project.app, 'app.config.js'), `throw 'deployment config unavailable';`);
+    const result = await project.checkBake();
+    expect(result).toEqual({
+        status: 1,
+        stdout: '',
+        stderr: expect.stringContaining(
+            'app.config.js evaluation failed: deployment config unavailable',
+        ),
     });
 });
 

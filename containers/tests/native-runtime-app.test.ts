@@ -24,8 +24,12 @@ const native = vi.hoisted(() => ({
     goBack: vi.fn(),
     stopLoading: vi.fn(),
     clearHistory: vi.fn(),
+    registerRootComponent: vi.fn(),
 }));
 
+vi.mock('../../apps/android-tv/node_modules/expo', () => ({
+    registerRootComponent: native.registerRootComponent,
+}));
 vi.mock('../../apps/android-tv/node_modules/react', () => React);
 vi.mock('../../apps/android-tv/node_modules/expo-constants', () => ({
     default: { expoConfig: native.config },
@@ -127,6 +131,11 @@ function advance(ms: number) {
         vi.advanceTimersByTime(ms);
     });
 }
+
+it('registers the TV shell as the Expo root component', async () => {
+    await import('../../apps/android-tv/index.js');
+    expect(native.registerRootComponent).toHaveBeenCalledExactlyOnceWith(App);
+});
 
 it('bakes the launch timestamp ahead of the fragment and restricts navigation to its own HTTP(S) origin', async () => {
     native.config.extra = { vkaraTvUrl: `  ${tvUrl}?mode=tv#song  ` };

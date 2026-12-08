@@ -142,6 +142,43 @@ describe('runtime version floor', () => {
     it('pins container, package manager, CI, and documented Bun/Node releases to the patched floor', () => {
         expect(collectFloorViolations(repoRoot)).toEqual([]);
     });
+
+    it('checks YAML workflow files independently and reports a missing Vercel runtime setting', () => {
+        const root = mkdtempSync(path.join(tmpdir(), 'vkara-floor-'));
+        try {
+            writeFloorFixture(root, { bunImage: 'oven/bun:1.4.4' });
+            writeFileSync(path.join(root, 'vercel.json'), '{}');
+            writeFileSync(path.join(root, '.github/workflows/notes.txt'), 'not a workflow');
+            writeFileSync(
+                path.join(root, '.github/workflows/build.yaml'),
+                [
+                    'jobs:',
+                    '  nightly:',
+                    '    steps:',
+                    '      - uses: actions/setup-node@v7',
+                    '',
+                    '  release:',
+                    '    steps:',
+                    '      - uses: actions/setup-node@v7',
+                    '        with:',
+                    '          node-version: 26.12.1',
+                ].join('\n'),
+            );
+
+            expect(collectFloorViolations(root)).toEqual([
+                {
+                    file: '.github/workflows/build.yaml',
+                    detail: 'setup-node has no node-version pin',
+                },
+                {
+                    file: 'vercel.json',
+                    detail: expect.stringContaining('bunVersion (missing) must be 1.4.x'),
+                },
+            ]);
+        } finally {
+            rmSync(root, { recursive: true, force: true });
+        }
+    });
 });
 
 function writeFloorFixture(root: string, options: { bunImage: string }): void {
