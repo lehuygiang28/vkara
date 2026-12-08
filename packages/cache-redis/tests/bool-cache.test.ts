@@ -32,8 +32,14 @@ describe('createRedisBoolCache', () => {
             mget: vi.fn().mockRejectedValue(new Error('down')),
         } as unknown as Redis;
 
-        const result = await cache.mget(redis, ['x']);
-        expect(result.get('x')).toBeUndefined();
+        const result = await cache.mget(redis, ['x', 'y', 'x']);
+        expect(result).toEqual(new Map([['x', undefined], ['y', undefined]]));
+    });
+
+    it('skips Redis for an empty write batch', async () => {
+        const pipeline = vi.fn();
+        await cache.setMany({ pipeline } as unknown as Redis, [], 60);
+        expect(pipeline).not.toHaveBeenCalled();
     });
 
     it('pipelines SETEX on setMany', async () => {

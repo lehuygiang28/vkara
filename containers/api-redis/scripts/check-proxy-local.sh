@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Test home gost proxy via Cloudflare Tunnel TCP (same flow as api-redis entrypoint).
+# Diagnose the home gost proxy via Cloudflare Tunnel TCP (same flow as api-redis entrypoint).
 # Usage:
 #   export CF_PROXY_TUNNEL_HOSTNAME=vkara-prx-....giang.io.vn
 #   export PLAYWRIGHT_PROXY_USERNAME=vkara
 #   export PLAYWRIGHT_PROXY_PASSWORD=...
-#   ./containers/api-redis/scripts/test-proxy-local.sh
+#   ./containers/api-redis/scripts/check-proxy-local.sh
 
 set -euo pipefail
 

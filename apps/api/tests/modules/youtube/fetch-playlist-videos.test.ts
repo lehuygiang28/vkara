@@ -160,6 +160,43 @@ describe('fetchYoutubePlaylistVideos', () => {
         vi.clearAllMocks();
     });
 
+    const row = (id: string) => ({ id, title: id, duration: 90, thumbnails: [] });
+
+    it('returns videos in page order and stops fetching once the limit is reached', async () => {
+        const items = [row('first')];
+        const next = vi
+            .fn()
+            .mockImplementationOnce(() => items.push(row('second'), row('third')))
+            .mockRejectedValue(new Error('unexpected extra page'));
+        getPlaylist.mockResolvedValue({ videos: { items, continuation: 'more', next } });
+
+        const videos = await fetchYoutubePlaylistVideos(LIST_ID, { limit: 2, fetchAll: false });
+
+        expect(videos.map((video) => video.id)).toEqual(['first', 'second']);
+        expect(next).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([true, false])(
+        'keeps loaded videos after pagination fails (fetchAll=%s)',
+        async (fetchAll) => {
+            const items = [row('first')];
+            const next = vi.fn(async () => {
+                if (items.length === 1) {
+                    items.push(row('second'));
+                    if (!fetchAll) return;
+                }
+                throw new Error('continuation unavailable');
+            });
+            getPlaylist.mockResolvedValue({ videos: { items, continuation: 'more', next } });
+
+            const videos = await fetchYoutubePlaylistVideos(LIST_ID, { limit: 5, fetchAll });
+
+            expect(videos.map((video) => video.id)).toEqual(['first', 'second']);
+            expect(next).toHaveBeenCalledTimes(fetchAll ? 1 : 2);
+            expect(postInnertube).not.toHaveBeenCalled();
+        },
+    );
+
     it('falls back to lockup browse when youtubei returns playlist metadata without videos', async () => {
         getPlaylist.mockResolvedValue({
             id: LIST_ID,

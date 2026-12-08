@@ -8,6 +8,40 @@ import {
 
 const client = {} as Client;
 
+it('ignores absent and incomplete playlist sections without inventing videos', () => {
+    expect(parsePlaylistBrowseVideos(null, client)).toEqual([]);
+    expect(
+        parsePlaylistBrowseVideos(
+            { contents: { twoColumnBrowseResultsRenderer: { tabs: [{}] } } },
+            client,
+        ),
+    ).toEqual([]);
+});
+
+it('ignores unusable continuation renderers and finds the next valid page token', () => {
+    expect(
+        parsePlaylistBrowseContinuation({
+            rows: [
+                { continuationItemRenderer: {} },
+                {
+                    continuationItemRenderer: {
+                        continuationEndpoint: {
+                            commandExecutorCommand: {
+                                commands: [{}, { continuationCommand: { token: '' } }],
+                            },
+                        },
+                    },
+                },
+                {
+                    continuationItemRenderer: {
+                        continuationEndpoint: { continuationCommand: { token: 'next-real-page' } },
+                    },
+                },
+            ],
+        }),
+    ).toBe('next-real-page');
+});
+
 function lockupVideo(contentId: string, title: string, durationText = '3:21') {
     return {
         contentId,
@@ -118,6 +152,24 @@ function browseWithLockups(lockups: ReturnType<typeof lockupVideo>[], continuati
 }
 
 describe('parsePlaylistBrowseVideos', () => {
+    it('keeps the provider title on a repairable lockup and defaults a malformed title', () => {
+        const sparse = (contentId: string, content: unknown) => ({
+            lockupViewModel: {
+                contentId,
+                contentType: 'LOCKUP_CONTENT_TYPE_VIDEO',
+                metadata: { lockupMetadataViewModel: { title: { content } } },
+            },
+        });
+        const data = { onResponseReceivedActions: [{ appendContinuationItemsAction: {
+            continuationItems: [sparse('aaaaaaaaaaa', 'Song title'), sparse('bbbbbbbbbbb', 17)],
+        } }] };
+
+        expect(parsePlaylistBrowseVideos(data, client)).toMatchObject([
+            { id: 'aaaaaaaaaaa', title: 'Song title', duration: 0 },
+            { id: 'bbbbbbbbbbb', title: 'Untitled', duration: 0 },
+        ]);
+    });
+
     it('loads lockupViewModel playlist rows that youtubei PlaylistParser skips', () => {
         const videos = parsePlaylistBrowseVideos(
             browseWithLockups([
@@ -149,9 +201,109 @@ describe('parsePlaylistBrowseVideos', () => {
             ),
         ).toEqual([]);
     });
+
+    it('reads nested rich-grid rows and salvages sparse lockups without inserting non-videos', () => {
+        const contents = [
+            null,
+            { playlistVideoRenderer: { title: null } },
+            { lockupViewModel: { contentType: 'LOCKUP_CONTENT_TYPE_VIDEO' } },
+            {
+                richItemRenderer: {
+                    content: { lockupViewModel: lockupVideo('aaaaaaaaaaa', 'Rich video') },
+                },
+            },
+            {
+                lockupViewModel: {
+                    contentType: 'LOCKUP_CONTENT_TYPE_VIDEO',
+                    contentId: 'bbbbbbbbbbb',
+                },
+            },
+        ];
+        const data = {
+            contents: {
+                twoColumnBrowseResultsRenderer: {
+                    tabs: [
+                        {
+                            tabRenderer: {
+                                content: {
+                                    sectionListRenderer: {
+                                        contents: [{ richGridRenderer: { contents } }],
+                                    },
+                                },
+                            },
+                        },
+                    ],
+                },
+            },
+        };
+
+        expect(parsePlaylistBrowseVideos(data, client)).toMatchObject([
+            { id: 'aaaaaaaaaaa', title: 'Rich video', duration: 201 },
+            { id: 'bbbbbbbbbbb', title: 'Untitled', duration: 0 },
+        ]);
+    });
+
+    it.each(['onResponseReceivedCommands', 'onResponseReceivedEndpoints'])(
+        'reads legacy video renderers in %s',
+        (key) => {
+            const data = {
+                [key]: [
+                    {
+                        appendContinuationItemsAction: {
+                            continuationItems: [
+                                {
+                                    playlistVideoRenderer: {
+                                        videoId: 'ccccccccccc',
+                                        title: { runs: [{ text: 'Legacy video' }] },
+                                        lengthText: { simpleText: '1:30' },
+                                        thumbnail: {
+                                            thumbnails: [
+                                                {
+                                                    url: 'https://i.ytimg.com/vi/ccccccccccc/hqdefault.jpg',
+                                                },
+                                            ],
+                                        },
+                                    },
+                                },
+                            ],
+                        },
+                    },
+                ],
+            };
+
+            expect(parsePlaylistBrowseVideos(data, client)).toMatchObject([
+                { id: 'ccccccccccc', title: 'Legacy video', duration: 90 },
+            ]);
+        },
+    );
 });
 
 describe('parsePlaylistBrowseContinuation', () => {
+    it('skips unusable tokens and reads the first usable executor command', () => {
+        expect(
+            parsePlaylistBrowseContinuation([
+                {
+                    continuationItemRenderer: {
+                        continuationEndpoint: { continuationCommand: { token: '' } },
+                    },
+                },
+                {
+                    continuationItemRenderer: {
+                        continuationEndpoint: {
+                            commandExecutorCommand: {
+                                commands: [
+                                    { continuationCommand: { token: 42 } },
+                                    { continuationCommand: { token: 'wrapped-page' } },
+                                    { continuationCommand: { token: 'later' } },
+                                ],
+                            },
+                        },
+                    },
+                },
+            ]),
+        ).toBe('wrapped-page');
+    });
+
     it('reads continuation from a sibling sectionList item', () => {
         expect(
             parsePlaylistBrowseContinuation(

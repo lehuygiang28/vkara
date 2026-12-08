@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
     selectRejoinPassword,
@@ -52,6 +52,20 @@ afterEach(() => {
 });
 
 describe('useRoomRejoinSecretStore', () => {
+    it('restores only committed passwords on a fresh page', async () => {
+        const store = useRoomRejoinSecretStore.getState();
+        store.stashPendingPassword('saved');
+        store.commitPassword(' 1234 ');
+        store.stashPendingPassword('draft');
+        expect(store.resolvePassword('1234')).toBe('saved');
+        expect(store.resolvePassword('5678')).toBe('draft');
+
+        vi.resetModules();
+        const fresh = (await import('@/store/roomRejoinSecretStore')).useRoomRejoinSecretStore.getState();
+        expect(fresh.resolvePassword('1234')).toBe('saved');
+        expect(fresh.resolvePassword('5678')).toBeUndefined();
+    });
+
     it('stashes, commits, and reads password per room', () => {
         const store = useRoomRejoinSecretStore.getState();
         store.stashPendingPassword('  party  ');

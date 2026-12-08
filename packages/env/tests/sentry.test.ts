@@ -1,10 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
     isSentryCronMonitorAllowed,
     isSentryEnabled,
     resolveSentryCronMonitorSlugs,
     resolveSentryEnvironment,
+    readSentryEnvironmentFromProcess,
     resolveSentryLogLevels,
     resolveSentryReplaysOnErrorSampleRate,
     resolveSentryReplaysSessionSampleRate,
@@ -12,6 +13,26 @@ import {
 } from '../src/sentry';
 
 describe('resolveSentryEnvironment', () => {
+    it('uses server or public settings first according to the caller, with symmetric fallback', () => {
+        try {
+            vi.stubEnv('SENTRY_ENVIRONMENT', 'production');
+            vi.stubEnv('NEXT_PUBLIC_SENTRY_ENVIRONMENT', 'staging');
+            expect(readSentryEnvironmentFromProcess()).toBe('production');
+            expect(readSentryEnvironmentFromProcess({ preferPublic: true })).toBe('development');
+            vi.stubEnv('NEXT_PUBLIC_SENTRY_ENVIRONMENT', undefined);
+            expect(readSentryEnvironmentFromProcess({ preferPublic: true })).toBe('production');
+            vi.stubEnv('NEXT_PUBLIC_SENTRY_ENVIRONMENT', 'test');
+            vi.stubEnv('SENTRY_ENVIRONMENT', undefined);
+            expect(readSentryEnvironmentFromProcess()).toBe('development');
+        } finally {
+            vi.unstubAllEnvs();
+        }
+    });
+
+    it('ignores unknown labels and malformed URLs when a later host identifies production', () => {
+        expect(resolveSentryEnvironment({ explicit: 'unknown', vercelUrl: 'https://[',
+            appUrl: 'www.vkara.vercel.app:443/room' })).toBe('production');
+    });
     it('honors explicit development / production (and aliases)', () => {
         expect(resolveSentryEnvironment({ explicit: 'production' })).toBe('production');
         expect(resolveSentryEnvironment({ explicit: 'prod' })).toBe('production');

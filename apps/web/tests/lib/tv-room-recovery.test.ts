@@ -1,9 +1,11 @@
 import { ErrorCode } from '@vkara/room';
-import { createTestPersistedRoom } from '@vkara/room/test-fixtures';
+import { createTestPersistedRoom } from '../../../../packages/room/tests/fixtures/room';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
     planTvBootRoomSession,
+    planTvInboundSessionEnd,
+    planTvRejoinErrorResponse,
     buildTvRecoveryCreateRoomMessage,
     captureTvRoomSnapshot,
     clearTvBootCredentialsAfterExplicitLeave,
@@ -12,6 +14,7 @@ import {
     isTvLayoutMode,
     recoverTvRoom,
     resolveTvRecoveryPreferredRoomId,
+    shouldDeferTvBootForInvite,
     shouldRecoverTvRoom,
 } from '@/lib/tv-room-recovery';
 import { useRoomRejoinSecretStore } from '@/store/roomRejoinSecretStore';
@@ -87,6 +90,9 @@ describe('tv-room-recovery', () => {
     });
 
     it('shouldRecoverTvRoom for REJOIN_ROOM_NOT_FOUND and RESUME_DENIED on TV only', () => {
+        expect(
+            shouldRecoverTvRoom('errorWithCode', ErrorCode.REJOIN_ROOM_NOT_FOUND, true, true),
+        ).toBe(false);
         expect(shouldRecoverTvRoom('errorWithCode', ErrorCode.REJOIN_ROOM_NOT_FOUND, true)).toBe(
             true,
         );
@@ -96,6 +102,91 @@ describe('tv-room-recovery', () => {
             false,
         );
         expect(shouldRecoverTvRoom('roomClosed', undefined, true)).toBe(false);
+    });
+
+    it('plans rejoin errors for TV recovery, remote sync, and lobby exits', () => {
+        expect(planTvRejoinErrorResponse('errorWithCode', ErrorCode.REJOIN_ROOM_NOT_FOUND, true)).toBe(
+            'recover',
+        );
+        expect(planTvRejoinErrorResponse('errorWithCode', ErrorCode.ROOM_NOT_FOUND, false)).toBe(
+            'remote-sync-session',
+        );
+        expect(planTvRejoinErrorResponse('errorWithCode', ErrorCode.ROOM_LOCKED, true)).toBe(
+            'tv-lobby',
+        );
+        expect(planTvRejoinErrorResponse('errorWithCode', ErrorCode.RESUME_DENIED, false)).toBe(
+            'remote-clear-resume-denied',
+        );
+        expect(planTvRejoinErrorResponse('roomUpdate', ErrorCode.ROOM_NOT_FOUND, true)).toBe(
+            'ignore',
+        );
+    });
+
+    it('plans inbound session end messages and invite boot deferral', () => {
+        expect(planTvInboundSessionEnd('roomClosed', true)).toBe('tv-lobby');
+        expect(planTvInboundSessionEnd('roomClosed', false)).toBe('remote-clear');
+        expect(planTvInboundSessionEnd('roomNotFound', false)).toBe('remote-room-not-found-sync');
+        expect(planTvInboundSessionEnd('roomUpdate', true)).toBe('ignore');
+        expect(shouldDeferTvBootForInvite(true, '1234', null)).toBe(true);
+        expect(shouldDeferTvBootForInvite(true, '1234', '1234')).toBe(false);
+    });
+
+    it('stays idle when TV auto-create is suppressed or no layout hint exists', () => {
+        expect(
+            planTvBootRoomSession({
+                roomId: null,
+                isTvLayout: false,
+                tvSuppressAutoCreate: false,
+                hasResumeForRoom: () => false,
+                storedResumeRoomId: undefined,
+                roomSessionAlreadySynced: false,
+            }),
+        ).toEqual({ kind: 'idle' });
+        expect(
+            planTvBootRoomSession({
+                roomId: null,
+                isTvLayout: true,
+                tvSuppressAutoCreate: true,
+                hasResumeForRoom: () => false,
+                storedResumeRoomId: undefined,
+                roomSessionAlreadySynced: false,
+            }),
+        ).toEqual({ kind: 'idle' });
+    });
+
+    it('covers remote and already-synced TV boot paths', () => {
+        expect(
+            planTvBootRoomSession({
+                roomId: '1234',
+                isTvLayout: false,
+                tvSuppressAutoCreate: false,
+                hasResumeForRoom: () => false,
+                storedResumeRoomId: undefined,
+                roomSessionAlreadySynced: false,
+            }),
+        ).toEqual({ kind: 'remote-clear-missing-resume' });
+
+        expect(
+            planTvBootRoomSession({
+                roomId: '1234',
+                isTvLayout: true,
+                tvSuppressAutoCreate: false,
+                hasResumeForRoom: () => true,
+                storedResumeRoomId: undefined,
+                roomSessionAlreadySynced: true,
+            }),
+        ).toEqual({ kind: 'skip-session-synced' });
+
+        expect(
+            planTvBootRoomSession({
+                roomId: null,
+                isTvLayout: true,
+                tvSuppressAutoCreate: false,
+                hasResumeForRoom: () => false,
+                storedResumeRoomId: '5555',
+                roomSessionAlreadySynced: false,
+            }),
+        ).toEqual({ kind: 'recover-stored-room-id', roomId: '5555' });
     });
 
     it('does not recover for unrelated error codes on TV', () => {

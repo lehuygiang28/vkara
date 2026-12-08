@@ -333,15 +333,21 @@ export const usePlayerAction = (): PlayerAction => {
     );
 
     const sendSeekToRoom = useCallback(
-        async (fallbackTime: number, generation: number) => {
+        async (generation: number) => {
+            const original = useYouTubeStore.getState().room;
             if (!(await ensureRoomReady())) {
                 return;
             }
-            if (generation !== getCurrentSeekGeneration()) {
+            const current = useYouTubeStore.getState().room;
+            if (
+                generation !== getCurrentSeekGeneration() ||
+                !current ||
+                current.id !== original?.id ||
+                current.playingNow?.id !== original.playingNow?.id
+            ) {
                 return;
             }
-            const latest = useYouTubeStore.getState().room?.currentTime ?? fallbackTime;
-            ensureConnectedAndSend({ type: 'seek', time: latest });
+            ensureConnectedAndSend({ type: 'seek', time: current.currentTime });
         },
         [ensureRoomReady, ensureConnectedAndSend],
     );
@@ -354,7 +360,7 @@ export const usePlayerAction = (): PlayerAction => {
             }
 
             const generation = applyUserSeekLocally(clamped);
-            await sendSeekToRoom(clamped, generation);
+            await sendSeekToRoom(generation);
         },
         [applyUserSeekLocally, clampSeekSeconds, sendSeekToRoom],
     );
@@ -407,7 +413,7 @@ export const usePlayerAction = (): PlayerAction => {
             }
 
             const generation = applyUserSeekLocally(clamped);
-            void sendSeekToRoom(clamped, generation);
+            void sendSeekToRoom(generation);
         },
         [applyUserSeekLocally, clampSeekSeconds, getSeekBaseSeconds, sendSeekToRoom],
     );

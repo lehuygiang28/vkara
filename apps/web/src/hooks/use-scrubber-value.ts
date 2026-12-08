@@ -93,11 +93,13 @@ export function useScrubberValue({
 
     const handleValueChange = useCallback(
         (nextValue: number[]) => {
+            const next = clamp(nextValue[0] ?? 0);
             if (!isAdjustingRef.current) {
+                // Radix notifies onValueChange after committing a keyboard edit.
+                if (next === scrubValueRef.current) return;
                 beginGesture();
             }
 
-            const next = clamp(nextValue[0] ?? 0);
             scrubValueRef.current = next;
             setScrubValue(next);
 
@@ -110,9 +112,12 @@ export function useScrubberValue({
 
     const handleValueCommit = useCallback(
         (nextValue: number[]) => {
-            finishGesture(nextValue[0] ?? 0);
+            const next = nextValue[0] ?? 0;
+            if (!isAdjustingRef.current && clamp(next) === scrubValueRef.current) return;
+            beginGesture();
+            finishGesture(next);
         },
-        [finishGesture],
+        [beginGesture, clamp, finishGesture],
     );
 
     const cancelPendingSync = useCallback(() => {

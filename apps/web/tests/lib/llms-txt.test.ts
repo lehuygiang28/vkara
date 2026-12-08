@@ -1,13 +1,17 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { GET } from '@/app/llms.txt/route';
 
 import {
     buildLlmsTxtContent,
     getRequestAppOrigin,
     resolveApiOriginForRequest,
-    resolveLlmsOriginsFromRequest,
 } from '@/lib/llms-txt';
 
 describe('llms.txt route content', () => {
+    afterEach(() => {
+        vi.unstubAllEnvs();
+    });
+
     it('inlines app and API origins for this deployment', () => {
         const text = buildLlmsTxtContent({
             appOrigin: 'https://app.test',
@@ -61,7 +65,35 @@ describe('llms.txt route content', () => {
         }
     });
 
-    it('joins relative NEXT_PUBLIC_API_URL to the request app origin', () => {
+    it('falls back to the request URL origin without proxy headers', () => {
+        const request = new Request('https://direct.app/llms.txt');
+        expect(getRequestAppOrigin(request)).toBe('https://direct.app');
+    });
+
+    it('ignores blank forwarded hosts and falls back through invalid app origins', () => {
+        vi.stubEnv('NEXT_PUBLIC_API_URL', '');
+        const request = new Request('https://direct.app/llms.txt', {
+            headers: { 'x-forwarded-host': ' , ' },
+        });
+        expect(getRequestAppOrigin(request)).toBe('https://direct.app');
+        expect(resolveApiOriginForRequest('not-a-valid-url')).toBe('not-a-valid-url');
+    });
+
+    it('uses an absolute configured API origin without appending the request host', () => {
+        const prev = process.env.NEXT_PUBLIC_API_URL;
+        process.env.NEXT_PUBLIC_API_URL = 'https://api.absolute.test/';
+        try {
+            expect(resolveApiOriginForRequest('https://app.test')).toBe('https://api.absolute.test');
+        } finally {
+            if (prev === undefined) {
+                delete process.env.NEXT_PUBLIC_API_URL;
+            } else {
+                process.env.NEXT_PUBLIC_API_URL = prev;
+            }
+        }
+    });
+
+    it('serves cacheable plain text with the API URL resolved against the request origin', async () => {
         const prev = process.env.NEXT_PUBLIC_API_URL;
         process.env.NEXT_PUBLIC_API_URL = '/api/vkara';
         try {
@@ -69,9 +101,10 @@ describe('llms.txt route content', () => {
                 'https://self.hosted/api/vkara',
             );
             const request = new Request('https://self.hosted/llms.txt');
-            const origins = resolveLlmsOriginsFromRequest(request);
-            const text = buildLlmsTxtContent(origins);
-            expect(text).toContain('**API origin:** https://self.hosted/api/vkara');
+            const response = GET(request);
+            expect(response.headers.get('Content-Type')).toBe('text/plain; charset=utf-8');
+            expect(response.headers.get('Cache-Control')).toBe('public, max-age=300');
+            expect(await response.text()).toContain('**API origin:** https://self.hosted/api/vkara');
         } finally {
             if (prev === undefined) {
                 delete process.env.NEXT_PUBLIC_API_URL;

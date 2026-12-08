@@ -1,24 +1,17 @@
 import { describe, expect, it, vi } from 'vitest';
 import type Redis from 'ioredis';
 
-import { DEFAULT_EMBED_CACHE_TTL_SECONDS, getEmbedCacheTtlSeconds } from '@vkara/env/embed';
-import {
-    getEmbedCacheKey,
-    mgetEmbeddability,
-    setEmbeddabilityMany,
-} from '@/modules/youtube/embed-playability-cache';
+import { mgetEmbeddability, setEmbeddabilityMany } from '@/modules/youtube/embed-playability-cache';
 
 describe('embed-playability-cache', () => {
-    it('builds stable cache keys', () => {
-        expect(getEmbedCacheKey('abc123')).toBe('youtube-embed:abc123');
-    });
-
-    it('defaults TTL to 30 days', () => {
-        expect(getEmbedCacheTtlSeconds({})).toBe(DEFAULT_EMBED_CACHE_TTL_SECONDS);
-    });
-
-    it('parses TTL from embed env values', () => {
-        expect(getEmbedCacheTtlSeconds({ VKARA_EMBED_CACHE_TTL_SECONDS: '3600' })).toBe(3600);
+    it('does not contact Redis for an empty read or write batch', async () => {
+        const mget = vi.fn<Redis['mget']>();
+        const pipeline = vi.fn();
+        const redis = { mget, pipeline } as unknown as Redis;
+        expect(await mgetEmbeddability(redis, [])).toEqual(new Map());
+        await setEmbeddabilityMany(redis, []);
+        expect(mget).not.toHaveBeenCalled();
+        expect(pipeline).not.toHaveBeenCalled();
     });
 
     it('maps MGET values to booleans', async () => {

@@ -25,6 +25,14 @@ const validPayload = {
 };
 
 describe('getCachedPlaylistDetails', () => {
+    it.each([null, { playlist: validPayload.playlist, videos: [null] }])(
+        'treats the malformed cache entry %j as a miss',
+        async (payload) => {
+            const redis = { get: vi.fn().mockResolvedValue(JSON.stringify(payload)) } as never;
+            await expect(getCachedPlaylistDetails(redis, 'k')).resolves.toBeUndefined();
+        },
+    );
+
     it('returns validated playlist details from Redis JSON', async () => {
         const redis = {
             get: vi.fn().mockResolvedValue(JSON.stringify(validPayload)),
@@ -69,9 +77,69 @@ describe('getCachedPlaylistDetails', () => {
 
         await expect(getCachedPlaylistDetails(redis, 'k')).resolves.toBeUndefined();
     });
+
+    it('preserves thumbnail dimensions and live state while discarding invalid nested entries', async () => {
+        const thumbnail = {
+            url: 'https://i.ytimg.com/vi/vid1/hqdefault.jpg',
+            width: 480,
+            height: 360,
+        };
+        const playlist = {
+            ...validPayload.playlist,
+            channelName: 'Artist',
+            thumbnails: [thumbnail],
+        };
+        const liveVideo = { ...video, isLive: true, thumbnails: [thumbnail] };
+        const redis = {
+            get: vi.fn().mockResolvedValue(
+                JSON.stringify({
+                    playlist: { ...playlist, thumbnails: [null, thumbnail] },
+                    videos: [
+                        {
+                            ...liveVideo,
+                            channels: [
+                                null,
+                                { name: 'Invalid', verified: 'yes' },
+                                ...liveVideo.channels,
+                            ],
+                            thumbnails: [{ url: '' }, thumbnail],
+                        },
+                    ],
+                }),
+            ),
+        } as never;
+
+        await expect(getCachedPlaylistDetails(redis, 'k')).resolves.toEqual({
+            playlist,
+            videos: [liveVideo],
+        });
+    });
 });
 
 describe('readCachedPlaylistDetails', () => {
+    it('ignores a corrupt scoped preview and recovers from the full playlist cache', async () => {
+        const get = vi
+            .fn()
+            .mockResolvedValueOnce(
+                JSON.stringify({
+                    ...validPayload,
+                    videos: [{ ...video, channels: [{ name: 'Artist', verified: 'yes' }] }],
+                }),
+            )
+            .mockResolvedValueOnce(JSON.stringify(validPayload));
+
+        await expect(
+            readCachedPlaylistDetails({ get } as never, 'PLabc', {
+                fetchAll: false,
+                videoLimit: 1,
+            }),
+        ).resolves.toEqual(validPayload);
+        expect(get.mock.calls).toEqual([
+            ['youtube-playlist-details:PLabc:limit:1'],
+            ['youtube-playlist-details:PLabc:all'],
+        ]);
+    });
+
     it('slices a full cached playlist for limited preview scopes', async () => {
         const fullPayload = {
             playlist: { id: 'PLabc', title: 'Karaoke', videoCount: 2 },
@@ -101,6 +169,12 @@ describe('readCachedPlaylistDetails', () => {
 });
 
 describe('storeFullPlaylistDetailsCache', () => {
+    it('does not overwrite a full entry with an empty result for a nonempty playlist', async () => {
+        const set = vi.fn();
+        await storeFullPlaylistDetailsCache({ set } as never, { ...validPayload, videos: [] });
+        expect(set).not.toHaveBeenCalled();
+    });
+
     it('writes only the canonical full playlist cache key', async () => {
         const set = vi.fn().mockResolvedValue('OK');
         const redis = { set } as never;

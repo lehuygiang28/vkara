@@ -85,7 +85,9 @@ describe('DeviceSessionStore', () => {
         expect(third.evictedLru).toBe(true);
         expect(store.size).toBe(2);
         expect(store.getSessionForLoadMore('device-a', 'any', 'one')).toBeNull();
-        expect(store.getSessionForLoadMore('device-c', third.session.searchId, 'three')).not.toBeNull();
+        expect(
+            store.getSessionForLoadMore('device-c', third.session.searchId, 'three'),
+        ).not.toBeNull();
     });
 
     it('prunes idle sessions after TTL', () => {
@@ -99,5 +101,36 @@ describe('DeviceSessionStore', () => {
         vi.advanceTimersByTime(11_000);
         expect(store.pruneExpired()).toBe(1);
         expect(store.size).toBe(0);
+    });
+
+    it('keeps one prune schedule and stops expiring sessions after shutdown', () => {
+        vi.useFakeTimers();
+        const store = new DeviceSessionStore(
+            testConfig({
+                sessionTtlMs: 1_000,
+                pruneIntervalMs: 1_000,
+                maxDeviceSessions: 3,
+            }),
+        );
+        const first = vi.fn();
+        const duplicate = vi.fn();
+        expect(store.maxDeviceSessions).toBe(3);
+        store.resetSession('device-a', 'one');
+        store.startPeriodicPrune(first);
+        store.startPeriodicPrune(duplicate);
+        vi.advanceTimersByTime(1_000);
+        expect(first).not.toHaveBeenCalled();
+        expect(store.size).toBe(1);
+        vi.advanceTimersByTime(1_000);
+        expect(first).toHaveBeenCalledExactlyOnceWith(1);
+        expect(duplicate).not.toHaveBeenCalled();
+        expect(store.size).toBe(0);
+
+        store.stopPeriodicPrune();
+        store.stopPeriodicPrune();
+        store.resetSession('device-b', 'two');
+        vi.advanceTimersByTime(2_000);
+        expect(first).toHaveBeenCalledTimes(1);
+        expect(store.size).toBe(1);
     });
 });

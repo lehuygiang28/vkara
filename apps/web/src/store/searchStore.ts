@@ -119,6 +119,7 @@ export const useSearchStore = create(
 
                     set({
                         isLoading: true,
+                        isLoadingMore: false,
                         searchResults: [],
                         nextToken: null,
                         tiktokSearchId: null,
@@ -155,6 +156,7 @@ export const useSearchStore = create(
                     return;
                 }
 
+                const generation = searchGeneration;
                 set({ isLoadingMore: true, loadMoreFailed: false });
 
                 try {
@@ -167,6 +169,8 @@ export const useSearchStore = create(
                         tiktokSearchId: get().tiktokSearchId,
                     });
 
+                    if (generation !== searchGeneration) return;
+
                     set((state) => ({
                         searchResults: [...state.searchResults, ...result.items],
                         nextToken: result.continuation,
@@ -174,6 +178,7 @@ export const useSearchStore = create(
                         loadMoreFailed: false,
                     }));
                 } catch (err) {
+                    if (generation !== searchGeneration) return;
                     console.error('Search error:', err);
                     if (
                         err instanceof Error &&
@@ -188,7 +193,9 @@ export const useSearchStore = create(
                         set({ loadMoreFailed: true });
                     }
                 } finally {
-                    set({ isLoadingMore: false });
+                    if (generation === searchGeneration) {
+                        set({ isLoadingMore: false });
+                    }
                 }
             },
 

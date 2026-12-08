@@ -1,5 +1,5 @@
 import { ErrorCode, RoomError } from '@vkara/room';
-import { createTestRoom } from '@vkara/room/test-fixtures';
+import { createTestRoom } from '../../../../../packages/room/tests/fixtures/room';
 import { describe, expect, it } from 'vitest';
 
 import { applyClaimHost } from '@/modules/room/participant-policy';
@@ -80,5 +80,20 @@ describe('applyClaimHost', () => {
         expect(room.hostDeviceId).toBe('tv');
         expect(room.participants.tv?.role).toBe('host');
         expect(room.participants.remote?.role).toBe('host');
+    });
+
+    it('lets a remote co-host fill a vacant slot without replacing another primary host', () => {
+        const room = createTestRoom({
+            hostDeviceId: 'primary',
+            participants: {
+                primary: participant('primary', { role: 'host' }),
+                remote: participant('remote', { role: 'host' }),
+            },
+        });
+        applyClaimHost(room, 'remote');
+        expect(room.hostDeviceId).toBe('primary');
+        delete room.participants.primary;
+        applyClaimHost(room, 'remote');
+        expect(room.hostDeviceId).toBe('remote');
     });
 });

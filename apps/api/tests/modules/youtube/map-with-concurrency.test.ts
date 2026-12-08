@@ -18,18 +18,17 @@ describe('mapWithConcurrency', () => {
         expect(results).toEqual([2, 3]);
     });
 
-    it('caps workers to item count', async () => {
-        let peak = 0;
+    it('never exceeds the requested concurrency while processing the full batch', async () => {
         let active = 0;
-
-        await mapWithConcurrency([1, 2, 3], 10, async (n) => {
-            active += 1;
+        let peak = 0;
+        const results = await mapWithConcurrency([1, 2, 3, 4, 5], 2, async (item) => {
+            active++;
             peak = Math.max(peak, active);
-            await new Promise((resolve) => setTimeout(resolve, 5));
-            active -= 1;
-            return n;
+            await Promise.resolve();
+            active--;
+            return item;
         });
-
-        expect(peak).toBeLessThanOrEqual(3);
+        expect(peak).toBeLessThanOrEqual(2);
+        expect(results).toEqual([1, 2, 3, 4, 5]);
     });
 });

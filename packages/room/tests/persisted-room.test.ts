@@ -93,6 +93,7 @@ describe('normalizePersistedRoom', () => {
         const normalized = normalizePersistedRoom({
             id: '1234',
             participants: {
+                // @ts-expect-error Legacy snapshots predate the required isAgent field.
                 d1: {
                     deviceId: 'd1',
                     displayName: 'TV',

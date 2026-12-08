@@ -12,6 +12,16 @@ import {
 } from '../src/youtube-thumbnail';
 
 describe('buildYouTubeThumbnails', () => {
+    it('keeps custom artwork without inventing dimensions or srcset descriptors', () => {
+        const art = { url: 'https://cdn.example/painting.jpg' };
+        const variants = [art, { url: '' }];
+        expect(buildYouTubeThumbnails('abc', variants)[0]).toEqual(art);
+        expect(getYouTubeThumbnailUrl(variants, 'large', 'abc')).toBe(art.url);
+        expect(getYouTubeThumbnailSrcSet(variants, 'abc')).not.toContain(art.url);
+        expect(getNextYouTubeThumbnailFallback(art.url, 'abc', 'list')).toBe(
+            'https://i.ytimg.com/vi/abc/mqdefault.jpg',
+        );
+    });
     it('merges youtubei hqdefault with canonical maxresdefault sizes', () => {
         const thumbnails = buildYouTubeThumbnails('o5NHDzGV5o4', [
             {
@@ -77,6 +87,27 @@ describe('normalizeVideoThumbnails', () => {
 });
 
 describe('getYouTubeThumbnailSrcSet', () => {
+    it('does not offer an upscaled srcset for artwork smaller than the first static slot', () => {
+        const tiny = { url: 'https://art.example/tiny.jpg', width: 48, height: 36 };
+        expect(getYouTubeThumbnailUrl([tiny], 'large', 'abc')).toBe(tiny.url);
+        expect(getYouTubeThumbnailSrcSet([tiny], 'abc')).toBe(`${tiny.url} 48w`);
+        expect(getYouTubeThumbnailSrcSet([{ ...tiny, url: '' }], 'abc')).toBeUndefined();
+    });
+
+    it('uses the canonical slot sizes when there is no provider metadata at all', () => {
+        expect(getYouTubeThumbnailUrl(undefined, 'large', 'abc')).toBe(
+            youtubeCanonicalThumbnailUrl('abc', 'sddefault'),
+        );
+        expect(getYouTubeThumbnailSrcSet(undefined, 'abc')).toBe(
+            ['default:120', 'mqdefault:320', 'hqdefault:480', 'sddefault:640', 'maxresdefault:1280']
+                .map((entry) => {
+                    const [slot, width] = entry.split(':');
+                    return `${youtubeCanonicalThumbnailUrl('abc', slot)} ${width}w`;
+                })
+                .join(', '),
+        );
+    });
+
     it('builds width descriptors for responsive images', () => {
         const srcSet = getYouTubeThumbnailSrcSet(buildYouTubeThumbnails('abc123'), 'abc123');
 

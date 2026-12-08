@@ -1,6 +1,14 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { recoveryPhaseLabel } from '@/lib/recovery-phase-label';
+import { documentRecoveryPhaseLabel, recoveryPhaseLabel } from '@/lib/recovery-phase-label';
+
+afterEach(() => vi.unstubAllGlobals());
+
+it('uses the page language for recovery announcements and English without a document', () => {
+    expect(documentRecoveryPhaseLabel('retrying')).toBe('Recovering automatically…');
+    vi.stubGlobal('document', { documentElement: { lang: 'vi' } });
+    expect(documentRecoveryPhaseLabel('retrying')).toBe('Đang tự khôi phục…');
+});
 
 describe('recoveryPhaseLabel', () => {
     it('uses Vietnamese copy when lang is vi', () => {

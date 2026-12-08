@@ -35,11 +35,10 @@ function TvNextUpGateInner() {
 
     const handleVideoFinished = useCallback(() => {
         const currentRoom = useYouTubeStore.getState().room;
-        if (!currentRoom?.playingNow) {
-            dismissNextUp();
-            return;
+        dismissNextUp();
+        if (currentRoom?.playingNow) {
+            ensureConnectedAndSend({ type: 'videoFinished' });
         }
-        ensureConnectedAndSend({ type: 'videoFinished' });
     }, [dismissNextUp]);
 
     const handleReplayVideo = useCallback(() => {

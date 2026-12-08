@@ -112,7 +112,7 @@ export function listDockerfiles(repoRoot: string): string[] {
 
 export function pinsFromDockerfile(file: string, source: string): RuntimePin[] {
     const pins: RuntimePin[] = [];
-    for (const match of source.matchAll(/^FROM\s+(.+)$/gm)) {
+    for (const match of source.matchAll(/^FROM\s+(.+)$/gim)) {
         const tokens = (match[1] ?? '').trim().split(/\s+/);
         let index = 0;
         while (index < tokens.length) {

@@ -107,8 +107,10 @@ function TvPlayerHostInner({ onOpenSettingsAction }: TvPlayerHostProps) {
 
     useEffect(() => {
         skippedUnplayableRef.current = null;
-        captionSyncCleanupRef.current?.();
-        captionSyncCleanupRef.current = null;
+        return () => {
+            captionSyncCleanupRef.current?.();
+            captionSyncCleanupRef.current = null;
+        };
     }, [playingNowId]);
 
     useEffect(() => {
@@ -142,7 +144,7 @@ function TvPlayerHostInner({ onOpenSettingsAction }: TvPlayerHostProps) {
         (player: YT.Player) => {
             const currentRoom = useYouTubeStore.getState().room;
             const videoId = currentRoom?.playingNow?.id;
-            if (!currentRoom?.id || !videoId) {
+            if (!currentRoom?.id || !videoId || isTikTokPlayback({ video: currentRoom.playingNow })) {
                 return;
             }
 
@@ -240,6 +242,14 @@ function TvPlayerHostInner({ onOpenSettingsAction }: TvPlayerHostProps) {
         (event: YT.PlayerEvent) => {
             setPlayer(event.target);
             const { room: currentRoom, volume: storedVolume } = useYouTubeStore.getState();
+            const currentVideo = currentRoom?.playingNow;
+            if (isTikTokPlayback({ video: currentVideo })) {
+                applyRoomPlaybackToPlayer(event.target, false);
+                return;
+            }
+            if (currentVideo && currentVideo.id !== embedSeedVideoIdRef.current) {
+                loadTrackOnPlayer(event.target, currentVideo.id, currentRoom.isPlaying);
+            }
             const targetVolume = Math.min(100, Math.max(0, currentRoom?.volume ?? storedVolume));
             event.target.setVolume(targetVolume);
             applyPreferredPlaybackQuality(event.target);
@@ -276,10 +286,16 @@ function TvPlayerHostInner({ onOpenSettingsAction }: TvPlayerHostProps) {
 
     const onPlayerStateChange = useCallback(
         (event: YT.PlayerEvent) => {
+            const currentRoom = useYouTubeStore.getState().room;
+            if (
+                !currentRoom || currentRoom.id !== roomId || isTikTokPlayback({ video: currentRoom.playingNow })
+            ) {
+                return;
+            }
             const playerState = event.target.getPlayerState();
 
-            if (roomId && !shouldSuppressPlaybackBroadcast()) {
-                const serverPlaying = useYouTubeStore.getState().room?.isPlaying ?? false;
+            if (!shouldSuppressPlaybackBroadcast()) {
+                const serverPlaying = currentRoom.isPlaying;
 
                 if (isYoutubePlaybackIntentState(playerState)) {
                     const playing = playerState === YT.PlayerState.PLAYING;
@@ -329,10 +345,11 @@ function TvPlayerHostInner({ onOpenSettingsAction }: TvPlayerHostProps) {
                 return;
             }
 
-            const currentVideoId = useYouTubeStore.getState().room?.playingNow?.id;
-            if (!currentVideoId || !roomId) {
+            const currentVideo = useYouTubeStore.getState().room?.playingNow;
+            if (!currentVideo?.id || !roomId || isTikTokPlayback({ video: currentVideo })) {
                 return;
             }
+            const currentVideoId = currentVideo.id;
 
             if (skippedUnplayableRef.current === currentVideoId) {
                 return;

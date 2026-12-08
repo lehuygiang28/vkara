@@ -2,7 +2,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type Redis from 'ioredis';
 
 import * as embeddableModule from '@/modules/youtube/embeddable';
-import { resolveEmbeddabilityMany } from '@/modules/youtube/resolve-embed-playability';
+import {
+    filterYouTubeVideosByEmbeddability,
+    resolveEmbeddabilityMany,
+} from '@/modules/youtube/resolve-embed-playability';
 
 describe('resolveEmbeddabilityMany', () => {
     beforeEach(() => {
@@ -36,5 +39,28 @@ describe('resolveEmbeddabilityMany', () => {
         expect(embeddableModule.fetchEmbeddableFromYoutube).toHaveBeenCalledWith('miss-1');
         expect(result.get('miss-1')).toBe(true);
         expect(setex).toHaveBeenCalledWith('youtube-embed:miss-1', expect.any(Number), '1');
+    });
+
+    it('uses a negative decision populated between the batch read and individual recheck', async () => {
+        const mget = vi
+            .fn<Redis['mget']>()
+            .mockResolvedValueOnce([null])
+            .mockResolvedValueOnce(['0']);
+        const setex = vi.fn().mockReturnThis();
+        const exec = vi.fn().mockResolvedValue([]);
+        const redis = { mget, pipeline: () => ({ setex, exec }) } as unknown as Redis;
+        const upstream = vi.spyOn(embeddableModule, 'fetchEmbeddableFromYoutube');
+        expect(await resolveEmbeddabilityMany(redis, ['song', 'song'])).toEqual(
+            new Map([['song', false]]),
+        );
+        expect(upstream).not.toHaveBeenCalled();
+    });
+
+    it('skips the cache and provider for empty inputs', async () => {
+        const mget = vi.fn();
+        const redis = { mget } as unknown as Redis;
+        expect(await resolveEmbeddabilityMany(redis, [])).toEqual(new Map());
+        expect(await filterYouTubeVideosByEmbeddability(redis, [])).toEqual([]);
+        expect(mget).not.toHaveBeenCalled();
     });
 });

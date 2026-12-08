@@ -44,6 +44,32 @@ const imagePostItem = {
     },
 };
 
+it('keeps only addressable live cards and supports alternate room identifiers', () => {
+    const author = { uniqueId: 'singer', nickname: 'Singer' };
+    const videos = parseVideos([
+        { type: 2, lives: { room_id: 'missing-author' } },
+        { type: 2, lives: { author } },
+        { type: 2, lives: { author, group_id: 'group', room_id: 'room' } },
+        { type: 2, lives: { author, roomId: 'alternate', cover: 'relative.jpg' } },
+    ]);
+    expect(videos.map(v => v.id)).toEqual(['group', 'alternate']);
+    expect(videos[1]).toMatchObject({ url: 'https://www.tiktok.com/@singer/live', isLive: true,
+        coverUrls: [], desc: '', stats: { playCount: 0 } });
+});
+
+it('distinguishes active rooms, ended broadcasts, replays and photos', () => {
+    const base = { id: 'clip', createTime: 0, desc: '' };
+    const author = { uniqueId: 'host', nickname: 'Host' };
+    expect(isTikTokItemLive({ ...base, liveRoomInfo: { roomID: '123' } })).toBe(true);
+    expect(isTikTokItemLive({ ...base, liveRoomInfo: { roomID: '123', status: 4 } })).toBe(false);
+    expect(isTikTokItemLive({ ...base, awemeType: 101 })).toBe(true);
+    expect(isTikTokItemLive({ ...base, author: { ...author, roomId: 123 } })).toBe(true);
+    for (const roomId of ['', '0', 0]) {
+        expect(isTikTokItemLive({ ...base, author: { ...author, roomId } })).toBe(false);
+    }
+    expect(isTikTokItemLive({ ...base, imagePost: {}, awemeType: 101 })).toBe(false);
+});
+
 const liveItem = {
     id: '7123456789012345678',
     desc: 'Đang phát karaoke live',
@@ -98,6 +124,17 @@ describe('collectTikTokItemCoverUrls', () => {
 });
 
 describe('parseVideos', () => {
+    it('preserves a playable URL and uses the provider photo title when a post has no description', () => {
+        const playUrl = 'https://cdn.example/video.mp4';
+        expect(parseVideos([
+            { type: 1, item: { ...imagePostItem, desc: '', imagePost: { ...imagePostItem.imagePost, title: 'Photo title' } } },
+            { type: 1, item: { ...imagePostItem, imagePost: undefined, video: { duration: 12, playAddr: playUrl } } },
+        ])).toMatchObject([
+            { desc: 'Photo title', isImagePost: true, playUrl: '' },
+            { duration: 12, isImagePost: false, playUrl },
+        ]);
+    });
+
     it('parses image posts without marking them live', () => {
         const [video] = parseVideos([{ type: 1, item: imagePostItem }]);
         expect(video.isLive).toBe(false);

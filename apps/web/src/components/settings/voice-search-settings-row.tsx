@@ -35,7 +35,8 @@ export function VoiceSearchSettingsRow() {
                 </div>
                 <Switch
                     id="use-whisper-voice-search"
-                    checked={useWhisperVoiceSearch}
+                    checked={!webSpeechSupported || useWhisperVoiceSearch}
+                    disabled={!webSpeechSupported}
                     onCheckedChange={setUseWhisperVoiceSearch}
                 />
             </div>

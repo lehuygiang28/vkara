@@ -37,7 +37,8 @@
         "typecheck": "bun run typecheck:api && bun run typecheck:web",
         "typecheck:api": "cd apps/api && bunx tsc --noEmit",
         "typecheck:web": "cd apps/web && bunx tsc --noEmit",
-        "ci": "bun run test --coverage && bun run typecheck && bun run lint && bun run build"
+        "coverage:repo": "vitest run --coverage --config vitest.coverage.mts",
+        "ci": "bun run coverage:repo && bun run typecheck && bun run lint && bun run build"
     },
     "devDependencies": {
         "@eslint/eslintrc": "^3.3.1",

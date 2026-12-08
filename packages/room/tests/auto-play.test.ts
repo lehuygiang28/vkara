@@ -8,7 +8,7 @@ import {
     pendingAutoPlayCandidate,
     reconcileAutoPlay,
 } from '../src/auto-play';
-import { createTestRoom } from '../src/test-fixtures';
+import { createTestRoom } from './fixtures/room';
 
 function video(id: string, extra: Partial<YouTubeVideo> = {}): YouTubeVideo {
     return {

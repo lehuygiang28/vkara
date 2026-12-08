@@ -1,5 +1,5 @@
-import type { PersistedRoom } from './persisted-room';
-import type { Room } from './websocket';
+import type { PersistedRoom } from '../../src/persisted-room';
+import type { Room } from '../../src/websocket';
 
 /** Full persisted room defaults for tests (`Omit<Room, 'clients'>`). */
 export function createTestPersistedRoom(overrides: Partial<PersistedRoom> = {}): PersistedRoom {

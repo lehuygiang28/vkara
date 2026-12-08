@@ -46,8 +46,11 @@ jobs:
                   REDIS_HOST: 127.0.0.1
                   REDIS_PORT: 6379
 
-            - name: Run CI (coverage, typecheck, lint, build)
-              run: bun run ci
+            - name: Test, typecheck, and lint
+              run: bun run coverage:repo && bun run typecheck && bun run lint
+
+            - name: Build for production
+              run: bun run build
               env:
                   NODE_ENV: production
                   NEXT_PUBLIC_APP_URL: https://example.com

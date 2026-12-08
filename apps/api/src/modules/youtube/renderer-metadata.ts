@@ -134,7 +134,10 @@ const setParsedViewCount = (
         return;
     }
 
-    const parsed = parseYoutubeViewCountText(viewCountText);
+    const audience = AUDIENCE_COUNT_PATTERN.exec(viewCountText);
+    const parsed = parseYoutubeViewCountText(
+        audience ? `${audience[1]}${audience[2] ?? ''}` : viewCountText,
+    );
     if (parsed !== null && parsed > 0) {
         maps.viewCountByVideoId.set(videoId, parsed);
     }

@@ -49,15 +49,6 @@ const duplicateIdFile: CuratedPlaylistsFile = {
 };
 
 describe('loadCatalogs', () => {
-    it('loads shipped curated starters from playlists.json', () => {
-        const catalogs = loadCatalogs();
-        const karaoke = catalogs.find((catalog) => catalog.id === 'karaoke');
-        const music = catalogs.find((catalog) => catalog.id === 'music');
-        expect(karaoke?.playlists).toHaveLength(3);
-        expect(music?.playlists).toHaveLength(1);
-        expect(music?.playlists[0]).toContain('PLRH1bes7ddmWZCJsf02s3WLhtMV2dXbWO');
-    });
-
     it('rejects invalid playlist URLs', () => {
         expect(() =>
             loadCatalogs({

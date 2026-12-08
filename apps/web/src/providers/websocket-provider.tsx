@@ -92,9 +92,10 @@ export const WebSocketProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
     const wsInitialized = useRef(false);
     const lastSyncedEpoch = useRef(-1);
-    const recoveryInFlight = useRef(false);
+    const recoveryEpoch = useRef<number | null>(null);
     const abandonedRoomIdRef = useRef<string | null>(null);
     const pendingRejoinRoomIdRef = useRef<string | null>(null);
+    const deniedTvInviteRoomIdRef = useRef<string | undefined>(undefined);
     const isTvLayoutRef = useRef(false);
     const roomIdRef = useRef(roomId);
     const ensureConnectedAndSendRef = useRef<WebSocketState['sendMessage']>(() => {});
@@ -150,9 +151,9 @@ export const WebSocketProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             snapshotRoom = useYouTubeStore.getState().room,
             preferredRoomId?: string,
         ) => {
-            if (!isTvLayout || recoveryInFlight.current) return false;
+            if (!isTvLayout || recoveryEpoch.current === connectionEpoch) return false;
 
-            recoveryInFlight.current = true;
+            recoveryEpoch.current = connectionEpoch;
             const snapshot = captureTvRoomSnapshot(snapshotRoom);
             const recoveryRoomId = snapshot?.previousRoomId ?? preferredRoomId;
             if (recoveryRoomId) {
@@ -167,7 +168,7 @@ export const WebSocketProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             });
             return true;
         },
-        [isTvLayout, clearRoomScopedMessages, ensureConnectedAndSend],
+        [isTvLayout, connectionEpoch, clearRoomScopedMessages, ensureConnectedAndSend],
     );
     beginTvRecoveryRef.current = beginTvRecovery;
 
@@ -186,7 +187,7 @@ export const WebSocketProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             }
 
             if (lastMessage.type === 'roomJoined') {
-                recoveryInFlight.current = false;
+                recoveryEpoch.current = null;
                 abandonedRoomIdRef.current = null;
                 pendingRejoinRoomIdRef.current = null;
                 return;
@@ -201,7 +202,7 @@ export const WebSocketProvider: React.FC<{ children: React.ReactNode }> = ({ chi
                     activeRoomId ??
                     pendingRejoinRoomIdRef.current ??
                     undefined;
-                if (leftRoomId) {
+                if (tvLayout && leftRoomId) {
                     clearTvBootCredentialsAfterExplicitLeave(leftRoomId);
                 }
                 pendingRejoinRoomIdRef.current = null;
@@ -231,7 +232,7 @@ export const WebSocketProvider: React.FC<{ children: React.ReactNode }> = ({ chi
                 lastMessage.type === 'errorWithCode' &&
                 lastMessage.code === ErrorCode.NOT_IN_ROOM
             ) {
-                if (!activeRoomId || recoveryInFlight.current) {
+                if (!activeRoomId || recoveryEpoch.current === state.connectionEpoch) {
                     return;
                 }
                 if (abandonedRoomIdRef.current === activeRoomId) {
@@ -276,6 +277,13 @@ export const WebSocketProvider: React.FC<{ children: React.ReactNode }> = ({ chi
                         ),
                     );
                 } else if (rejoinErrorPlan === 'tv-lobby') {
+                    if (
+                        suppressTvRecovery &&
+                        lastMessage.type === 'errorWithCode' &&
+                        lastMessage.code === ErrorCode.RESUME_DENIED
+                    ) {
+                        deniedTvInviteRoomIdRef.current = inviteRoomId;
+                    }
                     enterTvLobbyRef.current();
                 } else if (rejoinErrorPlan === 'remote-clear-resume-denied') {
                     setRoomRef.current(null);
@@ -285,14 +293,16 @@ export const WebSocketProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         });
     }, []);
 
-    const hadInviteRef = useRef(false);
+    const previousInviteRoomId = useRef<string | undefined>(undefined);
     useEffect(() => {
-        const inviteAppeared = hasInviteInUrl && !hadInviteRef.current;
-        hadInviteRef.current = hasInviteInUrl;
-        if (inviteAppeared) {
+        const inviteRoomId = hasInviteInUrl ? roomIdParam : undefined;
+        if (inviteRoomId === previousInviteRoomId.current) return;
+        previousInviteRoomId.current = inviteRoomId;
+        deniedTvInviteRoomIdRef.current = undefined;
+        if (inviteRoomId) {
             lastSyncedEpoch.current = -1;
         }
-    }, [hasInviteInUrl]);
+    }, [hasInviteInUrl, roomIdParam]);
 
     useEffect(() => {
         if (roomId && roomIdParam && roomId !== roomIdParam) {
@@ -348,16 +358,14 @@ export const WebSocketProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     const syncRoomSession = useCallback(() => {
         if (connectionStatus !== 'OPEN') return;
         if (lastSyncedEpoch.current === connectionEpoch) return;
-        if (recoveryInFlight.current && roomId) return;
-        if (recoveryInFlight.current && !roomId) {
-            recoveryInFlight.current = false;
-        }
+        if (recoveryEpoch.current === connectionEpoch) return;
         lastSyncedEpoch.current = connectionEpoch;
 
         if (
             roomIdParam &&
             shouldDeferTvBootForInvite(hasInviteInUrl, roomIdParam, roomId)
         ) {
+            if (deniedTvInviteRoomIdRef.current === roomIdParam) return;
             ensureConnectedAndSend({
                 type: readRoomResume(roomIdParam) && !joinTokenParam ? 'reJoinRoom' : 'joinRoom',
                 roomId: roomIdParam,
@@ -470,13 +478,6 @@ export const WebSocketProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             lastSyncedEpoch.current = -1;
         }
     }, [roomId]);
-
-    useEffect(() => {
-        if (connectionStatus === 'OPEN' || roomId) {
-            return;
-        }
-        recoveryInFlight.current = false;
-    }, [connectionStatus, roomId]);
 
     const enhancedWebSocketStore = useMemo<EnhancedWebSocketState>(
         () => ({

@@ -1,5 +1,5 @@
 import type { Room } from '@vkara/room';
-import { createTestRoom } from '@vkara/room/test-fixtures';
+import { createTestRoom } from '../../../../../packages/room/tests/fixtures/room';
 import type { TvRoomRestoreState } from '@vkara/validators/ws/client-message';
 import { describe, expect, it } from 'vitest';
 

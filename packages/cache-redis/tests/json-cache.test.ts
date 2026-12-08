@@ -48,6 +48,16 @@ describe('createRedisJsonCache', () => {
         await expect(cache.get(redis, 'k')).resolves.toBeUndefined();
     });
 
+    it('treats an unavailable Redis connection as a cache miss', async () => {
+        const redis = { get: vi.fn().mockRejectedValue(new Error('offline')) } as unknown as Redis;
+        await expect(cache.get(redis, 'k')).resolves.toBeUndefined();
+    });
+
+    it('lets the caller continue when Redis rejects a write', async () => {
+        const redis = { set: vi.fn().mockRejectedValue(new Error('read only')) } as unknown as Redis;
+        await expect(cache.set(redis, 'k', { id: 'a', count: 2 }, 60)).resolves.toBeUndefined();
+    });
+
     it('sets JSON with TTL', async () => {
         const set = vi.fn().mockResolvedValue('OK');
         const redis = { set } as unknown as Redis;

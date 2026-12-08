@@ -25,6 +25,7 @@ import {
     getTikTokBackgroundResumeVideoIdForTests,
     rejectTikTokPlayWhileHidden,
     resumeTikTokAfterBackgroundIfNeeded,
+    subscribeTikTokVisibilityPlayback,
 } from '@/lib/tiktok-room-playback';
 import {
     handleTikTokPlayerMessage,
@@ -32,7 +33,7 @@ import {
     resetTikTokPlaybackStateForTests,
 } from '@/lib/tiktok-playback-sync';
 import { useYouTubeStore } from '@/store/youtubeStore';
-import { createTestPersistedRoom } from '@vkara/room/test-fixtures';
+import { createTestPersistedRoom } from '../../../../packages/room/tests/fixtures/room';
 
 const samplePlayingNow = {
     id: 'vid-1',
@@ -55,6 +56,26 @@ describe('rejectTikTokPlayWhileHidden', () => {
         clearPendingTikTokVisibilityResumeForTests();
         useYouTubeStore.setState({ room: null });
         vi.useRealTimers();
+        vi.unstubAllGlobals();
+    });
+
+    it('returns false when hidden but the room is already paused', () => {
+        vi.stubGlobal('document', { visibilityState: 'hidden' });
+        const send = vi.fn();
+        useYouTubeStore.setState({
+            room: createTestPersistedRoom({
+                isPlaying: false,
+                playingNow: samplePlayingNow,
+            }),
+        });
+
+        expect(
+            rejectTikTokPlayWhileHidden({
+                videoId: 'vid-1',
+                ensureConnectedAndSend: send,
+            }),
+        ).toBe(false);
+        expect(send).not.toHaveBeenCalled();
     });
 
     it('returns false when the player page is visible', () => {
@@ -124,6 +145,28 @@ describe('broadcastTikTokPauseToRoom', () => {
         useYouTubeStore.setState({ room: null });
     });
 
+    it('returns early without broadcasting when the room is already paused', () => {
+        const send = vi.fn();
+        useYouTubeStore.setState({
+            room: createTestPersistedRoom({
+                isPlaying: false,
+                currentTime: 3,
+                playingNow: samplePlayingNow,
+            }),
+        });
+
+        const seconds = broadcastTikTokPauseToRoom({
+            videoId: 'vid-1',
+            ensureConnectedAndSend: send,
+            anchorSeconds: 3,
+            resumeWhenVisible: true,
+        });
+
+        expect(seconds).toBe(3);
+        expect(send).not.toHaveBeenCalled();
+        expect(getTikTokBackgroundResumeVideoIdForTests()).toBe('vid-1');
+    });
+
     it('updates room state and sends sync + pause', () => {
         const send = vi.fn();
         useYouTubeStore.setState({
@@ -173,6 +216,47 @@ describe('resumeTikTokAfterBackgroundIfNeeded', () => {
         clearPendingTikTokVisibilityResumeForTests();
         useYouTubeStore.setState({ room: null });
         vi.useRealTimers();
+        vi.unstubAllGlobals();
+    });
+
+    it('does not schedule resume while the player page is hidden', () => {
+        vi.useFakeTimers();
+        vi.stubGlobal('document', { visibilityState: 'hidden' });
+        const send = vi.fn();
+        useYouTubeStore.setState({
+            room: createTestPersistedRoom({
+                playingNow: samplePlayingNow,
+                isPlaying: true,
+            }),
+        });
+        broadcastTikTokPauseToRoom({
+            videoId: 'vid-1',
+            ensureConnectedAndSend: send,
+            resumeWhenVisible: true,
+        });
+        send.mockClear();
+
+        expect(
+            resumeTikTokAfterBackgroundIfNeeded({
+                videoId: 'vid-1',
+                ensureConnectedAndSend: send,
+            }),
+        ).toBe(false);
+
+        vi.advanceTimersByTime(500);
+        expect(send).not.toHaveBeenCalled();
+        expect(useYouTubeStore.getState().room?.isPlaying).toBe(false);
+    });
+
+    it('does not bind browser events during server rendering', () => {
+        vi.stubGlobal('document', undefined);
+        const send = vi.fn();
+        const unsubscribe = subscribeTikTokVisibilityPlayback({
+            videoId: samplePlayingNow.id,
+            ensureConnectedAndSend: send,
+        });
+        unsubscribe();
+        expect(send).not.toHaveBeenCalled();
     });
 
     it('resumes play when the tab is visible and background pause was remembered', () => {
@@ -230,6 +314,9 @@ describe('resumeTikTokAfterBackgroundIfNeeded', () => {
         vi.useFakeTimers();
         vi.stubGlobal('document', { visibilityState: 'visible' });
         const send = vi.fn();
+        useYouTubeStore.setState({
+            room: createTestPersistedRoom({ playingNow: samplePlayingNow, isPlaying: false }),
+        });
 
         expect(
             resumeTikTokAfterBackgroundIfNeeded({
@@ -260,5 +347,103 @@ describe('resumeTikTokAfterBackgroundIfNeeded', () => {
 
         expect(send).not.toHaveBeenCalled();
         expect(getTikTokBackgroundResumeVideoIdForTests()).toBe('vid-1');
+    });
+
+    it('coalesces pageshow and visibility events, cancelling resume when hidden or unsubscribed', () => {
+        vi.useFakeTimers();
+        const doc = Object.assign(new EventTarget(), { visibilityState: 'hidden' });
+        const win = new EventTarget();
+        vi.stubGlobal('document', doc);
+        vi.stubGlobal('window', win);
+        const send = vi.fn();
+        const options = { videoId: samplePlayingNow.id, ensureConnectedAndSend: send };
+        const setVisibility = (visibilityState: string) => {
+            doc.visibilityState = visibilityState;
+            doc.dispatchEvent(new Event('visibilitychange'));
+        };
+        useYouTubeStore.setState({
+            room: createTestPersistedRoom({
+                playingNow: samplePlayingNow,
+                isPlaying: true,
+                currentTime: 10,
+            }),
+        });
+        expect(rejectTikTokPlayWhileHidden(options)).toBe(true);
+        expect(rejectTikTokPlayWhileHidden(options)).toBe(false);
+        expect(resumeTikTokAfterBackgroundIfNeeded(options)).toBe(false);
+        send.mockClear();
+
+        const unsubscribe = subscribeTikTokVisibilityPlayback(options);
+        try {
+            setVisibility('visible');
+            vi.advanceTimersByTime(100);
+            setVisibility('hidden');
+            vi.advanceTimersByTime(150);
+            expect(send).not.toHaveBeenCalled();
+
+            setVisibility('visible');
+            vi.advanceTimersByTime(100);
+            win.dispatchEvent(new Event('pageshow'));
+            vi.advanceTimersByTime(50);
+            expect(send).not.toHaveBeenCalled();
+            vi.advanceTimersByTime(100);
+            expect(send).toHaveBeenCalledExactlyOnceWith({ type: 'play' });
+
+            broadcastTikTokPauseToRoom({ ...options, anchorSeconds: 12, resumeWhenVisible: true });
+            send.mockClear();
+            win.dispatchEvent(new Event('pageshow'));
+        } finally {
+            unsubscribe();
+        }
+
+        setVisibility('visible');
+        win.dispatchEvent(new Event('pageshow'));
+        vi.advanceTimersByTime(150);
+        expect(send).not.toHaveBeenCalled();
+    });
+
+    it('recovers paused embed drift only if the same room song is still playing when the timer fires', () => {
+        vi.useFakeTimers();
+        const doc = { visibilityState: 'visible' };
+        vi.stubGlobal('document', doc);
+        const send = vi.fn();
+        const options = { videoId: samplePlayingNow.id, ensureConnectedAndSend: send };
+        const setSong = (id: string) =>
+            useYouTubeStore.setState({
+                room: createTestPersistedRoom({
+                    playingNow: { ...samplePlayingNow, id },
+                    isPlaying: true,
+                    currentTime: 10,
+                }),
+            });
+        const playerState = (value: number) =>
+            handleTikTokPlayerMessage({ type: 'onStateChange', value, 'x-tiktok-player': true });
+        setSong(samplePlayingNow.id);
+        playerState(1);
+        expect(resumeTikTokAfterBackgroundIfNeeded(options)).toBe(false);
+
+        playerState(2);
+        expect(resumeTikTokAfterBackgroundIfNeeded(options)).toBe(true);
+        setSong('replacement');
+        vi.advanceTimersByTime(150);
+        expect(send).not.toHaveBeenCalled();
+
+        setSong(samplePlayingNow.id);
+        expect(resumeTikTokAfterBackgroundIfNeeded(options)).toBe(true);
+        playerState(1);
+        vi.advanceTimersByTime(150);
+        expect(send).not.toHaveBeenCalled();
+
+        playerState(2);
+        expect(resumeTikTokAfterBackgroundIfNeeded(options)).toBe(true);
+        doc.visibilityState = 'hidden';
+        vi.advanceTimersByTime(150);
+        expect(send).not.toHaveBeenCalled();
+
+        doc.visibilityState = 'visible';
+        expect(resumeTikTokAfterBackgroundIfNeeded(options)).toBe(true);
+        vi.advanceTimersByTime(150);
+        expect(send).toHaveBeenCalledExactlyOnceWith({ type: 'play' });
+        expect(useYouTubeStore.getState().room?.currentTime).toBe(10);
     });
 });

@@ -41,6 +41,10 @@ describe('parseRoomFromScan', () => {
         expect(parseRoomFromScan('https://vkara.app?roomId=12')).toBeNull();
     });
 
+    it('rejects malformed URLs without parsing errors', () => {
+        expect(parseRoomFromScan('https://%zz?roomId=1234')).toBeNull();
+    });
+
     it('parses vkara compact payloads with optional password', () => {
         expect(parseRoomFromScan('vkara:1234:my:secret')).toEqual({
             roomId: '1234',

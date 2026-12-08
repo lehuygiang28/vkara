@@ -12,9 +12,9 @@ import {
     nodePinError,
     pinsFromDockerfile,
     semverFromTag,
-} from './runtime-floor';
+} from '../runtime-floor';
 
-const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
 describe('runtime version floor', () => {
     it('accepts only full releases at or above the October 2026 patches', () => {
@@ -66,6 +66,23 @@ describe('runtime version floor', () => {
         ]);
     });
 
+    it('checks every runtime stage regardless of Dockerfile instruction case', () => {
+        const pins = pinsFromDockerfile(
+            'fixture.Dockerfile',
+            [
+                'FROM oven/bun:1.4.4 AS current',
+                'from node:22.23.3-alpine as older',
+                'FrOm oven/bun:1.3.13 As legacy',
+            ].join('\n'),
+        );
+
+        expect(pins.map(({ image, version }) => [image, version])).toEqual([
+            ['bun', '1.4.4'],
+            ['node', '22.23.3'],
+            ['bun', '1.3.13'],
+        ]);
+    });
+
     it('reports a below-floor pin from a fixture tree', () => {
         const root = mkdtempSync(path.join(tmpdir(), 'vkara-floor-'));
         try {
@@ -79,16 +96,6 @@ describe('runtime version floor', () => {
                     },
                 ]),
             );
-        } finally {
-            rmSync(root, { recursive: true, force: true });
-        }
-    });
-
-    it('accepts a fixture tree pinned to the patched floors', () => {
-        const root = mkdtempSync(path.join(tmpdir(), 'vkara-floor-'));
-        try {
-            writeFloorFixture(root, { bunImage: 'oven/bun:1.4.4' });
-            expect(collectFloorViolations(root)).toEqual([]);
         } finally {
             rmSync(root, { recursive: true, force: true });
         }
@@ -134,6 +141,43 @@ describe('runtime version floor', () => {
 
     it('pins container, package manager, CI, and documented Bun/Node releases to the patched floor', () => {
         expect(collectFloorViolations(repoRoot)).toEqual([]);
+    });
+
+    it('checks YAML workflow files independently and reports a missing Vercel runtime setting', () => {
+        const root = mkdtempSync(path.join(tmpdir(), 'vkara-floor-'));
+        try {
+            writeFloorFixture(root, { bunImage: 'oven/bun:1.4.4' });
+            writeFileSync(path.join(root, 'vercel.json'), '{}');
+            writeFileSync(path.join(root, '.github/workflows/notes.txt'), 'not a workflow');
+            writeFileSync(
+                path.join(root, '.github/workflows/build.yaml'),
+                [
+                    'jobs:',
+                    '  nightly:',
+                    '    steps:',
+                    '      - uses: actions/setup-node@v7',
+                    '',
+                    '  release:',
+                    '    steps:',
+                    '      - uses: actions/setup-node@v7',
+                    '        with:',
+                    '          node-version: 26.12.1',
+                ].join('\n'),
+            );
+
+            expect(collectFloorViolations(root)).toEqual([
+                {
+                    file: '.github/workflows/build.yaml',
+                    detail: 'setup-node has no node-version pin',
+                },
+                {
+                    file: 'vercel.json',
+                    detail: expect.stringContaining('bunVersion (missing) must be 1.4.x'),
+                },
+            ]);
+        } finally {
+            rmSync(root, { recursive: true, force: true });
+        }
     });
 });
 

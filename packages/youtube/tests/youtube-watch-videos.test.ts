@@ -2,10 +2,18 @@ import { describe, expect, it } from 'vitest';
 
 import { parseWatchVideosUrl } from '../src/youtube-watch-videos';
 
-const SAMPLE =
-    'https://www.youtube.com/watch_videos?video_ids=dQw4w9WgXcQ,9bZkp7q19f0,kJQP7kiw5Fk';
+const SAMPLE = 'https://www.youtube.com/watch_videos?video_ids=dQw4w9WgXcQ,9bZkp7q19f0,kJQP7kiw5Fk';
 
 describe('parseWatchVideosUrl', () => {
+    it.each([
+        ['https://[bad]/watch_videos?video_ids=dQw4w9WgXcQ', 'absent'],
+        ['https://m.youtube.com/watch_videos/?feature=share', 'invalid'],
+        ['https://m.youtube.com/watch_videos/?video_ids=dQw4w9WgXcQ%2C9bZkp7q19f0', 'ok'],
+    ])('distinguishes malformed URLs from invalid imports: %s', (url, kind) => {
+        expect(parseWatchVideosUrl(url)).toEqual(
+            kind === 'ok' ? { kind, videoIds: ['dQw4w9WgXcQ', '9bZkp7q19f0'] } : { kind },
+        );
+    });
     it('keeps the order of a watch_videos URL', () => {
         expect(parseWatchVideosUrl(SAMPLE)).toEqual({
             kind: 'ok',
@@ -57,7 +65,9 @@ describe('parseWatchVideosUrl', () => {
 
     it('returns absent for a normal playlist URL', () => {
         expect(
-            parseWatchVideosUrl('https://www.youtube.com/playlist?list=PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI'),
+            parseWatchVideosUrl(
+                'https://www.youtube.com/playlist?list=PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI',
+            ),
         ).toEqual({ kind: 'absent' });
     });
 });
