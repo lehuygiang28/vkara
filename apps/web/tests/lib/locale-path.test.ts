@@ -4,6 +4,7 @@ import {
     APP_LOCALES,
     buildLocalePrefixedPath,
     buildLocaleSharePath,
+    buildTvPublicPath,
     DEFAULT_APP_LOCALE,
     getLocalePublicPath,
     isAppLocale,
@@ -18,6 +19,14 @@ describe('isAppLocale', () => {
         expect(isAppLocale('fr')).toBe(false);
         expect(isAppLocale('')).toBe(false);
     });
+});
+
+it('normalizes recovered locale roots and relative paths for both languages', () => {
+    expect(stripLocaleFromPath('/envi')).toEqual({ locale: 'vi', cleanPath: '/' });
+    expect(buildLocalePrefixedPath('search', 'vi')).toBe('/search');
+    expect(buildLocalePrefixedPath('search', 'en')).toBe('/en/search');
+    expect(buildTvPublicPath('vi')).toBe('/tv');
+    expect(buildTvPublicPath('en')).toBe('/en/tv');
 });
 
 describe('getLocalePublicPath', () => {

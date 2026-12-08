@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import { GET } from '@/app/llms.txt/route';
 
 import {
     buildLlmsTxtContent,
     getRequestAppOrigin,
     resolveApiOriginForRequest,
-    resolveLlmsOriginsFromRequest,
 } from '@/lib/llms-txt';
 
 describe('llms.txt route content', () => {
@@ -61,7 +61,7 @@ describe('llms.txt route content', () => {
         }
     });
 
-    it('joins relative NEXT_PUBLIC_API_URL to the request app origin', () => {
+    it('serves cacheable plain text with the API URL resolved against the request origin', async () => {
         const prev = process.env.NEXT_PUBLIC_API_URL;
         process.env.NEXT_PUBLIC_API_URL = '/api/vkara';
         try {
@@ -69,9 +69,10 @@ describe('llms.txt route content', () => {
                 'https://self.hosted/api/vkara',
             );
             const request = new Request('https://self.hosted/llms.txt');
-            const origins = resolveLlmsOriginsFromRequest(request);
-            const text = buildLlmsTxtContent(origins);
-            expect(text).toContain('**API origin:** https://self.hosted/api/vkara');
+            const response = GET(request);
+            expect(response.headers.get('Content-Type')).toBe('text/plain; charset=utf-8');
+            expect(response.headers.get('Cache-Control')).toBe('public, max-age=300');
+            expect(await response.text()).toContain('**API origin:** https://self.hosted/api/vkara');
         } finally {
             if (prev === undefined) {
                 delete process.env.NEXT_PUBLIC_API_URL;
