@@ -124,6 +124,17 @@ describe('collectTikTokItemCoverUrls', () => {
 });
 
 describe('parseVideos', () => {
+    it('preserves a playable URL and uses the provider photo title when a post has no description', () => {
+        const playUrl = 'https://cdn.example/video.mp4';
+        expect(parseVideos([
+            { type: 1, item: { ...imagePostItem, desc: '', imagePost: { ...imagePostItem.imagePost, title: 'Photo title' } } },
+            { type: 1, item: { ...imagePostItem, imagePost: undefined, video: { duration: 12, playAddr: playUrl } } },
+        ])).toMatchObject([
+            { desc: 'Photo title', isImagePost: true, playUrl: '' },
+            { duration: 12, isImagePost: false, playUrl },
+        ]);
+    });
+
     it('parses image posts without marking them live', () => {
         const [video] = parseVideos([{ type: 1, item: imagePostItem }]);
         expect(video.isLive).toBe(false);
