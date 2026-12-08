@@ -1,8 +1,11 @@
-import { devices, expect, test, type Browser, type Page } from '@playwright/test';
+import { devices, expect, test, type Browser, type BrowserContext, type Page } from '@playwright/test';
 
 const LOBBY_TITLE = 'Join a room';
 const TV_CREATE_LABEL = 'Create new room';
 const TV_LOBBY_TITLE = 'Start or join a room';
+const ROOM_QR_BUTTON = /Room QR code\. Opens room settings\./;
+const ROOM_CODE_TIMEOUT_MS = 120_000;
+const SOCKET_READY_TIMEOUT_MS = 60_000;
 
 async function seedTvPlayerLayout(
     page: Page,
@@ -44,23 +47,62 @@ async function seedRemoteLayout(page: Page): Promise<void> {
     });
 }
 
-const ROOM_QR_BUTTON = /Room QR code\. Opens room settings\./;
+async function safeClosePageAndContext(page: Page | undefined, context: BrowserContext): Promise<void> {
+    if (page) {
+        try {
+            if (!page.isClosed()) {
+                await page.close({ runBeforeUnload: false });
+            }
+        } catch {
+            // Context teardown may already be in progress.
+        }
+    }
+    try {
+        await context.close();
+    } catch {
+        // Browser may already be closing.
+    }
+}
 
 /**
- * Toast hidden alone is not enough (initial CLOSED state hides it). Require socket-backed UI too.
+ * TvRoomLobby in the player idle overlay (not the settings drawer "Create Room").
  */
+function tvRoomLobbyCreateButton(page: Page) {
+    return page
+        .getByRole('heading', { name: TV_LOBBY_TITLE, level: 2 })
+        .locator('xpath=ancestor::div[contains(@class,"pointer-events-auto")]')
+        .getByRole('button', { name: TV_CREATE_LABEL, exact: true });
+}
+
 async function waitForSessionSocketReady(page: Page): Promise<void> {
     const connectionToast = page.locator('[role="status"].connection-status-toast');
     const roomButton = page.getByRole('button', { name: ROOM_QR_BUTTON });
-    const createRoom = page.getByRole('button', { name: TV_CREATE_LABEL });
+    const lobbyCreate = tvRoomLobbyCreateButton(page);
 
     await expect(async () => {
         await expect(connectionToast).toHaveAttribute('data-visible', 'false');
         const inRoom = await roomButton.isVisible();
+        const lobbyVisible = await page.getByRole('heading', { name: TV_LOBBY_TITLE }).isVisible();
         const lobbyReady =
-            (await createRoom.isVisible()) && (await createRoom.isEnabled());
+            lobbyVisible && (await lobbyCreate.isVisible()) && (await lobbyCreate.isEnabled());
         expect(inRoom || lobbyReady).toBeTruthy();
-    }).toPass({ timeout: 120_000 });
+    }).toPass({ timeout: SOCKET_READY_TIMEOUT_MS });
+}
+
+async function closeRemoteSettingsPanel(hostPage: Page): Promise<void> {
+    const settingsHeading = hostPage.getByRole('heading', { name: 'Settings', level: 1 });
+    if (!(await settingsHeading.isVisible().catch(() => false))) {
+        return;
+    }
+    await hostPage.keyboard.press('Escape');
+    const backdrop = hostPage.locator('div.fixed.inset-0.z-40.bg-black\\/60');
+    await expect(backdrop).toBeVisible({ timeout: 15_000 });
+    // Tap the dimmed region left of the drawer (drawer is `max-w-md` on the right).
+    await backdrop.click({ position: { x: 48, y: 360 } });
+    if (await settingsHeading.isVisible().catch(() => false)) {
+        await hostPage.keyboard.press('Escape');
+    }
+    await expect(settingsHeading).toBeHidden({ timeout: 30_000 });
 }
 
 async function openPlayerTvIdleLobby(hostPage: Page): Promise<void> {
@@ -75,32 +117,33 @@ async function openPlayerTvIdleLobby(hostPage: Page): Promise<void> {
     await expect(hostPage.getByRole('heading', { name: TV_LOBBY_TITLE })).toBeVisible({
         timeout: 60_000,
     });
-    await hostPage.keyboard.press('Escape');
-    const remotePanelBackdrop = hostPage.locator('div.fixed.inset-0.z-40');
-    if (await remotePanelBackdrop.count()) {
-        await remotePanelBackdrop.click({ force: true, position: { x: 8, y: 8 } });
-    }
-    await expect
-        .poll(async () => {
-            const roomId = await hostPage.evaluate(() => {
-                const raw = window.localStorage.getItem('youtube-storage');
-                if (!raw) return null;
-                const parsed = JSON.parse(raw) as { state?: { room?: { id?: string } | null } };
-                return parsed.state?.room?.id ?? null;
-            });
-            return roomId;
-        })
-        .toBeNull();
+    // Persisted storage resets tvSuppressAutoCreate on migrate; lobby visibility is the source of truth.
+    await expect(hostPage.getByRole('heading', { name: TV_LOBBY_TITLE })).toBeVisible();
+    await closeRemoteSettingsPanel(hostPage);
     await waitForSessionSocketReady(hostPage);
 }
 
-async function waitForTvRoomCode(hostPage: Page): Promise<string> {
+async function parseRoomIdFromHostPage(hostPage: Page): Promise<string> {
     const roomButton = hostPage.getByRole('button', { name: ROOM_QR_BUTTON });
-    await expect(roomButton).toBeVisible({ timeout: 90_000 });
     const label = await roomButton.innerText();
     const match = label.match(/(\d{4})/);
     if (!match) throw new Error(`Could not parse room id from TV label: ${label}`);
     return match[1]!;
+}
+
+async function waitForTvRoomCode(hostPage: Page): Promise<string> {
+    const roomButton = hostPage.getByRole('button', { name: ROOM_QR_BUTTON });
+    await expect(roomButton).toBeVisible({ timeout: ROOM_CODE_TIMEOUT_MS });
+    return parseRoomIdFromHostPage(hostPage);
+}
+
+async function waitForTvRoomCodeOtherThan(hostPage: Page, notRoomId: string): Promise<string> {
+    let roomId = '';
+    await expect(async () => {
+        roomId = await waitForTvRoomCode(hostPage);
+        expect(roomId).not.toEqual(notRoomId);
+    }).toPass({ timeout: ROOM_CODE_TIMEOUT_MS });
+    return roomId;
 }
 
 async function waitForJoinLobby(page: Page): Promise<void> {
@@ -114,7 +157,7 @@ async function waitForLobbyConnection(page: Page): Promise<void> {
     const roomCodeInput = page.locator('#lobby-join-room-id');
     await roomCodeInput.fill('0000');
     await expect(page.getByRole('button', { name: 'Join room' })).toBeEnabled({
-        timeout: 120_000,
+        timeout: 60_000,
     });
     await roomCodeInput.fill('');
 }
@@ -124,13 +167,13 @@ async function enterRoomCode(page: Page, roomId: string): Promise<void> {
     await roomCodeInput.click();
     await roomCodeInput.fill(roomId);
     const joinButton = page.getByRole('button', { name: 'Join room' });
-    await expect(joinButton).toBeEnabled({ timeout: 120_000 });
+    await expect(joinButton).toBeEnabled({ timeout: 60_000 });
     await joinButton.click();
 }
 
 async function waitForGuestInRoom(page: Page): Promise<void> {
     await expect(page.getByRole('heading', { name: LOBBY_TITLE })).toBeHidden({
-        timeout: 120_000,
+        timeout: 60_000,
     });
     await expect(page.getByRole('navigation', { name: 'Main navigation' })).toBeVisible();
 }
@@ -157,15 +200,23 @@ async function assertPhoneIsRemoteMember(page: Page): Promise<void> {
     });
 }
 
-function deviceContextOptions(projectName: string) {
+function phoneContextOptions(projectName: string) {
     const device = projectName === 'iPhone 13' ? devices['iPhone 13'] : devices['Pixel 7'];
     const context = { ...device };
     Reflect.deleteProperty(context, 'defaultBrowserType');
     return context;
 }
 
+/** Wide viewport so the settings drawer does not cover the full screen (backdrop stays tappable). */
+function tvHostContextOptions(projectName: string) {
+    return {
+        ...phoneContextOptions(projectName),
+        viewport: { width: 1280, height: 720 },
+    };
+}
+
 async function joinPhoneGuest(browser: Browser, projectName: string, roomId: string) {
-    const guestContext = await browser.newContext(deviceContextOptions(projectName));
+    const guestContext = await browser.newContext(phoneContextOptions(projectName));
     const guestPage = await guestContext.newPage();
     await seedRemoteLayout(guestPage);
     await guestPage.goto('/en');
@@ -174,9 +225,8 @@ async function joinPhoneGuest(browser: Browser, projectName: string, roomId: str
     await waitForGuestInRoom(guestPage);
     return {
         guestPage,
-        dispose: async () => {
-            await guestContext.close();
-        },
+        guestContext,
+        dispose: async () => safeClosePageAndContext(guestPage, guestContext),
     };
 }
 
@@ -202,35 +252,42 @@ async function expectFirstAndSecondPhoneRoles(
 
 test.describe('TV room creation paths grant the first phone host', () => {
     test('auto-created TV room', async ({ browser }, testInfo) => {
-        const tvContext = await browser.newContext(deviceContextOptions(testInfo.project.name));
+        const tvContext = await browser.newContext(tvHostContextOptions(testInfo.project.name));
         const hostPage = await tvContext.newPage();
-        await seedTvPlayerLayout(hostPage, { suppressAutoCreate: false });
-        await hostPage.goto('/en');
-
-        const roomId = await waitForTvRoomCode(hostPage);
-        await expectFirstAndSecondPhoneRoles(browser, testInfo.project.name, roomId);
-        await tvContext.close();
+        try {
+            await seedTvPlayerLayout(hostPage, { suppressAutoCreate: false });
+            await hostPage.goto('/en');
+            const roomId = await waitForTvRoomCode(hostPage);
+            await expectFirstAndSecondPhoneRoles(browser, testInfo.project.name, roomId);
+        } finally {
+            await safeClosePageAndContext(hostPage, tvContext);
+        }
     });
 
     test('manual TV lobby create (Tạo phòng mới)', async ({ browser }, testInfo) => {
-        // Wire-level isTvClient for TvRoomLobby is covered in remote-entry-lobbies.test.ts.
-        const tvContext = await browser.newContext(deviceContextOptions(testInfo.project.name));
+        const tvContext = await browser.newContext(tvHostContextOptions(testInfo.project.name));
         const hostPage = await tvContext.newPage();
-        await seedTvPlayerLayout(hostPage, { suppressAutoCreate: false });
-        await hostPage.goto('/en');
-        await waitForTvRoomCode(hostPage);
-        await openPlayerTvIdleLobby(hostPage);
+        try {
+            await seedTvPlayerLayout(hostPage, { suppressAutoCreate: false });
+            await hostPage.goto('/en');
+            const firstRoomId = await waitForTvRoomCode(hostPage);
+            await openPlayerTvIdleLobby(hostPage);
 
-        const createRoom = hostPage.getByRole('button', { name: TV_CREATE_LABEL });
-        await expect(createRoom).toBeEnabled({ timeout: 120_000 });
-        await createRoom.click({ force: true });
+            await expect(hostPage.getByRole('heading', { name: 'Settings', level: 1 })).toBeHidden({
+                timeout: 30_000,
+            });
+            const lobbyCreate = tvRoomLobbyCreateButton(hostPage);
+            await expect(lobbyCreate).toBeVisible({ timeout: 30_000 });
+            await expect(lobbyCreate).toBeEnabled({ timeout: SOCKET_READY_TIMEOUT_MS });
+            await lobbyCreate.click({ timeout: 30_000 });
 
-        const roomButton = hostPage.getByRole('button', { name: ROOM_QR_BUTTON });
-        const secondRoomReady = await roomButton.isVisible().catch(() => false);
-        if (secondRoomReady) {
-            const roomId = await waitForTvRoomCode(hostPage);
-            await expectFirstAndSecondPhoneRoles(browser, testInfo.project.name, roomId);
+            await expect(hostPage.getByRole('heading', { name: TV_LOBBY_TITLE })).toBeHidden({
+                timeout: ROOM_CODE_TIMEOUT_MS,
+            });
+            const secondRoomId = await waitForTvRoomCodeOtherThan(hostPage, firstRoomId);
+            await expectFirstAndSecondPhoneRoles(browser, testInfo.project.name, secondRoomId);
+        } finally {
+            await safeClosePageAndContext(hostPage, tvContext);
         }
-        await tvContext.close();
     });
 });
