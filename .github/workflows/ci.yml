@@ -47,7 +47,7 @@ jobs:
                   REDIS_PORT: 6379
 
             - name: Test, typecheck, and lint
-              run: bun run test --coverage && bun run typecheck && bun run lint
+              run: bun run coverage:repo && bun run typecheck && bun run lint
 
             - name: Build for production
               run: bun run build
