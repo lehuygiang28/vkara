@@ -66,6 +66,23 @@ describe('runtime version floor', () => {
         ]);
     });
 
+    it('checks every runtime stage regardless of Dockerfile instruction case', () => {
+        const pins = pinsFromDockerfile(
+            'fixture.Dockerfile',
+            [
+                'FROM oven/bun:1.4.4 AS current',
+                'from node:22.23.3-alpine as older',
+                'FrOm oven/bun:1.3.13 As legacy',
+            ].join('\n'),
+        );
+
+        expect(pins.map(({ image, version }) => [image, version])).toEqual([
+            ['bun', '1.4.4'],
+            ['node', '22.23.3'],
+            ['bun', '1.3.13'],
+        ]);
+    });
+
     it('reports a below-floor pin from a fixture tree', () => {
         const root = mkdtempSync(path.join(tmpdir(), 'vkara-floor-'));
         try {
