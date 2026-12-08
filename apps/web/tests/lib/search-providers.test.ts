@@ -21,8 +21,14 @@ const roomState = vi.hoisted(() => ({
 vi.mock('@/store/youtubeStore', () => ({
     useYouTubeStore: { getState: () => ({ room: { historyQueue: roomState.historyQueue } }) },
 }));
+const rankVideos = vi.hoisted(() =>
+    vi.fn((items: Array<{ id: string; title?: string }>) =>
+        items.map((item) => ({ ...item, title: 'personalized' })),
+    ),
+);
+
 vi.mock('@vkara/personalization', () => ({
-    rankVideos: (items: unknown[]) => items,
+    rankVideos,
 }));
 
 import {
@@ -55,7 +61,20 @@ describe('search providers', () => {
         });
 
         expect(mocks.searchYoutube).toHaveBeenCalledOnce();
-        expect(result).toEqual({ items: [{ id: 'yt-1' }], continuation: 'next', searchId: null });
+        expect(rankVideos).toHaveBeenCalledWith(
+            [{ id: 'yt-1' }],
+            { searchHistory: [], channelScores: {}, recentVideos: [] },
+            {
+                query: 'karaoke',
+                isKaraoke: true,
+                roomHistory: [{ id: 'hist-1', title: 'Past song', channels: [] }],
+            },
+        );
+        expect(result).toEqual({
+            items: [{ id: 'yt-1', title: 'personalized' }],
+            continuation: 'next',
+            searchId: null,
+        });
         expect(supportsSearchSuggestions()).toBe(true);
         expect(canLoadMoreSearchPages({ tiktokSearchId: null })).toBe(true);
     });
@@ -79,7 +98,7 @@ describe('search providers', () => {
             isKaraoke: true,
             continuation: 'page-2',
         });
-        expect(next.items).toEqual([{ id: 'yt-2' }]);
+        expect(next.items).toEqual([{ id: 'yt-2', title: 'personalized' }]);
     });
 
     it('searches TikTok when that provider is active', async () => {

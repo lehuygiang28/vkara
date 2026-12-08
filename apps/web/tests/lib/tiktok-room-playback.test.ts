@@ -220,6 +220,7 @@ describe('resumeTikTokAfterBackgroundIfNeeded', () => {
     });
 
     it('does not schedule resume while the player page is hidden', () => {
+        vi.useFakeTimers();
         vi.stubGlobal('document', { visibilityState: 'hidden' });
         const send = vi.fn();
         useYouTubeStore.setState({
@@ -233,6 +234,7 @@ describe('resumeTikTokAfterBackgroundIfNeeded', () => {
             ensureConnectedAndSend: send,
             resumeWhenVisible: true,
         });
+        send.mockClear();
 
         expect(
             resumeTikTokAfterBackgroundIfNeeded({
@@ -240,6 +242,10 @@ describe('resumeTikTokAfterBackgroundIfNeeded', () => {
                 ensureConnectedAndSend: send,
             }),
         ).toBe(false);
+
+        vi.advanceTimersByTime(500);
+        expect(send).not.toHaveBeenCalled();
+        expect(useYouTubeStore.getState().room?.isPlaying).toBe(false);
     });
 
     it('does not bind browser events during server rendering', () => {

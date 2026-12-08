@@ -93,7 +93,7 @@ it('ignores empty localStorage values and mints a new id', () => {
 });
 
 it('returns a minted id even when localStorage writes are blocked', () => {
-    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+    const setItem = vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
         throw new DOMException('Quota exceeded', 'QuotaExceededError');
     });
 
@@ -101,16 +101,18 @@ it('returns a minted id even when localStorage writes are blocked', () => {
     expect(id).toMatch(/^[a-f0-9-]{36}$/i);
     expect(getDeviceId()).toBe(id);
     expect(document.cookie).toContain(`vkara_did=${id}`);
+    expect(setItem).toHaveBeenCalledWith(key, id);
 });
 
 it('hydrates from cookie without writing when storage is read-only', () => {
     document.cookie = 'vkara_did=cookie-only; path=/';
-    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+    const setItem = vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
         throw new DOMException('Quota exceeded', 'QuotaExceededError');
     });
 
     expect(getOrCreateDeviceId()).toBe('cookie-only');
     expect(getDeviceId()).toBe('cookie-only');
+    expect(setItem).toHaveBeenCalledWith(key, 'cookie-only');
 });
 
 

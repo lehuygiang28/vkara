@@ -19,7 +19,9 @@ import {
 describe('tv focus styles', () => {
     it('styles transport controls for focus and variant', () => {
         expect(tvTransportButton(true, 'primary')).toContain('tv-transport-btn--focused');
+        expect(tvTransportButton(true, 'primary')).not.toContain('tv-transport-btn--idle');
         expect(tvTransportButton(false, 'secondary')).toContain('tv-transport-btn--secondary');
+        expect(tvTransportButton(false, 'secondary')).toContain('tv-transport-btn--idle');
         expect(tvTransportIconClass({ filled: true })).toContain('tv-transport-btn__icon--filled');
     });
 
@@ -38,9 +40,19 @@ describe('tv focus styles', () => {
         expect(tvSettingsRow(false, { selected: true })).toContain('bg-white/28');
         expect(tvSettingsRow(false, { destructive: true })).toContain('text-red-200');
         expect(tvSettingsLabel(false, { destructive: true })).toContain('text-red-200');
-        expect(tvSettingsIconPlate(true)).toContain('bg-black/25');
+        const focusedPlate = tvSettingsIconPlate(true);
+        const idlePlate = tvSettingsIconPlate(false);
+        expect(focusedPlate).toContain('bg-black/25');
+        expect(idlePlate).toContain('bg-white/16');
+        expect(idlePlate).not.toContain('bg-black/25');
+
+        const focusedClose = tvSettingsCloseButton(true);
+        const idleClose = tvSettingsCloseButton(false);
+        expect(focusedClose).toContain('bg-[#3ea6ff]');
+        expect(idleClose).toContain('bg-white/20');
+        expect(idleClose).not.toContain('bg-[#3ea6ff]');
+
         expect(tvSettingsSegment(true, true)).toContain('justify-center');
-        expect(tvSettingsCloseButton(true)).toContain('justify-center');
         expect(tvLobbyButton(true, 'primary')).toContain('bg-[#3ea6ff]');
         expect(tvLobbyButton(false, 'secondary')).toContain('bg-zinc-700/70');
         expect(tvLobbyButton(true, 'ghost')).toContain('bg-[#3ea6ff]/30');

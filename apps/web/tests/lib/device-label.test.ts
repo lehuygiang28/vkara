@@ -110,8 +110,11 @@ describe('device-label', () => {
     });
 
     it('clears blank overrides and labels Android tablets from the user agent', () => {
+        setUserDisplayName('Zang');
+        expect(getUserDisplayName()).toBe('Zang');
         setUserDisplayName('   ');
         expect(getUserDisplayName()).toBeNull();
+        expect(storage.getItem('vkara_display_name')).toBeNull();
 
         vi.stubGlobal('navigator', {
             userAgent: 'Mozilla/5.0 (Linux; Android 13; SM-X900)',
@@ -124,27 +127,33 @@ describe('device-label', () => {
 
     it('falls back to UA labels when client hints fail or only expose platform', async () => {
         resetDeviceLabelCacheForTests();
+        const getHighEntropyValues = vi.fn().mockRejectedValue(new Error('denied'));
         vi.stubGlobal('navigator', {
             userAgent: 'Mozilla/5.0 (Windows NT 10.0)',
             platform: 'Win32',
             maxTouchPoints: 0,
-            userAgentData: {
-                getHighEntropyValues: vi.fn().mockRejectedValue(new Error('denied')),
-            },
+            userAgentData: { getHighEntropyValues },
         });
         await expect(ensureDeviceLabelResolved()).resolves.toBe('Windows');
+        expect(getHighEntropyValues).toHaveBeenCalledWith([
+            'model',
+            'platform',
+            'platformVersion',
+        ]);
 
         resetDeviceLabelCacheForTests();
+        const hintLookup = vi.fn().mockResolvedValue({ platform: 'Chrome OS' });
         vi.stubGlobal('navigator', {
             userAgent: 'Mozilla/5.0',
             platform: 'Linux',
             maxTouchPoints: 0,
             userAgentData: {
                 platform: 'Chrome OS',
-                getHighEntropyValues: vi.fn().mockResolvedValue({ platform: 'Chrome OS' }),
+                getHighEntropyValues: hintLookup,
             },
         });
         await expect(ensureDeviceLabelResolved()).resolves.toBe('Chromebook');
+        expect(hintLookup).toHaveBeenCalledWith(['model', 'platform', 'platformVersion']);
     });
 
     it('resolves model names from client hints when available', async () => {

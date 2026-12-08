@@ -56,6 +56,7 @@ describe('web sentry scope', () => {
         expect(sentry.setTag).toHaveBeenCalledWith('runtime', 'unknown');
 
         sentry.setTag.mockClear();
+        vi.stubEnv('VERCEL_ENV', '');
         vi.stubEnv('NEXT_PUBLIC_VERCEL_ENV', 'production');
         applyWebSentryScopeTags('production');
         expect(sentry.setTag).toHaveBeenCalledWith('deploy', 'vercel');

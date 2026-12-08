@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { GET } from '@/app/llms.txt/route';
 
 import {
@@ -8,6 +8,10 @@ import {
 } from '@/lib/llms-txt';
 
 describe('llms.txt route content', () => {
+    afterEach(() => {
+        vi.unstubAllEnvs();
+    });
+
     it('inlines app and API origins for this deployment', () => {
         const text = buildLlmsTxtContent({
             appOrigin: 'https://app.test',
@@ -67,6 +71,7 @@ describe('llms.txt route content', () => {
     });
 
     it('ignores blank forwarded hosts and falls back through invalid app origins', () => {
+        vi.stubEnv('NEXT_PUBLIC_API_URL', '');
         const request = new Request('https://direct.app/llms.txt', {
             headers: { 'x-forwarded-host': ' , ' },
         });

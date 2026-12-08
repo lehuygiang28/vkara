@@ -98,6 +98,8 @@ describe('reconcileVideoProviderWithExperiments', () => {
 
     it('does nothing when experiments are off and youtube is already active', () => {
         expect(reconcileVideoProviderWithExperiments()).toBe(false);
+        expect(useAppSettingsStore.getState().videoProvider).toBe('youtube');
+        expect(vi.mocked(searchFirstPage)).not.toHaveBeenCalled();
     });
 
     it('clears a stale tiktok search id even when provider is youtube', () => {

@@ -54,12 +54,45 @@ it('omits the spinner when the pull gap is too small', () => {
     expect(document.querySelector('svg')).toBeNull();
 });
 
-it('scales and rotates the icon while the user is pulling', () => {
+function iconWrapForPull(pullPosition: number): HTMLElement {
+    renderHeader({ pullPosition });
+    const host = document.querySelector('[aria-live="polite"]');
+    const iconWrap = host?.querySelector('div[style*="width"]') as HTMLElement | null;
+    if (!iconWrap) {
+        throw new Error('expected pull icon wrapper');
+    }
+    return iconWrap;
+}
+
+function expectedPullRotationDeg(pullPosition: number): number {
+    const progress = Math.min(1, pullPosition / baseProps.refreshThreshold);
+    return Math.round(progress * 300);
+}
+
+function expectedIconSizePx(gap: number): number {
+    const minIcon = 20;
+    const maxIcon = 44;
+    const minGapForIcon = 16;
+    const padding = 4;
+    if (gap < minGapForIcon) return 0;
+    const maxFit = Math.max(0, gap - padding);
+    const ratio = Math.min(1, gap / Math.max(baseProps.refreshThreshold, 1));
+    const target = Math.round(minIcon + ratio * (maxIcon - minIcon));
+    return Math.min(target, maxFit);
+}
+
+it('scales and rotates the pull icon proportionally while dragging', () => {
+    const shallow = iconWrapForPull(20);
+    expect(shallow.style.width).toBe(`${expectedIconSizePx(20)}px`);
+    expect(shallow.style.height).toBe(`${expectedIconSizePx(20)}px`);
+    expect(shallow.style.transform).toBe(`rotate(${expectedPullRotationDeg(20)}deg)`);
+
     renderHeader({ pullPosition: 40 });
     const host = document.querySelector('[aria-live="polite"]');
-    expect(Number.parseInt((host as HTMLElement).style.height, 10)).toBeGreaterThan(16);
-    const iconWrap = host?.querySelector('div[style*="transform"]') as HTMLElement | null;
-    expect(iconWrap?.style.transform).toMatch(/rotate\(\d+deg\)/);
+    const deep = host?.querySelector('div[style*="width"]') as HTMLElement;
+    expect(deep.style.width).toBe(`${expectedIconSizePx(40)}px`);
+    expect(deep.style.transform).toBe(`rotate(${expectedPullRotationDeg(40)}deg)`);
+    expect(expectedPullRotationDeg(40)).toBeGreaterThan(expectedPullRotationDeg(20));
 });
 
 it('keeps the refresh icon upright when not actively dragging', () => {

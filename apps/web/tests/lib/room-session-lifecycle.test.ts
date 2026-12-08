@@ -80,7 +80,11 @@ describe('clearStaleRoomSession', () => {
     });
 
     it('clears state without a resolved room id', () => {
-        expect(clearStaleRoomSession()).toBeNull();
+        useYouTubeStore.setState({
+            room: createTestPersistedRoom({ id: '5555' }),
+        });
+
+        expect(clearStaleRoomSession()).toBe('5555');
         expect(useYouTubeStore.getState().room).toBeNull();
     });
 

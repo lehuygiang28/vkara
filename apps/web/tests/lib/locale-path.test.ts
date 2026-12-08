@@ -145,5 +145,9 @@ describe('stripLocaleFromPath nested prefixes', () => {
             locale: 'vi',
             cleanPath: '/room',
         });
+        expect(stripLocaleFromPath('/vi/en/room')).toEqual({
+            locale: 'en',
+            cleanPath: '/room',
+        });
     });
 });

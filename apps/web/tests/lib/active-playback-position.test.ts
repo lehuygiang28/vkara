@@ -94,11 +94,13 @@ it('drives YouTube play intent and volume when a usable player is present', () =
 
 it('skips bootstrap when there is no active video', () => {
     const setVolume = vi.fn();
+    const playVideo = vi.fn();
+    const pauseVideo = vi.fn();
     const youtubePlayer = {
         getIframe: () => ({}),
         setVolume,
-        playVideo: vi.fn(),
-        pauseVideo: vi.fn(),
+        playVideo,
+        pauseVideo,
     } as unknown as YT.Player;
 
     bootstrapActivePlayback({
@@ -109,6 +111,8 @@ it('skips bootstrap when there is no active video', () => {
     });
 
     expect(setVolume).toHaveBeenCalledWith(80);
+    expect(playVideo).not.toHaveBeenCalled();
+    expect(pauseVideo).not.toHaveBeenCalled();
 });
 
 it('ignores volume updates when no embed can receive them', () => {

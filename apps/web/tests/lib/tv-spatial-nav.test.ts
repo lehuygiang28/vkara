@@ -89,18 +89,26 @@ it('classifies remote key names and falls back to legacy which codes', () => {
     expect(isTvNavigationKey('MediaStop')).toBe(false);
 });
 
-it('leaves exit and focus to the browser when no TV widget is available', () => {
-    expect(tryExitTizenApp()).toBe(false);
+it('seeds spatial focus on the requested key', () => {
     vi.stubGlobal('window', {});
     vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
         cb(0);
         return 0;
     });
     spatial.setFocus.mockImplementation(() => undefined);
-    expect(() => seedTvFocus('settings')).not.toThrow();
+
+    seedTvFocus('settings');
+
+    expect(spatial.setFocus).toHaveBeenCalledWith('settings');
+    vi.unstubAllGlobals();
+});
+
+it('handles Tizen exit when the widget API is or is not available', () => {
+    expect(tryExitTizenApp()).toBe(false);
     try {
         vi.stubGlobal('window', {});
         expect(tryExitTizenApp()).toBe(false);
+
         const exit = vi.fn();
         vi.stubGlobal('window', {
             tizen: {
@@ -112,6 +120,8 @@ it('leaves exit and focus to the browser when no TV widget is available', () => 
             },
         });
         expect(tryExitTizenApp()).toBe(true);
+        expect(exit).toHaveBeenCalledOnce();
+
         exit.mockImplementation(() => {
             throw new Error('widget is already closing');
         });
@@ -124,7 +134,19 @@ it('leaves exit and focus to the browser when no TV widget is available', () => 
 it('initializes spatial navigation in the browser', () => {
     vi.stubGlobal('window', {});
     ensureTvSpatialNavInit();
-    expect(spatial.init).toHaveBeenCalled();
+    expect(spatial.init).toHaveBeenCalledWith({
+        debug: false,
+        visualDebug: false,
+        distanceCalculationMethod: 'center',
+        throttle: 100,
+    });
+    expect(spatial.setKeyMap).toHaveBeenCalledWith({
+        left: ['ArrowLeft', 37],
+        right: ['ArrowRight', 39],
+        up: ['ArrowUp', 38],
+        down: ['ArrowDown', 40],
+        enter: ['Enter', 13],
+    });
     vi.unstubAllGlobals();
 });
 

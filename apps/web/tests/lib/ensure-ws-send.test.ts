@@ -34,6 +34,10 @@ describe('ensureConnectedAndSend', () => {
         ensureConnectedAndSend(message);
 
         expect(state.connect).toHaveBeenCalledOnce();
+        expect(state.sendMessage).toHaveBeenCalledOnce();
         expect(state.sendMessage).toHaveBeenCalledWith(message);
+        const connectOrder = state.connect.mock.invocationCallOrder[0];
+        const sendOrder = state.sendMessage.mock.invocationCallOrder[0];
+        expect(connectOrder).toBeLessThan(sendOrder);
     });
 });

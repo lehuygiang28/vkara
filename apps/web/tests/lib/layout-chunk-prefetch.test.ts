@@ -33,15 +33,31 @@ describe('layout chunk prefetch', () => {
         layoutPrefetch = await import('@/lib/layout-chunk-prefetch');
     });
 
-    it('loads each layout chunk from its dedicated prefetch helper', async () => {
+    it('loads only the player column chunk from prefetchPlayerColumn', async () => {
         layoutPrefetch.prefetchPlayerColumn();
-        layoutPrefetch.prefetchRemoteShell();
-        layoutPrefetch.prefetchPlayerControlsTabs();
         await vi.dynamicImportSettled();
 
         expect(chunkLoads.player).toHaveBeenCalledTimes(1);
+        expect(chunkLoads.remote).not.toHaveBeenCalled();
+        expect(chunkLoads.tabs).not.toHaveBeenCalled();
+    });
+
+    it('loads only the remote shell chunk from prefetchRemoteShell', async () => {
+        layoutPrefetch.prefetchRemoteShell();
+        await vi.dynamicImportSettled();
+
         expect(chunkLoads.remote).toHaveBeenCalledTimes(1);
+        expect(chunkLoads.player).not.toHaveBeenCalled();
+        expect(chunkLoads.tabs).not.toHaveBeenCalled();
+    });
+
+    it('loads only the controls tabs chunk from prefetchPlayerControlsTabs', async () => {
+        layoutPrefetch.prefetchPlayerControlsTabs();
+        await vi.dynamicImportSettled();
+
         expect(chunkLoads.tabs).toHaveBeenCalledTimes(1);
+        expect(chunkLoads.player).not.toHaveBeenCalled();
+        expect(chunkLoads.remote).not.toHaveBeenCalled();
     });
 
     it('loads only the remote shell chunk in remote layout mode', async () => {
