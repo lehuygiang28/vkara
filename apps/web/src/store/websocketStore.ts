@@ -16,56 +16,6 @@ import {
 } from '@/lib/room-resume';
 import { getDeviceLabel } from '@/lib/device-label';
 import { useRoomRejoinSecretStore } from '@/store/roomRejoinSecretStore';
-import { useYouTubeStore } from '@/store/youtubeStore';
-
-function attachE2eBridge(): void {
-    if (typeof window === 'undefined' || process.env.NODE_ENV === 'production') {
-        return;
-    }
-    const win = window as Window & {
-        __vkaraE2e?: {
-            ws: {
-                connectionStatus: ConnectionStatus;
-                connectionEpoch: number;
-                roomSessionEpoch: number;
-                connect: () => void;
-                disconnect: () => void;
-                forceReconnect: () => void;
-            };
-            yt: {
-                room: ReturnType<typeof useYouTubeStore.getState>['room'];
-                participantId: string | null;
-                setRoom: ReturnType<typeof useYouTubeStore.getState>['setRoom'];
-            };
-        };
-    };
-    if (win.__vkaraE2e) return;
-    win.__vkaraE2e = {
-        ws: {
-            get connectionStatus() {
-                return useWebSocketStore.getState().connectionStatus;
-            },
-            get connectionEpoch() {
-                return useWebSocketStore.getState().connectionEpoch;
-            },
-            get roomSessionEpoch() {
-                return useWebSocketStore.getState().roomSessionEpoch;
-            },
-            connect: () => useWebSocketStore.getState().connect(),
-            disconnect: () => useWebSocketStore.getState().disconnect(),
-            forceReconnect: () => useWebSocketStore.getState().forceReconnect(),
-        },
-        yt: {
-            get room() {
-                return useYouTubeStore.getState().room;
-            },
-            get participantId() {
-                return useYouTubeStore.getState().participantId;
-            },
-            setRoom: (room) => useYouTubeStore.getState().setRoom(room),
-        },
-    };
-}
 
 class WebSocketManager {
     private static instance: WebSocketManager | null = null;
@@ -715,7 +665,6 @@ export const initializeWebSocket = (config: WebSocketConfig) => {
         clearRoomScopedMessages: wsManager.clearRoomScopedMessages,
     });
 
-    attachE2eBridge();
     wsManager.connect();
 
     return () => {

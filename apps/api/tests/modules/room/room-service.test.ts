@@ -563,6 +563,42 @@ it('maps admission budget failures and leaves room state and credentials unchang
     expect(room()).toEqual(before);
 });
 
+it('preserves TV host identity on reJoinRoom when the client sends isTvClient', async () => {
+    const { host, id, room } = await setup(true);
+    const resume = resumeFor(host.ws);
+    sockets.delete(host.ws.id);
+    const replacement = client('replacement');
+    await replacement.act({ type: 'reJoinRoom', roomId: id, resume, isTvClient: true });
+    expect(room().participants[resume.participantId]).toMatchObject({
+        isTvConnection: true,
+        role: 'host',
+    });
+    sockets.delete(replacement.ws.id);
+    const again = client('again');
+    await again.act({ type: 'reJoinRoom', roomId: id, resume, isTvClient: false });
+    expect(room().participants[resume.participantId]).toMatchObject({
+        isTvConnection: true,
+        role: 'host',
+    });
+});
+
+it('keeps the room owner as host when resuming after the offline grace deadline', async () => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(1_000_000);
+    try {
+        const { host, id, room } = await setup();
+        const resume = resumeFor(host.ws);
+        sockets.delete(host.ws.id);
+        clock.mockReturnValue(Date.now() + STALE_PARTICIPANT_TTL_MS + 1);
+        const replacement = client('replacement');
+        await replacement.act({ type: 'reJoinRoom', roomId: id, resume });
+        expect(room().hostDeviceId).toBe(resume.participantId);
+        expect(room().participants[resume.participantId]?.role).toBe('host');
+        expect(replacement.ws.subscribe).toHaveBeenCalled();
+    } finally {
+        clock.mockRestore();
+    }
+});
+
 it.each(['recorded disconnect', 'unrecorded disconnect'] as const)(
     'expires offline member credentials at the grace deadline after a %s',
     async (disconnect) => {

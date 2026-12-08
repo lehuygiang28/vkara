@@ -69,7 +69,7 @@
         "@eslint/eslintrc": "^3",
         "@next/bundle-analyzer": "15.5.18",
         "@next/eslint-plugin-next": "15.5.18",
-        "@playwright/test": "1.60.0",
+        "@playwright/test": "^1.60.0",
         "@types/node": "^20",
         "@types/react": "^19",
         "@types/react-dom": "^19",

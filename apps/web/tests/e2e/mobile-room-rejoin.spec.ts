@@ -1,267 +1,185 @@
 import { expect, test, type Page } from '@playwright/test';
-import { randomUUID } from 'node:crypto';
-const API_PORT = Number(process.env.VKARA_E2E_API_PORT ?? 8100);
-const API_WS = `ws://127.0.0.1:${API_PORT}/ws`;
 
-type ResumeProof = {
+const STALE_PARTICIPANT_TTL_MS = 5 * 60 * 1000;
+const LOBBY_SUBTITLE = 'Enter the 4-digit code from the TV or scan the QR code.';
+
+type StoredResume = {
     roomId: string;
     participantId: string;
     token: string;
     owner: boolean;
 };
 
-type RoomJoined = {
-    type: 'roomJoined';
-    room: { id: string; hostDeviceId: string; participants: Record<string, { role: string }> };
-    yourParticipantId?: string;
-    resumeToken?: string;
-    requestId?: string;
-};
-
-async function wsRequest<T extends { type: string }>(
-    body: Record<string, unknown>,
-    expectedType: T['type'],
-): Promise<T> {
-    const ws = new WebSocket(API_WS);
-    const messages: Array<Record<string, unknown>> = [];
-    ws.addEventListener('message', (event) => {
-        messages.push(JSON.parse(String(event.data)) as Record<string, unknown>);
+async function seedBothLayout(page: Page): Promise<void> {
+    await page.addInitScript(() => {
+        window.localStorage.setItem(
+            'youtube-storage',
+            JSON.stringify({
+                state: {
+                    layoutMode: 'both',
+                    layoutModeSource: 'user',
+                    currentTab: 'search',
+                },
+                version: 2,
+            }),
+        );
     });
-    await new Promise<void>((resolve, reject) => {
-        ws.addEventListener('open', () => resolve(), { once: true });
-        ws.addEventListener('error', reject, { once: true });
-    });
-    const frame = {
-        ...body,
-        id: randomUUID(),
-        timestamp: Date.now(),
-        requiresAck: true,
-    };
-    ws.send(JSON.stringify(frame));
-    const deadline = Date.now() + 20_000;
-    while (Date.now() < deadline) {
-        const hit = messages.find((message) => message.type === expectedType);
-        if (hit) {
-            ws.close();
-            return hit as T;
-        }
-        await new Promise((resolve) => setTimeout(resolve, 25));
-    }
-    ws.close();
-    throw new Error(`Timed out waiting for ${expectedType}; got ${messages.map((m) => m.type).join(',')}`);
 }
 
-async function createRemoteHostSession(): Promise<ResumeProof> {
-    const joined = await wsRequest<RoomJoined>(
-        { type: 'createRoom', isTvClient: false, displayName: 'E2E Host' },
-        'roomJoined',
-    );
-    const roomId = joined.room.id;
-    const participantId = joined.yourParticipantId ?? joined.room.hostDeviceId;
-    const token = joined.resumeToken;
-    if (!token) {
-        throw new Error('Expected resume token on roomJoined');
-    }
-    return { roomId, participantId, token, owner: joined.room.hostDeviceId === participantId };
-}
-
-async function installResume(page: Page, proof: ResumeProof): Promise<void> {
-    await page.evaluate(
-        ({
-            proof: entry,
-            prefix,
-        }: {
-            proof: ResumeProof;
-            prefix: string;
-        }) => {
-            window.localStorage.setItem(
-                `${prefix}${entry.roomId}`,
-                JSON.stringify({
-                    participantId: entry.participantId,
-                    token: entry.token,
-                    owner: entry.owner,
-                }),
-            );
-        },
-        { proof, prefix: 'vkara-room-resume:' },
-    );
-}
-
-async function readResumeFromPage(page: Page, roomId: string): Promise<ResumeProof | null> {
-    return page.evaluate((id: string) => {
-        const raw = window.localStorage.getItem(`vkara-room-resume:${id}`);
-        if (!raw) return null;
-        try {
-            const entry = JSON.parse(raw) as Omit<ResumeProof, 'roomId'>;
-            if (entry.participantId && entry.token) {
-                return { ...entry, roomId: id };
+async function readStoredResume(page: Page): Promise<StoredResume | null> {
+    return page.evaluate(() => {
+        for (let index = 0; index < window.localStorage.length; index += 1) {
+            const key = window.localStorage.key(index);
+            if (!key?.startsWith('vkara-room-resume:')) continue;
+            const roomId = key.slice('vkara-room-resume:'.length);
+            const raw = window.localStorage.getItem(key);
+            if (!raw) continue;
+            try {
+                const entry = JSON.parse(raw) as {
+                    participantId?: string;
+                    token?: string;
+                    owner?: boolean;
+                };
+                if (entry.participantId && entry.token && typeof entry.owner === 'boolean') {
+                    return {
+                        roomId,
+                        participantId: entry.participantId,
+                        token: entry.token,
+                        owner: entry.owner,
+                    };
+                }
+            } catch {
+                return null;
             }
-        } catch {
-            return null;
         }
         return null;
-    }, roomId);
-}
-
-async function waitForSession(page: Page): Promise<void> {
-    await page.waitForFunction(() => {
-        const bridge = (
-            window as unknown as {
-                __vkaraE2e?: { ws: { connectionStatus: string; roomSessionEpoch: number; connectionEpoch: number }; yt: { room: { id: string } | null; participantId: string | null } };
-            }
-        ).__vkaraE2e;
-        if (!bridge) return false;
-        const { ws, yt } = bridge;
-        if (ws.connectionStatus !== 'OPEN') return false;
-        if (!yt.room?.id) return false;
-        return ws.roomSessionEpoch === ws.connectionEpoch;
     });
 }
 
-async function joinLobbyVisible(page: Page): Promise<boolean> {
-    return page.getByText('Enter the 4-digit code from the TV or scan the QR code.').isVisible();
+async function waitForJoinLobby(page: Page): Promise<void> {
+    await page.goto('/en');
+    await expect(page.getByText(LOBBY_SUBTITLE)).toBeVisible({ timeout: 60_000 });
+    await expect(page.getByRole('button', { name: 'Create Room' })).toBeEnabled({
+        timeout: 60_000,
+    });
 }
 
-async function joinWithRoomCode(page: Page, roomId: string): Promise<void> {
+async function joinAsHostViaUi(page: Page): Promise<StoredResume> {
+    await waitForJoinLobby(page);
+    await page.getByRole('button', { name: 'Create Room' }).click();
+    await expect(page.getByText(LOBBY_SUBTITLE)).toBeHidden({ timeout: 60_000 });
+    await expect(page.getByRole('navigation', { name: 'Main navigation' })).toBeVisible();
+    const resume = await readStoredResume(page);
+    expect(resume).toBeTruthy();
+    return resume!;
+}
+
+async function openSettings(page: Page): Promise<void> {
+    await page.getByRole('button', { name: 'More' }).click();
+    await page.getByRole('menuitem', { name: 'Settings' }).click();
+}
+
+async function assertHostSession(page: Page): Promise<StoredResume> {
+    const resume = await readStoredResume(page);
+    expect(resume).toBeTruthy();
+    expect(resume!.owner).toBe(true);
+    await openSettings(page);
+    await expect(page.getByRole('button', { name: 'Close Room' })).toBeVisible();
+    await expect(page.getByRole('switch', { name: 'Lock room' })).toBeVisible();
+    await expect(page.getByText('Host', { exact: true })).toBeVisible();
+    await expect(page.getByText(LOBBY_SUBTITLE)).toBeHidden();
+    return resume!;
+}
+
+async function leaveRoomFromSettings(page: Page): Promise<void> {
+    await openSettings(page);
+    await page.getByRole('button', { name: 'Leave Room' }).click();
+    await page.getByRole('button', { name: 'Leave Room' }).last().click();
+    await expect(page.getByText(LOBBY_SUBTITLE)).toBeVisible({ timeout: 30_000 });
+}
+
+async function enterRoomCode(page: Page, roomId: string): Promise<void> {
     await page.getByLabel('Room code').click();
     await page.keyboard.type(roomId);
-    await page.getByRole('button', { name: 'Join Room' }).click();
-}
-
-async function sessionSnapshot(page: Page): Promise<{
-    participantId: string | null;
-    isHost: boolean;
-    lobby: boolean;
-}> {
-    return page.evaluate(() => {
-        const bridge = (
-            window as unknown as {
-                __vkaraE2e?: {
-                    yt: {
-                        room: { id: string; hostDeviceId: string; participants: Record<string, { role: string }> } | null;
-                        participantId: string | null;
-                    };
-                };
-            }
-        ).__vkaraE2e;
-        const room = bridge?.yt.room;
-        const participantId = bridge?.yt.participantId ?? room?.hostDeviceId ?? null;
-        const role = participantId ? room?.participants?.[participantId]?.role : undefined;
-        const lobby = !room?.id;
-        return {
-            participantId,
-            isHost: role === 'host' || room?.hostDeviceId === participantId,
-            lobby,
-        };
-    });
-}
-
-async function primeInRoom(page: Page, proof: ResumeProof): Promise<void> {
-    await page.goto('/en');
-    await installResume(page, proof);
-    await page.reload();
-    await waitForSession(page);
+    await page.getByRole('button', { name: 'Join room' }).click();
 }
 
 test.describe('mobile room resume', () => {
-    let proof: ResumeProof;
-
-    test.beforeAll(async () => {
-        proof = await createRemoteHostSession();
+    test.beforeEach(async ({ page }) => {
+        await seedBothLayout(page);
     });
 
     test('reload restores the same host participant', async ({ page }) => {
-        await primeInRoom(page, proof);
-        const before = await sessionSnapshot(page);
-        expect(before.participantId).toBe(proof.participantId);
-        expect(before.isHost).toBe(true);
-        expect(await joinLobbyVisible(page)).toBe(false);
-
+        const before = await joinAsHostViaUi(page);
+        await assertHostSession(page);
         await page.reload();
-        await waitForSession(page);
-        const after = await sessionSnapshot(page);
-        expect(after.participantId).toBe(proof.participantId);
-        expect(after.isHost).toBe(true);
-        expect(await joinLobbyVisible(page)).toBe(false);
+        await expect(page.getByText(LOBBY_SUBTITLE)).toBeHidden({ timeout: 60_000 });
+        const after = await assertHostSession(page);
+        expect(after.participantId).toBe(before.participantId);
     });
 
-    test('tab discard keeps the resume token and auto-rejoins', async ({ context }) => {
+    test('tab discard keeps storage and auto-rejoins on a new page', async ({ context }) => {
         const first = await context.newPage();
-        await primeInRoom(first, proof);
-        const stored = await readResumeFromPage(first, proof.roomId);
-        expect(stored?.participantId).toBe(proof.participantId);
+        await seedBothLayout(first);
+        const before = await joinAsHostViaUi(first);
+        await assertHostSession(first);
         await first.close();
 
         const second = await context.newPage();
-        await installResume(second, proof);
+        await seedBothLayout(second);
         await second.goto('/en');
-        await waitForSession(second);
-        const after = await sessionSnapshot(second);
-        expect(after.participantId).toBe(proof.participantId);
-        expect(after.isHost).toBe(true);
-        expect(await joinLobbyVisible(second)).toBe(false);
+        await expect(second.getByText(LOBBY_SUBTITLE)).toBeHidden({ timeout: 60_000 });
+        const after = await assertHostSession(second);
+        expect(after.participantId).toBe(before.participantId);
         await second.close();
     });
 
     test('pagehide and persisted pageshow keeps the same host', async ({ page }) => {
-        await primeInRoom(page, proof);
+        const before = await joinAsHostViaUi(page);
         await page.evaluate(() => {
+            Object.defineProperty(document, 'visibilityState', {
+                configurable: true,
+                get: () => 'hidden',
+            });
+            document.dispatchEvent(new Event('visibilitychange'));
             window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
         });
         await page.evaluate(() => {
+            Object.defineProperty(document, 'visibilityState', {
+                configurable: true,
+                get: () => 'visible',
+            });
             window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+            document.dispatchEvent(new Event('visibilitychange'));
         });
-        await waitForSession(page);
-        const after = await sessionSnapshot(page);
-        expect(after.participantId).toBe(proof.participantId);
-        expect(after.isHost).toBe(true);
-        expect(await joinLobbyVisible(page)).toBe(false);
+        const after = await assertHostSession(page);
+        expect(after.participantId).toBe(before.participantId);
     });
 
     test('manual room-code entry resumes instead of minting a new participant', async ({
         page,
     }) => {
-        await page.goto('/en');
-        await installResume(page, proof);
-        await page.reload();
-        await page.waitForTimeout(500);
-        const lobbyBefore = await joinLobbyVisible(page);
-        if (!lobbyBefore) {
-            await page.evaluate(() => {
-                (
-                    window as unknown as { __vkaraE2e?: { yt: { setRoom: (room: null) => void } } }
-                ).__vkaraE2e?.yt.setRoom(null);
-            });
-        }
-        expect(await joinLobbyVisible(page)).toBe(true);
-        await joinWithRoomCode(page, proof.roomId);
-        await waitForSession(page);
-        const after = await sessionSnapshot(page);
-        expect(after.participantId).toBe(proof.participantId);
-        expect(after.isHost).toBe(true);
-        expect(await joinLobbyVisible(page)).toBe(false);
+        const before = await joinAsHostViaUi(page);
+        await leaveRoomFromSettings(page);
+        const stored = await readStoredResume(page);
+        expect(stored?.participantId).toBe(before.participantId);
+        await enterRoomCode(page, before.roomId);
+        await expect(page.getByText(LOBBY_SUBTITLE)).toBeHidden({ timeout: 60_000 });
+        const after = await assertHostSession(page);
+        expect(after.participantId).toBe(before.participantId);
     });
 
-    test('survives a websocket drop longer than the heartbeat grace period', async ({ page }) => {
-        test.setTimeout(180_000);
-        await primeInRoom(page, proof);
-        await page.evaluate(() => {
-            (
-                window as unknown as { __vkaraE2e?: { ws: { disconnect: () => void } } }
-            ).__vkaraE2e?.ws.disconnect();
-        });
-        await page.waitForTimeout(20_000);
-        await page.evaluate(() => {
-            (
-                window as unknown as {
-                    __vkaraE2e?: { ws: { connect: () => void; forceReconnect: () => void } };
-                }
-            ).__vkaraE2e?.ws.forceReconnect();
-        });
-        await waitForSession(page);
-        const after = await sessionSnapshot(page);
-        expect(after.participantId).toBe(proof.participantId);
-        expect(after.isHost).toBe(true);
-        expect(await joinLobbyVisible(page)).toBe(false);
+    test('survives an offline period longer than the server grace window', async ({ context }) => {
+        test.setTimeout(STALE_PARTICIPANT_TTL_MS + 120_000);
+        const page = await context.newPage();
+        await seedBothLayout(page);
+        const before = await joinAsHostViaUi(page);
+        await context.setOffline(true);
+        await page.waitForTimeout(STALE_PARTICIPANT_TTL_MS + 10_000);
+        await context.setOffline(false);
+        await expect(page.getByText(LOBBY_SUBTITLE)).toBeHidden({ timeout: 90_000 });
+        const after = await assertHostSession(page);
+        expect(after.participantId).toBe(before.participantId);
+        await page.close();
     });
 });
