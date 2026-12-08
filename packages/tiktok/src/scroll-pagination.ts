@@ -66,7 +66,7 @@ export function waitForSearchScrollResponse(
             }
 
             const cursor = Number(new URL(url).searchParams.get('cursor') ?? '0');
-            if (cursor < minCursor) {
+            if (!Number.isFinite(cursor) || cursor < minCursor) {
                 return;
             }
 

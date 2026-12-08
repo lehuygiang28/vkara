@@ -137,8 +137,8 @@ function waitForNonemptySearchResponse(
 
 async function ensureSearchPage(page: Page, keyword: string): Promise<void> {
     const searchUrl = `https://www.tiktok.com/search?q=${encodeURIComponent(keyword)}`;
-    const currentUrl = page.url();
-    if (currentUrl.includes('/search') && currentUrl.includes(encodeURIComponent(keyword))) {
+    const currentUrl = new URL(page.url());
+    if (currentUrl.pathname === '/search' && currentUrl.searchParams.get('q') === keyword) {
         return;
     }
 
