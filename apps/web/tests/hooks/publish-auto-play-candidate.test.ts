@@ -1,22 +1,8 @@
+// @vitest-environment happy-dom
+import { normalizePersistedRoom, type PersistedRoom } from '@vkara/room';
+import { act, createElement } from 'react';
+import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-
-vi.hoisted(() => {
-    const map = new Map<string, string>();
-    vi.stubGlobal('localStorage', {
-        get length() {
-            return map.size;
-        },
-        clear: () => map.clear(),
-        getItem: (key: string) => map.get(key) ?? null,
-        key: (index: number) => [...map.keys()][index] ?? null,
-        removeItem: (key: string) => {
-            map.delete(key);
-        },
-        setItem: (key: string, value: string) => {
-            map.set(key, value);
-        },
-    });
-});
 
 const { send, getRelatedVideos, checkEmbeddableStatus } = vi.hoisted(() => ({
     send: vi.fn(),
@@ -33,7 +19,11 @@ vi.mock('@/services/youtube-api', () => ({
     checkEmbeddableStatus,
 }));
 
-import { publishRelatedCandidate } from '@/hooks/use-publish-auto-play-candidate';
+import {
+    publishRelatedCandidate,
+    usePublishAutoPlayCandidate,
+} from '@/hooks/use-publish-auto-play-candidate';
+import { useYouTubeStore } from '@/store/youtubeStore';
 
 const related = {
     id: 'related',
@@ -164,5 +154,63 @@ describe('publishRelatedCandidate', () => {
 
         expect(send).not.toHaveBeenCalled();
         expect(checkEmbeddableStatus).toHaveBeenCalledTimes(1);
+    });
+
+    it('waits for an eligible room and cancels the old lookup when the track changes', async () => {
+        vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+        const root = createRoot(document.createElement('div'));
+        const first = { ...related, id: 'first' };
+        const second = { ...related, id: 'second' };
+        const setRoom = (patch: Partial<PersistedRoom>) => {
+            const room = normalizePersistedRoom({
+                id: '1234',
+                playingNow: first,
+                autoPlayNext: true,
+                ...patch,
+            });
+            act(() => useYouTubeStore.getState().setRoom(room));
+        };
+        function Probe() {
+            usePublishAutoPlayCandidate();
+            return null;
+        }
+
+        try {
+            act(() => root.render(createElement(Probe)));
+            setRoom({ autoPlayNext: false });
+            setRoom({ videoQueue: [second] });
+            setRoom({ playingNow: null });
+            setRoom({ playingNow: { ...first, source: 'tiktok' } });
+            setRoom({ playingNow: { ...first, isLive: true } });
+            setRoom({ autoPlayCandidate: { forVideoId: first.id, video: related } });
+            expect(getRelatedVideos).not.toHaveBeenCalled();
+
+            const delayed = Promise.withResolvers<{ items: (typeof related)[] }>();
+            getRelatedVideos
+                .mockReturnValueOnce(delayed.promise)
+                .mockResolvedValueOnce({ items: [related] });
+            checkEmbeddableStatus.mockResolvedValueOnce([{ videoId: related.id, canEmbed: true }]);
+            setRoom({});
+            expect(getRelatedVideos).toHaveBeenCalledExactlyOnceWith(
+                first.id,
+                null,
+                expect.any(AbortSignal),
+            );
+            const oldSignal = getRelatedVideos.mock.calls[0]?.[2];
+            setRoom({ playingNow: second });
+            expect(oldSignal.aborted).toBe(true);
+            await act(async () => delayed.resolve({ items: [related] }));
+            expect(checkEmbeddableStatus).toHaveBeenCalledOnce();
+            expect(send).toHaveBeenCalledExactlyOnceWith({
+                type: 'setAutoPlayCandidate',
+                forVideoId: second.id,
+                video: related,
+            });
+        } finally {
+            act(() => root.unmount());
+            useYouTubeStore.setState(useYouTubeStore.getInitialState());
+            localStorage.clear();
+            vi.unstubAllGlobals();
+        }
     });
 });

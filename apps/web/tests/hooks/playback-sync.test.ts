@@ -6,7 +6,9 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { usePlaybackPositionSync } from '@/hooks/use-playback-position-sync';
+import { usePlaybackDisplayTime } from '@/hooks/use-playback-display-time';
 import { usePlayerAction, type PlayerAction } from '@/hooks/use-player-action';
+import { useTikTokPhotoIndexSync } from '@/hooks/use-tiktok-photo-index-sync';
 import { cancelPendingQueueAdd } from '@/lib/queue-action-feedback';
 import {
     handleTikTokPlayerMessage,
@@ -93,6 +95,34 @@ beforeEach(() => {
     });
     useYouTubeStore.setState({ layoutMode: 'player', layoutModeSource: 'user' });
     root = createRoot(document.createElement('div'));
+});
+
+it('shows zero before joining and catches up when hidden playback controls become visible', () => {
+    const node = document.createElement('div');
+    const displayRoot = createRoot(node);
+    function Clock({ hidden }: { hidden?: boolean }) {
+        const time = usePlaybackDisplayTime(hidden ? { enabled: false } : undefined);
+        return String(time);
+    }
+    try {
+        act(() => displayRoot.render(createElement(Clock)));
+        expect(node.textContent).toBe('0');
+        setRoom({ playingNow: null, currentTime: 0 });
+        expect(node.textContent).toBe('0');
+        act(() => displayRoot.render(createElement(Clock, { hidden: true })));
+        setRoom({ isPlaying: true, currentTime: 25 });
+        act(() => vi.advanceTimersByTime(3_000));
+        expect(node.textContent).toBe('25');
+        act(() => displayRoot.render(createElement(Clock)));
+        expect(node.textContent).toBe('28');
+        act(() => vi.advanceTimersByTime(1_000));
+        expect(node.textContent).toBe('29');
+        setRoom({ isPlaying: false, currentTime: 30 });
+        act(() => vi.advanceTimersByTime(3_000));
+        expect(node.textContent).toBe('30');
+    } finally {
+        act(() => displayRoot.unmount());
+    }
 });
 
 afterEach(() => {
@@ -319,4 +349,38 @@ it('rejects photo navigation without an active item or beyond a known album boun
     expect(send.mock.calls.flat()).toEqual([
         { type: 'tiktokNavigatePhoto', index: 1, videoId: photo.id },
     ]);
+});
+
+it('reports observed photo indices only from the current host room session', () => {
+    function Probe() {
+        useTikTokPhotoIndexSync();
+        return null;
+    }
+    const photo = { ...clip, type: 'photo' } satisfies YouTubeVideo;
+    const image = (value: number) =>
+        handleTikTokPlayerMessage({ type: 'onImageChange', value, 'x-tiktok-player': true });
+
+    setRoom({ playingNow: photo });
+    useYouTubeStore.setState({ layoutModeSource: 'auto' });
+    act(() => root.render(createElement(Probe)));
+    image(1);
+    expect(send).not.toHaveBeenCalled();
+
+    act(() => {
+        useWebSocketStore.setState({ roomSessionEpoch: 1 });
+        useYouTubeStore.setState({ layoutModeSource: 'url' });
+    });
+    image(2);
+    expect(send).not.toHaveBeenCalled();
+
+    act(() => useWebSocketStore.setState({ roomSessionEpoch: 2 }));
+    image(3);
+    image(1);
+    expect(send.mock.calls.flat()).toEqual([
+        { type: 'syncTikTokPhotoIndex', index: 3, maxIndex: 3, videoId: photo.id },
+        { type: 'syncTikTokPhotoIndex', index: 1, maxIndex: 3, videoId: photo.id },
+    ]);
+    setRoom({ playingNow: clip });
+    image(4);
+    expect(send).toHaveBeenCalledTimes(2);
 });

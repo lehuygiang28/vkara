@@ -1,8 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
+    applyRoomPlaybackToTikTok,
+    applySeekToTikTok,
+    applyTikTokVolume,
     buildTikTokPlayerSrc,
     captureTikTokPausePosition,
+    getTikTokCurrentTime,
+    getTikTokDuration,
     getTikTokPhotoImageIndex,
     getTikTokPhotoMaxImageIndex,
     getTikTokSeekBaseSeconds,
@@ -23,6 +28,61 @@ describe('buildTikTokPlayerSrc', () => {
         expect(off).toContain('closed_caption=0');
         expect(on).toContain('closed_caption=1');
     });
+});
+
+it('flushes the latest seek and keeps playback muted when a delayed iframe becomes ready', () => {
+    const postMessage = vi.fn();
+    registerTikTokIframe({ contentWindow: { postMessage } } as unknown as HTMLIFrameElement);
+    try {
+        applySeekToTikTok(14);
+        applySeekToTikTok(22.34);
+        applyTikTokVolume(0);
+        applyRoomPlaybackToTikTok(true);
+        handleTikTokPlayerMessage({ type: 'onPlayerReady', 'x-tiktok-player': false });
+        expect(postMessage).not.toHaveBeenCalled();
+
+        handleTikTokPlayerMessage({ type: 'onPlayerReady', 'x-tiktok-player': true });
+        expect(postMessage.mock.calls.map(([message]) => [message.type, message.value])).toEqual([
+            ['mute', undefined],
+            ['seekTo', 22.3],
+            ['play', undefined],
+        ]);
+        expect(getTikTokCurrentTime()).toBe(22.3);
+        handleTikTokPlayerMessage({ type: 'onMute', value: true, 'x-tiktok-player': true });
+        expect(postMessage).toHaveBeenCalledTimes(3);
+    } finally {
+        applyTikTokVolume(100);
+        resetTikTokPlaybackStateForTests();
+    }
+});
+
+it('ignores invalid slide indices, accepts a corrected duration, and ends without a duration', () => {
+    const onEnd = vi.fn();
+    setTikTokPlaybackEndHandler(onEnd);
+    try {
+        handleTikTokPlayerMessage({ type: 'onImageChange', value: -1, 'x-tiktok-player': true });
+        expect(getTikTokPhotoImageIndex()).toBe(0);
+        handleTikTokPlayerMessage({
+            type: 'onCurrentTime',
+            value: { currentTime: 12 },
+            'x-tiktok-player': true,
+        });
+        handleTikTokPlayerMessage({ type: 'onStateChange', value: 0, 'x-tiktok-player': true });
+        expect(onEnd).toHaveBeenCalledOnce();
+        expect(getTikTokCurrentTime()).toBe(12);
+
+        for (const duration of [30, 25, 0]) {
+            handleTikTokPlayerMessage({
+                type: 'onCurrentTime',
+                value: { duration },
+                'x-tiktok-player': true,
+            });
+        }
+        expect(getTikTokDuration()).toBe(25);
+        expect(onEnd).toHaveBeenCalledOnce();
+    } finally {
+        resetTikTokPlaybackStateForTests();
+    }
 });
 
 describe('captureTikTokPausePosition', () => {

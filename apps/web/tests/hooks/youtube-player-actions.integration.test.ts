@@ -243,7 +243,6 @@ it('applies seeks immediately but does not broadcast a superseded seek after rec
     expect(send.mock.calls).toEqual([[{ type: 'seek', time: 60 }]]);
 });
 
-
 it.each([
     { label: 'left the room', replacement: null },
     { label: 'joined a different room', replacement: { ...room, id: 'other' } },
@@ -266,6 +265,13 @@ it.each([
 
     expect(send).not.toHaveBeenCalled();
     expect(useYouTubeStore.getState().room).toEqual(replacement);
+});
+
+it('uses room time for relative seeks before the TikTok embed is ready', async () => {
+    act(() => useYouTubeStore.setState({ room: { ...room, playingNow: slides } }));
+    await act(() => actions.handleSeekRelative(5));
+    expect(useYouTubeStore.getState().room?.currentTime).toBe(17);
+    expect(send).toHaveBeenCalledExactlyOnceWith({ type: 'seek', time: 17 });
 });
 
 it('replays the current selection but sends playNow for a different song', async () => {

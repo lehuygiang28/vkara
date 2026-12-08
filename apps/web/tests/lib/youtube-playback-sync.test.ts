@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
     applyPreferredPlaybackQuality,
     applyRoomPlaybackToPlayer,
+    applySeekToPlayer,
     isYoutubePlayerUsable,
     loadTrackOnPlayer,
     clearPlaybackBroadcastSuppression,
@@ -27,6 +28,22 @@ function mockPlayer(state: number): YT.Player {
 }
 
 describe('loadTrackOnPlayer', () => {
+    it('does not seek or load a detached player, even if its methods have not been cleared', () => {
+        const player = {
+            getIframe: () => null,
+            seekTo: vi.fn(),
+            loadVideoById: vi.fn(),
+            cueVideoById: vi.fn(),
+        } as unknown as YT.Player;
+
+        applySeekToPlayer(player, 20);
+        loadTrackOnPlayer(player, 'next-track', true);
+        expect(isPlayerActuallyPlaying(player)).toBe(false);
+        expect(player.seekTo).not.toHaveBeenCalled();
+        expect(player.loadVideoById).not.toHaveBeenCalled();
+        expect(player.cueVideoById).not.toHaveBeenCalled();
+    });
+
     it('loads and plays when room intends play', () => {
         const player = {
             loadVideoById: vi.fn(),
@@ -155,6 +172,15 @@ describe('shouldApplyRemoteCurrentTime', () => {
     it('resyncs remote UI when TV keeps playing from the seek origin', () => {
         markUserSeekTarget(120, 110);
         expect(shouldApplyRemoteCurrentTime(112, 120)).toBe(true);
+    });
+
+    it('accepts a correction below the displayed time without acknowledging the seek target', () => {
+        markUserSeekTarget(120, 110);
+        expect(shouldApplyRemoteCurrentTime(125, 130)).toBe(true);
+        expect(hasPendingUserSeek()).toBe(true);
+        expect(shouldApplyRemoteCurrentTime(145, 125)).toBe(false);
+        expect(shouldApplyRemoteCurrentTime(121, 125)).toBe(true);
+        expect(hasPendingUserSeek()).toBe(false);
     });
 
     it('still blocks large forward jumps while broadcast suppression is active', () => {

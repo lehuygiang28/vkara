@@ -3,6 +3,7 @@ import type { YouTubeVideo } from '@vkara/youtube';
 import { afterEach, expect, it, vi } from 'vitest';
 
 import { resetPlaybackSyncForTests } from '@/lib/youtube-playback-sync';
+import { beginVolumeGesture, endVolumeGesture, resetVolumeRemoteSyncForTests } from '@/lib/remote-gesture-sync';
 import { useRoomRejoinSecretStore } from '@/store/roomRejoinSecretStore';
 import { useRoomSettingsStore } from '@/store/roomSettingsStore';
 import { useYouTubeStore } from '@/store/youtubeStore';
@@ -24,6 +25,49 @@ afterEach(() => {
     useRoomSettingsStore.getState().resetState();
     useRoomRejoinSecretStore.getState().resetForTests();
     resetPlaybackSyncForTests();
+    resetVolumeRemoteSyncForTests();
+});
+
+it('retains a TV snapshot for duplicate time ticks but seeks a drifted iframe', () => {
+    const active = { ...room, playingNow: song, currentTime: 32 };
+    state().setRoom(active);
+    const originalSnapshot = state().room;
+    receive({ type: 'currentTimeChanged', videoId: song.id, currentTime: 32.1 });
+    expect(state().room).toBe(originalSnapshot);
+
+    const player = { getPlayerState: () => 1, getCurrentTime: () => 5, seekTo: vi.fn() };
+    state().setPlayer(player as unknown as YT.Player);
+    receive({ type: 'currentTimeChanged', videoId: song.id, currentTime: 32.1 });
+    expect(player.seekTo).toHaveBeenCalledWith(32, true);
+    expect(state().room?.currentTime).toBe(32.1);
+});
+
+it('accepts idle and active snapshots in sequence and ignores a late snapshot after leaving', () => {
+    state().setRoom(room);
+    const playing = { ...room, playingNow: song, isPlaying: true };
+    receive({ type: 'roomUpdate', room: playing });
+    expect(state().room?.playingNow?.id).toBe(song.id);
+    receive({ type: 'roomUpdate', room });
+    expect(state().room?.playingNow).toBeNull();
+    receive({ type: 'leftRoom' });
+    receive({ type: 'roomUpdate', room: playing });
+    expect(state().room).toBeNull();
+});
+
+it('rejects an old volume echo during and after a drag, then applies the acknowledged value', () => {
+    const player = { setVolume: vi.fn() };
+    state().setPlayer(player as unknown as YT.Player);
+    state().setVolume(30);
+    beginVolumeGesture(30);
+    receive({ type: 'volumeChanged', volume: 45 });
+    endVolumeGesture(70);
+    receive({ type: 'volumeChanged', volume: 30 });
+    expect(state().volume).toBe(30);
+    expect(player.setVolume).not.toHaveBeenCalled();
+
+    receive({ type: 'volumeChanged', volume: 70 });
+    expect(state().volume).toBe(70);
+    expect(player.setVolume).toHaveBeenCalledExactlyOnceWith(70);
 });
 
 it('commits the join secret, clears the join form and restores room volume on the TV', () => {

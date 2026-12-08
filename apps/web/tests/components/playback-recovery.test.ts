@@ -319,6 +319,26 @@ it('ignores late iframe state and error events after the room is cleared', async
     expect(send).not.toHaveBeenCalled();
 });
 
+it('skips a blocked YouTube song once and re-arms the error handler for a replacement', async () => {
+    setRoom();
+    await render(playerColumn());
+    const { target } = connectIframe();
+    const error = (data: Parameters<NonNullable<YouTubeProps['onError']>>[0]['data']) =>
+        act(() => embed.onError?.({ target, data }));
+
+    error(153);
+    expect(send).not.toHaveBeenCalled();
+    error(101);
+    error(150);
+    expect(send).toHaveBeenCalledExactlyOnceWith({ type: 'skipUnplayableVideo', videoId: song.id });
+    setRoom({ playingNow: next });
+    error(100);
+    expect(send.mock.calls.flat()).toEqual([
+        { type: 'skipUnplayableVideo', videoId: song.id },
+        { type: 'skipUnplayableVideo', videoId: next.id },
+    ]);
+});
+
 it('advances a finished TikTok video to the pending autoplay candidate', async () => {
     const clip = { ...photo, type: 'video' };
     setRoom({

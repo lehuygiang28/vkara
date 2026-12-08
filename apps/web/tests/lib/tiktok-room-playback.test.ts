@@ -178,6 +178,17 @@ describe('resumeTikTokAfterBackgroundIfNeeded', () => {
         vi.unstubAllGlobals();
     });
 
+    it('does not bind browser events during server rendering', () => {
+        vi.stubGlobal('document', undefined);
+        const send = vi.fn();
+        const unsubscribe = subscribeTikTokVisibilityPlayback({
+            videoId: samplePlayingNow.id,
+            ensureConnectedAndSend: send,
+        });
+        unsubscribe();
+        expect(send).not.toHaveBeenCalled();
+    });
+
     it('resumes play when the tab is visible and background pause was remembered', () => {
         vi.useFakeTimers();
         vi.stubGlobal('document', { visibilityState: 'visible' });
