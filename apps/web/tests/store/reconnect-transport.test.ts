@@ -122,6 +122,25 @@ it('retries the same unacknowledged command three times and retires only the mat
     expect(ws().getPendingMessages()).toEqual([]);
 });
 
+it('resumes when re-entering the same room code after reconnecting', () => {
+    start();
+    const [first] = sockets;
+    first.open();
+    admit(first);
+    saveRoomResume(room.id, proof);
+    first.close();
+    vi.advanceTimersByTime(400);
+    const second = sockets[1];
+    second.open();
+    const resumed = send({ type: 'joinRoom', roomId: room.id });
+    expect(resumed).not.toBe('');
+    expect(second.sent.at(-1)).toMatchObject({
+        type: 'reJoinRoom',
+        roomId: room.id,
+        resume: { participantId: proof.participantId },
+    });
+});
+
 it('clears stale commands on reconnect and ignores malformed input without interrupting admission', () => {
     start();
     const [first] = sockets;

@@ -170,6 +170,15 @@ it.each([
     expect(socket.requests).toMatchObject([{ roomId: room.id, ...expected }]);
 });
 
+it('rejoins a cold remote client from stored resume proof without a room snapshot', async () => {
+    saveRoomResume(room.id, proof);
+    const socket = await mount();
+    socket.open();
+    expect(socket.requests).toMatchObject([
+        { type: 'reJoinRoom', roomId: room.id, resume: { token: proof.token } },
+    ]);
+});
+
 it('drops a cold remote room that has no resume proof', async () => {
     youtube().setRoom(room);
     const socket = await mount();

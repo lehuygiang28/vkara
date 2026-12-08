@@ -572,7 +572,7 @@ export function createRoomService({ wsConnections, sendToClient }: RoomServiceDe
                 const room = await joinRoomInternal(ws, roomId, {
                     deviceId: options.resume.participantId,
                     resumeToken: options.resume.token,
-                    isTvClient: false,
+                    isTvClient: options.isTvClient === true,
                     isRejoin: true,
                     requestId: options.requestId,
                 });

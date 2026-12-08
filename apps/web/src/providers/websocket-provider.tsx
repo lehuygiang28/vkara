@@ -386,6 +386,23 @@ export const WebSocketProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             roomSessionAlreadySynced: Boolean(roomId && roomSessionEpoch === connectionEpoch),
         });
 
+        if (
+            bootPlan.kind === 'idle' &&
+            !isTvLayout &&
+            connectionStatus === 'OPEN'
+        ) {
+            const storedResumeRoomId = findPersistedRoomIdFromResumeStorage();
+            if (storedResumeRoomId && readRoomResume(storedResumeRoomId)) {
+                pendingRejoinRoomIdRef.current = storedResumeRoomId;
+                ensureConnectedAndSend({
+                    type: 'reJoinRoom',
+                    roomId: storedResumeRoomId,
+                    isTvClient: false,
+                });
+                return;
+            }
+        }
+
         switch (bootPlan.kind) {
             case 'skip-session-synced':
                 return;
