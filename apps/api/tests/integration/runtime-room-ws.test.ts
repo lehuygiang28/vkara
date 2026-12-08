@@ -4,6 +4,7 @@ import { ErrorCode, type ServerMessage } from '@vkara/room';
 import type { ClientMessage } from '@vkara/validators/ws/client-message';
 
 import { loadRoom, requireRoom } from '@/utils/room-store';
+import { captureUnexpected } from '@/sentry';
 import { offlineRedis, song } from './runtime-fixtures';
 
 const origin = 'https://karaoke.example';
@@ -12,7 +13,21 @@ vi.mock('@/redis', async () => ({ redis: (await import('./runtime-fixtures')).of
 vi.mock('../../src/redis', async () => ({
     redis: (await import('./runtime-fixtures')).offlineRedis,
 }));
-vi.mock('bullmq', () => ({ Queue: EventEmitter, Worker: EventEmitter }));
+const youtubeJobs = vi.hoisted(() => ({
+    add: vi.fn().mockResolvedValue(undefined),
+    run: vi.fn<() => Promise<void>>(),
+}));
+vi.mock('bullmq', () => ({
+    Queue: class {
+        add = youtubeJobs.add;
+    },
+    Worker: class extends EventEmitter {
+        constructor(name: string, run: () => Promise<void>) {
+            super();
+            if (name === 'search-instance-cleanup') youtubeJobs.run.mockImplementation(run);
+        }
+    },
+}));
 vi.mock('ioredis', () => ({
     default: function Redis() {
         return { ...offlineRedis, on() {} };
@@ -21,8 +36,20 @@ vi.mock('ioredis', () => ({
 vi.mock('@/env', () => ({
     env: { NODE_ENV: 'test', PORT: 0, CORS_ORIGINS: 'https://karaoke.example' },
 }));
-vi.mock('@/queues/cleanup', () => ({ scheduleCleanupJobs: async () => {} }));
-vi.mock('@/queues/hourly-report', () => ({ scheduleHourlyReportJob: async () => {} }));
+const startupFailures = vi.hoisted(() => ({
+    cleanup: new Error('cleanup queue unavailable'),
+    report: new Error('report queue unavailable'),
+}));
+vi.mock('@/queues/cleanup', () => ({
+    scheduleCleanupJobs: vi.fn().mockRejectedValue(startupFailures.cleanup),
+}));
+vi.mock('@/queues/hourly-report', () => ({
+    scheduleHourlyReportJob: vi.fn().mockRejectedValue(startupFailures.report),
+}));
+vi.mock('@/sentry', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('@/sentry')>()),
+    captureUnexpected: vi.fn(),
+}));
 vi.mock('@vkara/tiktok/browser-pool', () => ({ closeSharedTikTokPool: async () => {} }));
 vi.mock('@/modules/youtube/resolve-embed-playability', () => ({
     checkEmbeddable: async (_redis: unknown, id: string) => id !== 'blocked0001',
@@ -36,6 +63,8 @@ vi.mock('@/modules/youtube/fetch-playlist-details-cached', () => ({
 }));
 
 import { resolvePlaylistDetails } from '@/modules/youtube/fetch-playlist-details-cached';
+import { searchInstances } from '@/modules/youtube/cache';
+import { Client, SearchResult } from 'youtubei';
 
 type Upgrade = {
     headers?: HeadersInit;
@@ -218,6 +247,101 @@ it('mounts HTTP and WebSocket routes and correlates public protocol errors and a
     ]);
     await client.disconnect();
     expect(runtime.wsConnections.size).toBe(0);
+});
+
+it('reports each failed background scheduler without preventing readiness', async () => {
+    await vi.waitFor(() => {
+        expect(captureUnexpected).toHaveBeenCalledWith(startupFailures.cleanup, {
+            tags: { area: 'queue', op: 'schedule', queue: 'room-cleanup' },
+        });
+        expect(captureUnexpected).toHaveBeenCalledWith(startupFailures.report, {
+            tags: { area: 'queue', op: 'schedule', queue: 'service-hourly-report' },
+        });
+    });
+    const response = await runtime.wsServer.handle(new Request('http://localhost/health'));
+    expect(await response.json()).toMatchObject({ status: 'ok' });
+});
+
+it('registers the recurring search cache cleanup and evicts stale continuations', async () => {
+    await vi.waitFor(() =>
+        expect(youtubeJobs.add).toHaveBeenCalledWith(
+            'cleanup',
+            {},
+            {
+                repeat: { pattern: '*/5 * * * *' },
+            },
+        ),
+    );
+    const instance = new SearchResult<'video'>({ client: new Client() });
+    searchInstances.set('expired', { instance, timestamp: 0 });
+    searchInstances.set('active', { instance, timestamp: Date.now() });
+    try {
+        await youtubeJobs.run();
+        expect(searchInstances.has('expired')).toBe(false);
+        expect(searchInstances.has('active')).toBe(true);
+    } finally {
+        searchInstances.clear();
+    }
+});
+
+it('keeps HTTP health available and reports degraded readiness when Redis rejects PING', async () => {
+    const ping = vi
+        .spyOn(offlineRedis, 'ping')
+        .mockRejectedValueOnce(new Error('Redis unavailable'));
+    try {
+        const response = await runtime.wsServer.handle(new Request('http://localhost/health'));
+        expect(response.status).toBe(200);
+        expect(await response.json()).toMatchObject({
+            status: 'degraded',
+            checks: { redis: 'down' },
+        });
+    } finally {
+        ping.mockRestore();
+    }
+});
+
+it('redacts a transient storage failure on the wire and always removes a disconnected socket', async () => {
+    const client = await connect();
+    const failure = new Error('fixture storage connection failed');
+    const lookup = vi.spyOn(offlineRedis, 'hgetall').mockRejectedValue(failure);
+    try {
+        expect(await client.command({ type: 'pause' })).toEqual([
+            { type: 'error', message: 'An unexpected error occurred' },
+        ]);
+        expect(await client.command({ type: 'ping' })).toEqual([{ type: 'pong' }]);
+        await client.disconnect();
+        expect(runtime.wsConnections.size).toBe(0);
+        for (const op of ['message', 'disconnect']) {
+            expect(captureUnexpected).toHaveBeenCalledWith(failure, {
+                tags: { area: 'ws', op },
+                extras: { clientId: expect.any(String) },
+            });
+        }
+    } finally {
+        lookup.mockRestore();
+    }
+});
+
+it('reports an outbound socket failure without throwing or removing the connection', async () => {
+    const client = await connect();
+    const [ws] = runtime.wsConnections.values();
+    if (!ws) throw new Error('Expected an open connection');
+    const failure = new Error('device went offline during send');
+    const send = vi.spyOn(ws, 'send').mockImplementationOnce(() => {
+        throw failure;
+    });
+    try {
+        expect(() => runtime.sendToClient(ws, { type: 'pong' })).not.toThrow();
+        expect(captureUnexpected).toHaveBeenCalledWith(failure, {
+            tags: { area: 'ws', op: 'send' },
+            extras: { clientId: ws.id, messageType: 'pong' },
+            level: 'warning',
+        });
+        expect(runtime.wsConnections.get(ws.id)).toBe(ws);
+    } finally {
+        send.mockRestore();
+        await client.disconnect();
+    }
 });
 
 it('persists room bindings, enforces the lock for new members and preserves the disconnected seat', async () => {

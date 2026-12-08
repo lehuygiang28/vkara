@@ -1,8 +1,9 @@
 import type { YouTubeVideo } from '@vkara/youtube';
 import { createTestRoom } from '../../../../packages/room/tests/fixtures/room';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
-import { isVideoAlreadyInRoom } from '@/utils/room-store';
+import { isVideoAlreadyInRoom, scanRedisKeys } from '@/utils/room-store';
+import { redis } from '@/redis';
 
 function video(id: string): YouTubeVideo {
     return {
@@ -33,4 +34,15 @@ describe('isVideoAlreadyInRoom', () => {
         expect(isVideoAlreadyInRoom(room({ videoQueue: [video('a')] }), 'b')).toBe(false);
         expect(isVideoAlreadyInRoom(room(), 'x')).toBe(false);
     });
+});
+
+it('collects Redis scan results through intermediate empty batches until the cursor closes', async () => {
+    const scan = vi.mocked(redis.scan);
+    scan.mockResolvedValueOnce(['12', ['room:1234']])
+        .mockResolvedValueOnce(['19', []])
+        .mockResolvedValueOnce(['0', ['room:2345']]);
+    expect(await scanRedisKeys('room:*')).toEqual(['room:1234', 'room:2345']);
+    expect(scan.mock.calls).toEqual(
+        ['0', '12', '19'].map((cursor) => [cursor, 'MATCH', 'room:*', 'COUNT', 100]),
+    );
 });

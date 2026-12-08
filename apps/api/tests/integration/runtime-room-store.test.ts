@@ -102,3 +102,29 @@ it('distinguishes a missing room, a missing rejoin target and unreadable stored 
     });
     expect(await offlineRedis.get(`room:${roomId}`)).toBe('{incomplete');
 });
+
+it.each([
+    [false, ErrorCode.ROOM_NOT_FOUND],
+    [true, ErrorCode.REJOIN_ROOM_NOT_FOUND],
+])('does not call the mutator for a missing room (isRejoin=%s)', async (isRejoin, code) => {
+    const update = vi.fn();
+    await expect(mutateRoom(roomId, update, { isRejoin })).rejects.toMatchObject({ code });
+    expect(update).not.toHaveBeenCalled();
+    expect(await loadRoom(roomId)).toBeNull();
+});
+
+it('leaves the existing room intact when a new room claims the same code', async () => {
+    await writeRoom(roomId, createTestRoom({ id: roomId, volume: 42 }));
+    const update = vi.fn();
+    await expect(
+        mutateRoom(roomId, update, {
+            initialRoom: createTestRoom({ id: roomId, volume: 80 }),
+        }),
+    ).rejects.toMatchObject({ code: ErrorCode.INTERNAL_ERROR });
+    expect(update).not.toHaveBeenCalled();
+    expect(await requireRoom(roomId)).toMatchObject({ volume: 42 });
+    await expect(mutateRoom('invalid', update)).rejects.toMatchObject({
+        code: ErrorCode.INVALID_MESSAGE,
+    });
+    expect(update).not.toHaveBeenCalled();
+});

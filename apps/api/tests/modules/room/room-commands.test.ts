@@ -38,7 +38,7 @@ vi.mock('@/modules/room/room-broadcast', () => ({
 vi.mock('@/redis', () => ({ redis: {} }));
 
 import { ErrorCode } from '@vkara/room';
-import { mutateRoom } from '@/utils/room-store';
+import { mutateRoom, requireRoom } from '@/utils/room-store';
 
 import {
     addVideoToRoom,
@@ -103,12 +103,33 @@ describe('addVideoToRoom', () => {
         await addVideoToRoom('4821', video('next'));
         expect(roomState.current.videoQueue.map((item) => item.id)).toEqual(['next']);
     });
+
+    it('maps a storage outage to a room error without publishing uncommitted state', async () => {
+        const failure = new Error('room store offline');
+        vi.mocked(mutateRoom).mockRejectedValueOnce(failure);
+        await expect(addVideoToRoom('4821', video('song'))).rejects.toMatchObject({
+            code: ErrorCode.INTERNAL_ERROR,
+            message: 'Failed to add video',
+        });
+        expect(roomState.current.playingNow).toBeNull();
+        expect(publishToRoom).not.toHaveBeenCalled();
+    });
 });
 
 describe('playVideoNowInRoom', () => {
     beforeEach(() => {
         roomState.current = createTestRoom({ id: '4821' });
         publishToRoom.mockClear();
+    });
+
+    it('keeps the current song when the requested replacement cannot embed', async () => {
+        roomState.current.playingNow = video('now');
+        vi.mocked(checkEmbeddable).mockResolvedValueOnce(false);
+        await expect(playVideoNowInRoom('4821', video('blocked'))).rejects.toMatchObject({
+            code: ErrorCode.VIDEO_NOT_EMBEDDABLE,
+        });
+        expect(roomState.current.playingNow?.id).toBe('now');
+        expect(publishToRoom).not.toHaveBeenCalled();
     });
 
     it('restarts a paused song without consuming the queue or archiving it', async () => {
@@ -120,8 +141,11 @@ describe('playVideoNowInRoom', () => {
         const room = await playVideoNowInRoom('4821', video('now'));
 
         expect(room).toMatchObject({
-            playingNow: { id: 'now' }, isPlaying: true, currentTime: 0,
-            historyQueue: [], videoQueue: [video('later')],
+            playingNow: { id: 'now' },
+            isPlaying: true,
+            currentTime: 0,
+            historyQueue: [],
+            videoQueue: [video('later')],
         });
         expect(publishToRoom).toHaveBeenCalledWith('4821', { type: 'replay' });
     });
@@ -151,6 +175,20 @@ describe('playVideoNowInRoom', () => {
 });
 
 describe('nextVideoInRoom', () => {
+    it('returns the idle room without publishing a playback change', async () => {
+        roomState.current = createTestRoom({ id: '4821' });
+        publishToRoom.mockClear();
+        await expect(nextVideoInRoom('4821')).resolves.toEqual(roomState.current);
+        expect(publishToRoom).not.toHaveBeenCalled();
+    });
+
+    it('returns null if the room disappeared before the final read', async () => {
+        roomState.current = createTestRoom({ id: '4821' });
+        vi.mocked(requireRoom)
+            .mockResolvedValueOnce(roomState.current)
+            .mockRejectedValueOnce(new Error('room disappeared'));
+        await expect(nextVideoInRoom('4821')).resolves.toBeNull();
+    });
     beforeEach(() => {
         roomState.current = createTestRoom({ id: '4821' });
         publishToRoom.mockClear();
@@ -164,7 +202,8 @@ describe('nextVideoInRoom', () => {
 
         for (const room of results) {
             expect(room).toMatchObject({
-                playingNow: { id: 'first' }, videoQueue: [video('second')],
+                playingNow: { id: 'first' },
+                videoQueue: [video('second')],
                 historyQueue: [video('now')],
             });
         }
@@ -324,6 +363,13 @@ describe('setAutoPlayCandidateInRoom', () => {
 });
 
 describe('addVideosToRoom', () => {
+    it('rejects an empty batch without contacting the video provider', async () => {
+        vi.mocked(filterYouTubeVideosByEmbeddability).mockClear();
+        await expect(addVideosToRoom('4821', [])).rejects.toMatchObject({
+            code: ErrorCode.INVALID_MESSAGE,
+        });
+        expect(filterYouTubeVideosByEmbeddability).not.toHaveBeenCalled();
+    });
     beforeEach(() => {
         roomState.current = createTestRoom({ id: '4821' });
         publishToRoom.mockClear();
