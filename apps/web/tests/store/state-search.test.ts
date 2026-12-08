@@ -72,6 +72,70 @@ it('ignores a superseded first-page response even when the transport resolves af
     ]);
 });
 
+it('does not append a stale page or replace the new search continuation', async () => {
+    const stale = Promise.withResolvers<Response>();
+    fetchResponse
+        .mockResolvedValueOnce(Response.json({ items: [song], continuation: 'old-page' }))
+        .mockReturnValueOnce(stale.promise)
+        .mockResolvedValueOnce(Response.json({ items: [secondSong], continuation: 'new-page' }));
+
+    await search().performSearch('old song');
+    const oldPage = search().loadMore();
+    expect(search().isLoadingMore).toBe(true);
+    await search().performSearch('new song');
+
+    stale.resolve(Response.json({ items: [{ ...song, id: 'stale' }], continuation: 'stale-next' }));
+    await oldPage;
+
+    expect(search()).toMatchObject({
+        searchQuery: 'new song',
+        searchResults: [secondSong],
+        nextToken: 'new-page',
+        isLoadingMore: false,
+        loadMoreFailed: false,
+    });
+});
+
+it('does not let a stale session failure clear the new cursor or finish its pending page', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    useExperimentsConfigStore.setState({ status: 'ready', experimentsEnabled: true });
+    useAppSettingsStore.setState({ videoProvider: 'tiktok' });
+    localStorage.setItem('vkara_device_id', 'search-device');
+    const stale = Promise.withResolvers<Response>();
+    const current = Promise.withResolvers<Response>();
+    fetchResponse
+        .mockResolvedValueOnce(Response.json({ items: [song], cursor: '10', searchId: 'old' }))
+        .mockReturnValueOnce(stale.promise)
+        .mockResolvedValueOnce(Response.json({ items: [secondSong], cursor: '20', searchId: 'new' }))
+        .mockReturnValueOnce(current.promise);
+
+    await search().performSearch('old song');
+    const oldPage = search().loadMore();
+    await search().performSearch('new song');
+    const newPage = search().loadMore();
+
+    stale.resolve(Response.json({ error: 'Session expired' }, { status: 410 }));
+    await oldPage;
+
+    expect(search()).toMatchObject({
+        searchResults: [secondSong],
+        nextToken: '20',
+        tiktokSearchId: 'new',
+        isLoadingMore: true,
+        loadMoreFailed: false,
+    });
+
+    current.resolve(Response.json({ items: [song], cursor: '30' }));
+    await newPage;
+    expect(search()).toMatchObject({
+        searchResults: [secondSong, song],
+        nextToken: '30',
+        tiktokSearchId: 'new',
+        isLoadingMore: false,
+        loadMoreFailed: false,
+    });
+});
+
 it('does not reopen cleared suggestions when a pending response arrives', async () => {
     const stale = Promise.withResolvers<Response>();
     fetchResponse.mockReturnValueOnce(stale.promise);
