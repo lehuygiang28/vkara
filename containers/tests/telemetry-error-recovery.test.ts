@@ -2,7 +2,7 @@ import { fileURLToPath } from 'node:url';
 import { expect, it, vi } from 'vitest';
 import { runCli } from './helpers/cli';
 
-const entry = new URL('../../scripts/sentry/test-error-recovery.mjs', import.meta.url);
+const entry = new URL('../../scripts/sentry/check-error-recovery.mjs', import.meta.url);
 const base = 'http://localhost:3000';
 const playwright = vi.hoisted(() => ({ launch: vi.fn() }));
 
@@ -87,7 +87,7 @@ function browserFixture({ softAt = 1200, hardAt = 5100, retrying = true } = {}) 
             return await runCli(
                 entry,
                 fileURLToPath(entry),
-                () => import('../../scripts/sentry/test-error-recovery.mjs'),
+                () => import('../../scripts/sentry/check-error-recovery.mjs'),
             );
         } finally {
             now.mockRestore();
