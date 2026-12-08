@@ -202,7 +202,8 @@ export const WebSocketProvider: React.FC<{ children: React.ReactNode }> = ({ chi
                     activeRoomId ??
                     pendingRejoinRoomIdRef.current ??
                     undefined;
-                if (tvLayout && leftRoomId) {
+                if (leftRoomId) {
+                    abandonedRoomIdRef.current = leftRoomId;
                     clearTvBootCredentialsAfterExplicitLeave(leftRoomId);
                 }
                 pendingRejoinRoomIdRef.current = null;
@@ -385,6 +386,27 @@ export const WebSocketProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             storedResumeRoomId: findPersistedRoomIdFromResumeStorage(roomId ?? undefined),
             roomSessionAlreadySynced: Boolean(roomId && roomSessionEpoch === connectionEpoch),
         });
+
+        if (
+            bootPlan.kind === 'idle' &&
+            !isTvLayout &&
+            connectionStatus === 'OPEN'
+        ) {
+            const storedResumeRoomId = findPersistedRoomIdFromResumeStorage();
+            if (
+                storedResumeRoomId &&
+                storedResumeRoomId !== abandonedRoomIdRef.current &&
+                readRoomResume(storedResumeRoomId)
+            ) {
+                pendingRejoinRoomIdRef.current = storedResumeRoomId;
+                ensureConnectedAndSend({
+                    type: 'reJoinRoom',
+                    roomId: storedResumeRoomId,
+                    isTvClient: false,
+                });
+                return;
+            }
+        }
 
         switch (bootPlan.kind) {
             case 'skip-session-synced':

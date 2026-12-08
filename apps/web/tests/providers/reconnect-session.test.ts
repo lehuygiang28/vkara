@@ -170,6 +170,15 @@ it.each([
     expect(socket.requests).toMatchObject([{ roomId: room.id, ...expected }]);
 });
 
+it('rejoins a cold remote client from stored resume proof without a room snapshot', async () => {
+    saveRoomResume(room.id, proof);
+    const socket = await mount();
+    socket.open();
+    expect(socket.requests).toMatchObject([
+        { type: 'reJoinRoom', roomId: room.id, resume: { token: proof.token } },
+    ]);
+});
+
 it('drops a cold remote room that has no resume proof', async () => {
     youtube().setRoom(room);
     const socket = await mount();
@@ -220,9 +229,39 @@ it.each(['remote', 'player'] as const)(
         expect(leave).toMatchObject({ type: 'leaveRoom' });
         socket.receive({ type: 'leftRoom', requestId: leave?.id, roomId: room.id });
 
-        expect(readRoomResume(room.id)).toEqual(layout === 'remote' ? proof : undefined);
+        expect(readRoomResume(room.id)).toBeUndefined();
     },
 );
+
+it('does not rejoin a remote owner after explicit leave and remount', async () => {
+    youtube().setLayoutMode('remote');
+    youtube().setRoom(room);
+    saveRoomResume(room.id, proof);
+    const socket = await mount();
+    socket.open();
+    socket.receive({
+        type: 'roomJoined',
+        requestId: socket.requests[0].id,
+        room,
+        yourId: 'socket',
+        yourParticipantId: proof.participantId,
+    });
+    act(() => document.querySelector('button')?.click());
+    const leave = socket.requests.at(-1);
+    socket.receive({ type: 'leftRoom', requestId: leave?.id, roomId: room.id });
+
+    act(() => root.unmount());
+    sockets.length = 0;
+    useWebSocketStore.setState(useWebSocketStore.getInitialState());
+    youtube().setLayoutMode('remote');
+    youtube().setRoom(null);
+    root = createRoot(document.body.appendChild(document.createElement('main')));
+    const next = await mount();
+    next.open();
+
+    expect(readRoomResume(room.id)).toBeUndefined();
+    expect(next.requests.filter((message) => message.type === 'reJoinRoom')).toEqual([]);
+});
 
 it('restores the TV snapshot once, ignoring repeated failures and late admission from the old room', async () => {
     youtube().setLayoutMode('player');

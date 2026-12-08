@@ -193,6 +193,33 @@ bun run dev:api
 </details>
 
 <details>
+<summary><strong>Local dev / e2e</strong></summary>
+
+Redis for local API and Playwright e2e (Docker only; bound to `127.0.0.1:6379`):
+
+```bash
+bun run dev:redis    # docker compose --profile dev up -d --wait redis
+```
+
+Run the API and web app (separate terminals, or use `bun run dev`):
+
+```bash
+bun run dev:api      # API (default :8000; set REDIS_HOST / REDIS_PORT in apps/api/.env if needed)
+bun run dev:web      # web :3000
+```
+
+Mobile room-rejoin e2e (`apps/web/tests/e2e/playwright.config.ts`) starts its own API and Next dev servers on ports `8100` / `3100` by default. Install browsers once, then run from the repo root:
+
+```bash
+cd apps/web && bunx playwright install chromium && cd ../..
+REDIS_HOST=127.0.0.1 REDIS_PORT=6379 bun run test:e2e
+```
+
+E2e is not part of `bun run ci`.
+
+</details>
+
+<details>
 <summary><strong>Docker images</strong></summary>
 
 | Image                          | Port | Notes                                                |

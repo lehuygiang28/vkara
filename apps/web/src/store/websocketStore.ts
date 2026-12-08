@@ -446,11 +446,22 @@ class WebSocketManager {
             message.type === 'joinRoom' &&
             !message.joinToken &&
             !message.password &&
-            readRoomResume(message.roomId) &&
-            !this.activeRoom &&
-            this.socket?.readyState === WebSocket.OPEN
+            readRoomResume(message.roomId)
         ) {
-            return this.sendMessage<'reJoinRoom'>({ type: 'reJoinRoom', roomId: message.roomId });
+            const { connectionEpoch, roomSessionEpoch } = useWebSocketStore.getState();
+            const sameRoom = this.activeRoom?.id === message.roomId;
+            const sessionLive =
+                sameRoom &&
+                roomSessionEpoch === connectionEpoch &&
+                this.socket?.readyState === WebSocket.OPEN;
+            if (!sessionLive) {
+                if (this.activeRoom && !sameRoom) return '';
+                if (this.socket?.readyState !== WebSocket.OPEN) {
+                    this.connect();
+                    return '';
+                }
+                return this.sendMessage<'reJoinRoom'>({ type: 'reJoinRoom', roomId: message.roomId });
+            }
         }
         if (message.type === 'joinRoom' || message.type === 'createRoom') {
             if (this.activeRoom) return '';
