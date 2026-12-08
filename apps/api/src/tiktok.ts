@@ -64,6 +64,9 @@ export const searchTiktokElysia = new Elysia({ prefix: '/tiktok' }).post(
     },
     {
         body: tiktokSearchBodySchema,
+        error: ({ code, error, set }) => {
+            if (code === 'VALIDATION') return error.toResponse(set.headers);
+        },
     },
 );
 
