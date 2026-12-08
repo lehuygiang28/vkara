@@ -171,20 +171,14 @@ async function assertTvGuestCount(hostPage: Page, expectedDevices: number): Prom
         await roomButton.click();
         await expect(settingsHeading).toBeVisible({ timeout: 30_000 });
     }
-    const summary = hostPage.getByText(
-        new RegExp(`^${expectedDevices} devices · \\d+ online$`),
-    );
+    const summary = hostPage.getByText(new RegExp(`^${expectedDevices} devices · \\d+ online$`));
     await expect(summary).toBeVisible({ timeout: 30_000 });
 }
 
 function deviceContextOptions(projectName: string) {
-    const device =
-        projectName === 'iPhone 13'
-            ? devices['iPhone 13']
-            : projectName === 'Pixel 7'
-              ? devices['Pixel 7']
-              : devices['Pixel 7'];
-    const { defaultBrowserType: _ignore, ...context } = device;
+    const device = projectName === 'iPhone 13' ? devices['iPhone 13'] : devices['Pixel 7'];
+    const context = { ...device };
+    Reflect.deleteProperty(context, 'defaultBrowserType');
     return context;
 }
 
@@ -301,9 +295,7 @@ test.describe('remote guest room resume', () => {
         }
     });
 
-    test('guest past offline grace is denied rejoin (by design)', async ({
-        browser,
-    }, testInfo) => {
+    test('guest past offline grace is denied rejoin (by design)', async ({ browser }, testInfo) => {
         test.setTimeout(STALE_PARTICIPANT_TTL_MS + 180_000);
         const fx = await createHostAndGuest(browser, testInfo.project.name);
         const guestContext = fx.guestPage.context();
