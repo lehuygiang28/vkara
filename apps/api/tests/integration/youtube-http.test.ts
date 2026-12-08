@@ -13,6 +13,7 @@ import {
     QUERY,
     relatedPage,
     searchContinuation,
+    searchPageWithDuplicates,
     SECOND_VIDEO,
     THIRD_VIDEO,
 } from '../fixtures/youtube-http';
@@ -123,6 +124,16 @@ afterEach(() => {
 });
 
 describe('YouTube HTTP routes', () => {
+    it('returns each video once in provider order when a search page repeats a video', async () => {
+        fixture('/youtubei/v1/search', QUERY, searchPageWithDuplicates());
+        await expectJson(await post('/search', { query: QUERY }), 200, {
+            items: [
+                mappedVideo(FIRST_VIDEO, 'Night Drive'),
+                mappedVideo(SECOND_VIDEO, 'After Hours'),
+            ],
+        });
+    });
+
     it.each([
         ['/search', { query: QUERY, continuation: 2 }],
         ['/suggestions', { query: 123 }],

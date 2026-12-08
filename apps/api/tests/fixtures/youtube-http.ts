@@ -29,6 +29,25 @@ export function videoRenderer(videoId: string, title: string) {
     };
 }
 
+export function searchPageWithDuplicates() {
+    return {
+        ...initialSearch,
+        contents: {
+            twoColumnSearchResultsRenderer: {
+                primaryContents: {
+                    sectionListRenderer: {
+                        contents: searchItems([
+                            videoRenderer(FIRST_VIDEO, 'Night Drive'),
+                            videoRenderer(SECOND_VIDEO, 'After Hours'),
+                            videoRenderer(FIRST_VIDEO, 'Night Drive'),
+                        ]),
+                    },
+                },
+            },
+        },
+    };
+}
+
 function continuationItem(token: string) {
     return {
         continuationItemRenderer: { continuationEndpoint: { continuationCommand: { token } } },

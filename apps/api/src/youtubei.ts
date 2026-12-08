@@ -108,9 +108,11 @@ const collectUniqueNewItems = (
     items: VideoCompact[],
     processedVideoIds: Set<string>,
 ): VideoCompact[] => {
-    const uniqueItems = items.filter((item) => !processedVideoIds.has(item.id));
-    uniqueItems.forEach((item) => processedVideoIds.add(item.id));
-    return uniqueItems;
+    return items.filter((item) => {
+        if (processedVideoIds.has(item.id)) return false;
+        processedVideoIds.add(item.id);
+        return true;
+    });
 };
 
 export const searchYoutubeiElysia = new Elysia({})
