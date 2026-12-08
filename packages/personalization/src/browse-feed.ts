@@ -87,14 +87,19 @@ export const buildBrowseFeedSessionKeyFromSearchHistory = (
 export const buildBrowseFeedSessionKey = (profile: PersonalizationProfile): string =>
     buildBrowseFeedSessionKeyFromSearchHistory(profile.searchHistory);
 
-/** Dedupe against existing ids, rank a incoming batch for feed append. */
+/** Dedupe within the incoming batch and against existing ids before ranking. */
 export const rankBrowseFeedBatch = <T extends PersonalizableVideo>(
     incoming: T[],
     existingIds: ReadonlySet<string>,
     profile: PersonalizationProfile,
     ctx: RankContext,
 ): T[] => {
-    const fresh = incoming.filter((video) => !existingIds.has(video.id));
+    const batchIds = new Set<string>();
+    const fresh = incoming.filter(({ id }) => {
+        if (existingIds.has(id) || batchIds.has(id)) return false;
+        batchIds.add(id);
+        return true;
+    });
     if (fresh.length === 0) {
         return [];
     }

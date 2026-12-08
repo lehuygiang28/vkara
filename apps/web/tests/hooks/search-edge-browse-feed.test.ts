@@ -113,6 +113,14 @@ it('falls back from empty room recommendations, skips duplicate pages and exhaus
     expect(related).toHaveBeenCalledTimes(2);
 });
 
+it('exposes each video id once when one API response repeats it', async () => {
+    search.mockResolvedValueOnce(page(['first', 'second', 'first']));
+    await render();
+
+    expect(search).toHaveBeenCalledOnce();
+    expect(videoIds()).toEqual(['first', 'second']);
+});
+
 it('discards an old in-flight response when a new search resets the feed', async () => {
     const stale = Promise.withResolvers<Awaited<ReturnType<typeof searchYoutube>>>();
     const fresh = Promise.withResolvers<Awaited<ReturnType<typeof searchYoutube>>>();
