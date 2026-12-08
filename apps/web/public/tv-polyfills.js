@@ -17,15 +17,20 @@
             configurable: true,
             writable: true,
             value: function replaceAll(search, replacement) {
-                if (search instanceof RegExp) {
-                    if (!search.global) {
+                if (this == null) throw new TypeError('replaceAll requires a string receiver');
+                if (search != null) {
+                    var match = search[Symbol.match];
+                    var isRegExp = match === undefined ? search instanceof RegExp : Boolean(match);
+                    if (isRegExp && String(search.flags).indexOf('g') === -1) {
                         throw new TypeError(
                             'String.prototype.replaceAll called with a non-global RegExp argument',
                         );
                     }
-                    return this.replace(search, replacement);
+                    var replace = search[Symbol.replace];
+                    if (replace != null) return replace.call(search, this, replacement);
                 }
-                return this.split(String(search)).join(String(replacement));
+                var literal = String(search).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+                return String(this).replace(new RegExp(literal, 'g'), replacement);
             },
         });
     }

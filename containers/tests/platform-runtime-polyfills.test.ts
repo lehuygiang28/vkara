@@ -81,3 +81,29 @@ it('leaves native methods intact and boots without crypto or MediaQueryList', ()
     ).toBe(true);
     expect(evaluate(`typeof crypto`)).toBe('undefined');
 });
+
+it.each([
+    ["'ab'.replaceAll('', '-')", '-a-b-'],
+    ["''.replaceAll('', '-')", '-'],
+    ["'a.a'.replaceAll('.', '[$&]')", 'a[.]a'],
+    ["'aba'.replaceAll('a', (match, index, input) => match + index + input.length)", 'a03ba23'],
+    ["'a+b+c'.replaceAll('+', '-')", 'a-b-c'],
+    ["'\\ud83d\\ude00'.replaceAll('', '-')", '-\ud83d-\ude00-'],
+    ["'nullish null'.replaceAll(null, '!')", '!ish !'],
+    ["String.prototype.replaceAll.call(121, 1, 'x')", 'x2x'],
+    ["'abc'.replaceAll({ [Symbol.replace]: (text, value) => text + value }, '!')", 'abc!'],
+    ["'abc'.replaceAll({ [Symbol.match]: true, flags: 'g', toString: () => 'b' }, '-')", 'a-c'],
+])('matches native replacement semantics for %s', (expression, expected) => {
+    const evaluate = browser('delete String.prototype.replaceAll;');
+    expect(evaluate(expression)).toBe(expected);
+});
+
+it('rejects missing receivers and checks global flags before calling a custom replacement', () => {
+    const evaluate = browser('delete String.prototype.replaceAll;');
+    expect(() => evaluate(`String.prototype.replaceAll.call(null, 'a', 'x')`)).toThrow(/receiver/);
+    expect(() =>
+        evaluate(`'abc'.replaceAll({
+        [Symbol.match]: true, flags: 'i', [Symbol.replace]: () => { throw new Error('unexpected call'); }
+    }, '-')`),
+    ).toThrow(/non-global RegExp/);
+});
