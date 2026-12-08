@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { POST } from '@/app/api/speech/transcribe/route';
+import { GET as speechStatus } from '@/app/api/speech/status/route';
 
-const env = vi.hoisted(() => ({ WHISPER_URL: '', HF_TOKEN: '' }));
+const env = vi.hoisted(() => ({ WHISPER_URL: undefined as string | undefined, HF_TOKEN: '' }));
 vi.mock('@/env', () => ({ env }));
 
 const upstream = vi.fn<typeof fetch>();
@@ -23,6 +24,17 @@ function upload(file?: File | string, language?: string) {
 }
 
 const audio = () => new File(['audio bytes'], 'voice.webm', { type: 'audio/webm' });
+
+it.each([undefined, '  ', ' https://whisper.invalid/ '])(
+    'advertises only a configured speech backend (%s)',
+    async (url) => {
+        env.WHISPER_URL = url;
+        const response = speechStatus();
+        expect(response.status).toBe(200);
+        expect(await response.json()).toEqual({ whisperAvailable: Boolean(url?.trim()) });
+        expect(upstream).not.toHaveBeenCalled();
+    },
+);
 
 it('returns 503 before reading the request when transcription is not configured', async () => {
     env.WHISPER_URL = '  ';
