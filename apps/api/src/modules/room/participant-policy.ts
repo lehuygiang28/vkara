@@ -1,5 +1,5 @@
 import { ErrorCode, RoomError, type Room } from '@vkara/room';
-import type { StoredRoom } from './guest-resume';
+import { promoteConnectedRemoteHostIfNone, type StoredRoom } from './guest-resume';
 
 /** Offline participants older than this are removed when the room is unlocked. */
 export const STALE_PARTICIPANT_TTL_MS = 5 * 60 * 1000;
@@ -59,10 +59,23 @@ export function pruneStaleParticipants(
                 ? now >= (seat.offlineUntil ?? Infinity)
                 : now - (participant.lastSeen || 0) > ttlMs)
         ) {
+            const wasRemoteHost =
+                session &&
+                participant.role === 'host' &&
+                !participant.isTvConnection &&
+                !participant.isAgent;
             delete room.participants[deviceId];
             if (session) delete session.seats[deviceId];
             changed = true;
-            if (!session && room.hostDeviceId === deviceId) {
+            if (wasRemoteHost) {
+                promoteConnectedRemoteHostIfNone(
+                    room,
+                    Object.values(room.participants),
+                    isClientConnected,
+                    now,
+                    ttlMs,
+                );
+            } else if (!session && room.hostDeviceId === deviceId) {
                 promoteHostAfterStalePrune(room);
             }
         }

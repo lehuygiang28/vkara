@@ -23,6 +23,7 @@ import { applyClaimHost, staleParticipantTtlMs } from '@/modules/room/participan
 import {
     handOffRemoteHost,
     issueResumeCredential,
+    promoteConnectedRemoteHostIfNone,
     verifyResumeCredential,
     type StoredRoom,
 } from './guest-resume';
@@ -208,11 +209,18 @@ export function createRoomService({ wsConnections, sendToClient }: RoomServiceDe
                     evictedClientIds.push(...affected);
                     room.clients = room.clients.filter((id) => !affected.includes(id));
                     if (leavingParticipant) leavingParticipant.connectionIds = [];
-                    handOffRemoteHost(
-                        Object.values(room.participants),
-                        leavingParticipant,
-                        (id) => room.clients.includes(id) && wsConnections.has(id),
-                    );
+                    const isConnected = (id: string) =>
+                        room.clients.includes(id) && wsConnections.has(id);
+                    handOffRemoteHost(Object.values(room.participants), leavingParticipant, isConnected);
+                    if (leavingParticipant?.isTvConnection && room.guestSession) {
+                        promoteConnectedRemoteHostIfNone(
+                            room,
+                            Object.values(room.participants),
+                            isConnected,
+                            Date.now(),
+                            staleParticipantTtlMs(room),
+                        );
+                    }
                     if (leavingParticipant) {
                         if (!room.guestSession || room.hostDeviceId !== leavingDeviceId) {
                             delete room.participants[leavingDeviceId];

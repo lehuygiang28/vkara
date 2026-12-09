@@ -18,7 +18,7 @@ import {
     checkEmbeddable,
     filterYouTubeVideosByEmbeddability,
 } from '@/modules/youtube/resolve-embed-playability';
-import { STALE_PARTICIPANT_TTL_MS } from '@/modules/room/participant-policy';
+import { pruneStaleParticipants, STALE_PARTICIPANT_TTL_MS } from '@/modules/room/participant-policy';
 import {
     touchHttpAgentLastSeen,
     upsertHttpAgentParticipant,
@@ -208,6 +208,45 @@ describe('TV createRoom one-shot bootstrap host', () => {
         const thirdId = resumeFor(third.ws).participantId;
         expect(room().participants[thirdId]?.role).toBe('member');
         expect(send).not.toHaveBeenCalledWith(third.ws, { type: 'youAreHost' });
+    });
+
+    it('hands host to a remaining phone when the TV leaves after the bootstrap host explicitly left', async () => {
+        const { host, member, room, id, join } = await setup(true);
+        await join();
+        await member.act({ type: 'leaveRoom' });
+        const second = client('second');
+        send.mockClear();
+        await second.act({ type: 'joinRoom', roomId: id, password: 'pass' });
+        const secondId = resumeFor(second.ws).participantId;
+        expect(room().participants[secondId]?.role).toBe('member');
+        await host.act({ type: 'leaveRoom' });
+        expect(room().participants[secondId]?.role).toBe('host');
+        expect(send).toHaveBeenCalledWith(second.ws, { type: 'youAreHost' });
+        await second.act({ type: 'lockRoom' });
+        expect(room().locked).toBe(true);
+    });
+
+    it('does not promote the second phone while the bootstrap host is still in offline grace', async () => {
+        const clock = vi.spyOn(Date, 'now').mockReturnValue(1_000_000);
+        try {
+            const { host, member, room, id, join } = await setup(true);
+            await join();
+            const firstId = resumeFor(member.ws).participantId;
+            const second = client('second');
+            await second.act({ type: 'joinRoom', roomId: id, password: 'pass' });
+            const secondId = resumeFor(second.ws).participantId;
+            await service.leaveCurrentRoom(member.ws);
+            expect(room().participants[firstId]?.role).toBe('host');
+            await host.act({ type: 'leaveRoom' });
+            expect(room().participants[secondId]?.role).toBe('member');
+            const deadline = Date.now() + STALE_PARTICIPANT_TTL_MS;
+            clock.mockReturnValue(deadline);
+            pruneStaleParticipants(room(), deadline, (clientId) => clientId === second.ws.id);
+            expect(room().participants[firstId]).toBeUndefined();
+            expect(room().participants[secondId]?.role).toBe('host');
+        } finally {
+            clock.mockRestore();
+        }
     });
 
     it('does not bootstrap a late phone after the first remote host explicitly left', async () => {
