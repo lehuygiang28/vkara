@@ -5,7 +5,7 @@ import type { Room } from '@vkara/room';
 import { createRedisOptions } from '@vkara/redis';
 
 import { env } from '@/env';
-import { pruneStaleParticipants } from '@/modules/room/participant-policy';
+import { pruneDeadConnections } from '@/modules/room/participant-policy';
 import { recordOrphanedClientsRemoved, recordRoomReleased } from '@/modules/stats/service-stats';
 import {
     attachWorkerFailureCapture,
@@ -137,7 +137,7 @@ async function cleanupInactiveRooms() {
                 await mutateRoom(
                     roomId,
                     (liveRoom) => {
-                        pruneStaleParticipants(liveRoom, now, (clientId) =>
+                        pruneDeadConnections(liveRoom, (clientId) =>
                             wsConnections.has(clientId),
                         );
                         pruneRoomClients(liveRoom);
@@ -150,7 +150,7 @@ async function cleanupInactiveRooms() {
             const emptyRoom = await mutateRoom(
                 roomId,
                 (liveRoom) => {
-                    pruneStaleParticipants(liveRoom, now, (clientId) =>
+                    pruneDeadConnections(liveRoom, (clientId) =>
                         wsConnections.has(clientId),
                     );
                     pruneRoomClients(liveRoom);

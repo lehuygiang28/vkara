@@ -7,7 +7,7 @@ test('TV room reconnect, first remote, lock, leave and host handoff over real so
         throw new Error('Set REDIS_HOST=127.0.0.1 and REDIS_PORT to an isolated test Redis');
     }
     const { createRoomService, createRoomWsPlugin } = await import('@/plugins/room-ws.plugin');
-    const { loadRoom, mutateRoom } = await import('@/utils/room-store');
+    const { loadRoom } = await import('@/utils/room-store');
     const { redis } = await import('@/redis');
     const { bindRoomPublisher } = await import('@/modules/room/room-broadcast');
     const wsConnections = new Map<string, ElysiaWS>();
@@ -153,12 +153,6 @@ test('TV room reconnect, first remote, lock, leave and host handoff over real so
         );
         expect(denied.code).toBe(ErrorCode.RESUME_DENIED);
         const ownerResume = { participantId: owner.yourParticipantId!, token: owner.resumeToken! };
-        await tv.request({ type: 'leaveRoom' }, 'leftRoom');
-        const ownerRestored = await tv.request(
-            { type: 'reJoinRoom', roomId, resume: ownerResume },
-            'roomJoined',
-        );
-        expect(ownerRestored.yourParticipantId).toBe(ownerResume.participantId);
         const remaining = remotes[1 - hostIndex]!;
         await tv.request(
             { type: 'demoteParticipant', targetDeviceId: other.yourParticipantId },
@@ -171,6 +165,11 @@ test('TV room reconnect, first remote, lock, leave and host handoff over real so
             'roomUpdate',
         );
         await tv.request({ type: 'leaveRoom' }, 'leftRoom');
+        const ownerDenied = await tv.request(
+            { type: 'reJoinRoom', roomId, resume: ownerResume, isTvClient: true },
+            'errorWithCode',
+        );
+        expect(ownerDenied.code).toBe(ErrorCode.RESUME_DENIED);
         await remaining.request({ type: 'closeRoom' }, 'roomClosed');
         expect(await loadRoom(roomId)).toBeNull();
         const afterClose = await tv.request(
@@ -221,14 +220,9 @@ test('TV room reconnect, first remote, lock, leave and host handoff over real so
         expect(guestRestored.yourId).not.toBe(guest.yourId);
         expect(guestRestored.yourParticipantId).toBe(guestProof.participantId);
         expect(guestRestored.room.participants[guestProof.participantId]?.role).toBe('member');
-        await mutateRoom(roomId, (room) => {
-            const seat = room.participants[guestProof.participantId];
-            seat.connectionIds = [];
-            room.clients = room.clients.filter((id) => id !== guestRestored.yourId);
-            room.guestSession!.seats[seat.deviceId].offlineUntil = Date.now();
-        });
-        const expired = await open();
-        const expiredResult = await expired.request(
+        await returningGuest.request({ type: 'leaveRoom' }, 'leftRoom');
+        const afterLeave = await open();
+        const guestDenied = await afterLeave.request(
             {
                 type: 'reJoinRoom',
                 roomId,
@@ -236,7 +230,7 @@ test('TV room reconnect, first remote, lock, leave and host handoff over real so
             },
             'errorWithCode',
         );
-        expect(expiredResult.code).toBe(ErrorCode.RESUME_DENIED);
+        expect(guestDenied.code).toBe(ErrorCode.RESUME_DENIED);
     } finally {
         for (const socket of sockets) socket.close();
         await app.stop(true);

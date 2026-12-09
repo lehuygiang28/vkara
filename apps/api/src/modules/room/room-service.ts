@@ -19,7 +19,7 @@ import {
 import { isValidRoomId, ROOM_ID_LENGTH } from '@vkara/room';
 import type { ClientMessage, TvRoomRestoreState } from '@vkara/validators/ws/client-message';
 import { applyTvRestoreToRoom } from '@/modules/room/apply-tv-restore';
-import { applyClaimHost, staleParticipantTtlMs } from '@/modules/room/participant-policy';
+import { applyClaimHost } from '@/modules/room/participant-policy';
 import {
     anyActiveRemoteHostSeat,
     handOffRemoteHost,
@@ -157,12 +157,7 @@ function maybePromotePhoneAfterExplicitLeaveGuestRoom(
 ): void {
     if (!room.guestSession) return;
     if (leavingParticipant?.role !== 'host') return;
-    promoteConnectedRemoteHostIfNone(
-        room,
-        Object.values(room.participants),
-        isConnected,
-        staleParticipantTtlMs(room),
-    );
+    promoteConnectedRemoteHostIfNone(room, Object.values(room.participants), isConnected);
 }
 
 async function getClientInfo(wsId: string): Promise<ClientInfo | null> {
@@ -233,7 +228,16 @@ export function createRoomService({ wsConnections, sendToClient }: RoomServiceDe
                             leavingDeviceId === room.hostDeviceId &&
                             !leavingParticipant.isTvConnection,
                     );
-                    handOffRemoteHost(Object.values(room.participants), leavingParticipant, isConnected);
+                    const participants = Object.values(room.participants);
+                    if (
+                        !anyActiveRemoteHostSeat(
+                            room,
+                            participants.filter((p) => p !== leavingParticipant),
+                            isConnected,
+                        )
+                    ) {
+                        handOffRemoteHost(participants, leavingParticipant, isConnected);
+                    }
                     if (abandoningPhoneOwner && leavingParticipant) {
                         leavingParticipant.role = 'member';
                     }
@@ -242,25 +246,17 @@ export function createRoomService({ wsConnections, sendToClient }: RoomServiceDe
                         leavingParticipant,
                         isConnected,
                     );
-                    if (leavingParticipant) {
-                        const keepTvOwnerSeat =
-                            room.guestSession &&
-                            leavingDeviceId === room.hostDeviceId &&
-                            leavingParticipant.isTvConnection;
-                        if (!room.guestSession || !keepTvOwnerSeat) {
-                            delete room.participants[leavingDeviceId];
-                            if (room.guestSession) delete room.guestSession.seats[leavingDeviceId];
-                        }
-                        if (abandoningPhoneOwner) {
-                            const livePhoneHost = Object.values(room.participants).find(
-                                (p) =>
-                                    p.role === 'host' &&
-                                    !p.isTvConnection &&
-                                    !p.isAgent &&
-                                    p.connectionIds.some(isConnected),
-                            );
-                            room.hostDeviceId = livePhoneHost?.deviceId ?? '';
-                        }
+                    delete room.participants[leavingDeviceId];
+                    if (room.guestSession) delete room.guestSession.seats[leavingDeviceId];
+                    if (abandoningPhoneOwner) {
+                        const livePhoneHost = Object.values(room.participants).find(
+                            (p) =>
+                                p.role === 'host' &&
+                                !p.isTvConnection &&
+                                !p.isAgent &&
+                                p.connectionIds.some(isConnected),
+                        );
+                        room.hostDeviceId = livePhoneHost?.deviceId ?? '';
                     }
                     if (room.clients.length === 0) {
                         room.emptySince = Date.now();
@@ -268,15 +264,6 @@ export function createRoomService({ wsConnections, sendToClient }: RoomServiceDe
                 } else {
                     room.clients = room.clients.filter((id) => id !== ws.id);
                     pruneConnectionFromParticipant(room.participants[leavingDeviceId], ws.id);
-                    const participant = room.participants[leavingDeviceId];
-                    const seat = room.guestSession?.seats[leavingDeviceId];
-                    if (
-                        seat &&
-                        participant?.connectionIds.length === 0 &&
-                        leavingDeviceId !== room.hostDeviceId
-                    ) {
-                        seat.offlineUntil = Date.now() + staleParticipantTtlMs(room);
-                    }
                     if (room.clients.length === 0) {
                         room.emptySince = Date.now();
                     }
@@ -356,16 +343,7 @@ export function createRoomService({ wsConnections, sendToClient }: RoomServiceDe
             const existing = room.participants[opts.deviceId];
             if (opts.resumeToken) {
                 const seat = session?.seats[opts.deviceId];
-                if (
-                    !existing ||
-                    !seat ||
-                    (room.hostDeviceId !== opts.deviceId &&
-                        !existing.connectionIds.some((id) => wsConnections.has(id)) &&
-                        Date.now() >=
-                            (seat.offlineUntil ??
-                                existing.lastSeen + staleParticipantTtlMs(room))) ||
-                    !verifyResumeCredential(seat.digest, opts.resumeToken)
-                ) {
+                if (!existing || !seat || !verifyResumeCredential(seat.digest, opts.resumeToken)) {
                     throw new RoomError(ErrorCode.RESUME_DENIED);
                 }
                 const staleIds = existing.connectionIds.filter(
@@ -375,7 +353,6 @@ export function createRoomService({ wsConnections, sendToClient }: RoomServiceDe
                     (id) => !staleIds.includes(id),
                 );
                 room.clients = room.clients.filter((id) => !staleIds.includes(id));
-                delete seat.offlineUntil;
             } else {
                 if (room.locked) throw new RoomError(ErrorCode.ROOM_LOCKED);
                 if (!opts.initialRoom && session?.instanceId !== opts.expectedInstance) {
@@ -453,13 +430,7 @@ export function createRoomService({ wsConnections, sendToClient }: RoomServiceDe
                 const isConnected = (id: string) =>
                     room.clients.includes(id) && wsConnections.has(id);
                 if (
-                    !anyActiveRemoteHostSeat(
-                        room,
-                        Object.values(room.participants),
-                        isConnected,
-                        Date.now(),
-                        staleParticipantTtlMs(room),
-                    )
+                    !anyActiveRemoteHostSeat(room, Object.values(room.participants), isConnected)
                 ) {
                     participant.role = 'host';
                 }

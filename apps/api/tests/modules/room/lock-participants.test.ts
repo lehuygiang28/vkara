@@ -3,13 +3,10 @@ import { describe, expect, it } from 'vitest';
 import type { StoredRoom } from '@/modules/room/guest-resume';
 
 import {
-    STALE_PARTICIPANT_LOCKED_TTL_MS,
-    STALE_PARTICIPANT_TTL_MS,
     canJoinWhenLocked,
     canUnlockRoom,
     isHostParticipant,
-    pruneStaleParticipants,
-    staleParticipantTtlMs,
+    pruneDeadConnections,
 } from '@/modules/room/participant-policy';
 
 function participant(
@@ -58,22 +55,8 @@ describe('canJoinWhenLocked', () => {
     });
 });
 
-describe('staleParticipantTtlMs', () => {
-    it('uses the short TTL when unlocked', () => {
-        expect(staleParticipantTtlMs(createTestRoom({ locked: false }))).toBe(
-            STALE_PARTICIPANT_TTL_MS,
-        );
-    });
-
-    it('uses the extended TTL while locked', () => {
-        expect(staleParticipantTtlMs(createTestRoom({ locked: true }))).toBe(
-            STALE_PARTICIPANT_LOCKED_TTL_MS,
-        );
-    });
-});
-
-describe('pruneStaleParticipants', () => {
-    it('does not extend an already expired guest seat when stale sockets are discovered after restart', () => {
+describe('pruneDeadConnections', () => {
+    it('keeps guest seats when stale sockets are discovered after restart', () => {
         const room: StoredRoom = {
             ...createTestRoom({
                 hostDeviceId: 'host',
@@ -88,32 +71,34 @@ describe('pruneStaleParticipants', () => {
                 seats: { host: { digest: 'owner' }, guest: { digest: 'guest' } },
             },
         };
-        pruneStaleParticipants(room, 1 + STALE_PARTICIPANT_TTL_MS, () => false);
-        expect(room.participants.guest).toBeUndefined();
-        expect(room.guestSession?.seats.guest).toBeUndefined();
+        expect(pruneDeadConnections(room, () => false)).toBe(true);
+        expect(room.participants.guest?.connectionIds).toEqual([]);
+        expect(room.guestSession?.seats).toEqual({
+            host: { digest: 'owner' },
+            guest: { digest: 'guest' },
+        });
         expect(room.participants.host?.connectionIds).toEqual([]);
         expect(room.hostDeviceId).toBe('host');
     });
 
-    it('removes offline participants after the unlocked grace window', () => {
-        const now = STALE_PARTICIPANT_TTL_MS + 1;
+    it('keeps offline participants in an unlocked room', () => {
         const room = createTestRoom({
             locked: false,
             hostDeviceId: 'host',
             participants: {
-                host: participant('host', { role: 'host', lastSeen: now }),
+                host: participant('host', { role: 'host' }),
                 guest: participant('guest', { lastSeen: 0 }),
             },
         });
 
-        const changed = pruneStaleParticipants(room, now, () => false);
+        const changed = pruneDeadConnections(room, () => false);
 
-        expect(changed).toBe(true);
-        expect(room.participants.guest).toBeUndefined();
+        expect(changed).toBe(false);
+        expect(room.participants.guest).toBeDefined();
         expect(room.participants.host).toBeDefined();
     });
 
-    it('keeps offline allowlist entries longer while locked', () => {
+    it('keeps offline allowlist entries while locked', () => {
         const room = createTestRoom({
             locked: true,
             hostDeviceId: 'host',
@@ -122,20 +107,18 @@ describe('pruneStaleParticipants', () => {
                 guest: participant('guest', { lastSeen: 0 }),
             },
         });
-        const now = STALE_PARTICIPANT_TTL_MS + 1;
-
-        const changed = pruneStaleParticipants(room, now, () => false);
+        const changed = pruneDeadConnections(room, () => false);
 
         expect(changed).toBe(false);
         expect(room.participants.guest).toBeDefined();
     });
 
-    it('promotes the next live host when the primary host is pruned', () => {
+    it('does not promote a live member when the primary host loses its socket', () => {
         const room = createTestRoom({
             locked: false,
             hostDeviceId: 'host',
             participants: {
-                host: participant('host', { role: 'host', lastSeen: 0, joinedAt: 1 }),
+                host: participant('host', { role: 'host', connectionIds: ['gone'] }),
                 guest: participant('guest', {
                     role: 'member',
                     lastSeen: 100,
@@ -144,21 +127,21 @@ describe('pruneStaleParticipants', () => {
                 }),
             },
         });
-        const now = STALE_PARTICIPANT_TTL_MS + 1;
-
-        pruneStaleParticipants(room, now, (id) => id === 'ws-guest');
-
-        expect(room.participants.host).toBeUndefined();
-        expect(room.hostDeviceId).toBe('guest');
-        expect(room.participants.guest?.role).toBe('host');
+        expect(pruneDeadConnections(room, (id) => id === 'ws-guest')).toBe(true);
+        expect(room.participants.host).toMatchObject({ role: 'host', connectionIds: [] });
+        expect(room.hostDeviceId).toBe('host');
+        expect(room.participants.guest).toMatchObject({
+            role: 'member',
+            connectionIds: ['ws-guest'],
+        });
     });
 
-    it('does not promote an agent when the primary host is pruned', () => {
+    it('does not promote an agent when the primary host loses its socket', () => {
         const room = createTestRoom({
             locked: false,
             hostDeviceId: 'host',
             participants: {
-                host: participant('host', { role: 'host', lastSeen: 0, joinedAt: 1 }),
+                host: participant('host', { role: 'host', connectionIds: ['gone'] }),
                 agent: participant('agent', {
                     role: 'member',
                     lastSeen: 100,
@@ -168,12 +151,9 @@ describe('pruneStaleParticipants', () => {
                 }),
             },
         });
-        const now = STALE_PARTICIPANT_TTL_MS + 1;
-
-        pruneStaleParticipants(room, now, (id) => id === 'ws-agent');
-
-        expect(room.participants.host).toBeUndefined();
-        expect(room.hostDeviceId).toBe('');
+        expect(pruneDeadConnections(room, (id) => id === 'ws-agent')).toBe(true);
+        expect(room.participants.host).toMatchObject({ role: 'host', connectionIds: [] });
+        expect(room.hostDeviceId).toBe('host');
         expect(room.participants.agent?.role).toBe('member');
     });
 });
