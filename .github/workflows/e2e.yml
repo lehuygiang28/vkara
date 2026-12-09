@@ -1,0 +1,155 @@
+name: E2E
+
+on:
+    pull_request:
+    push:
+        branches: [main, dev]
+    schedule:
+        - cron: '17 20 * * *'
+    workflow_dispatch:
+
+permissions:
+    contents: read
+
+concurrency:
+    group: e2e-${{ github.event_name }}-${{ github.ref }}
+    cancel-in-progress: true
+
+env:
+    BUN_VERSION: 1.4.4
+    PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.playwright-browsers
+    VKARA_E2E_WEB_PORT: 3100
+    E2E_OUTPUT: apps/web/node_modules/.cache/vkara-e2e/3100
+
+jobs:
+    shards:
+        name: ${{ matrix.device.name }} (${{ matrix.shard }}/2)
+        runs-on: ubuntu-24.04
+        timeout-minutes: 15
+        strategy:
+            fail-fast: false
+            matrix:
+                device:
+                    - { name: 'iPhone 13', browser: webkit }
+                    - { name: 'Pixel 7', browser: chromium }
+                shard: [1, 2]
+        services:
+            redis:
+                image: redis:7.4-alpine
+                ports:
+                    - 6379:6379
+                options: --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 3s --health-retries 5
+        steps:
+            - uses: actions/checkout@v7
+            - uses: oven-sh/setup-bun@v2
+              with:
+                  bun-version: 1.4.4
+            - uses: actions/cache@v5
+              with:
+                  path: ~/.bun/install/cache
+                  key: bun-${{ runner.os }}-${{ runner.arch }}-${{ env.BUN_VERSION }}-${{ hashFiles('bun.lock') }}
+            - run: bun install --frozen-lockfile
+
+            - uses: actions/cache@v5
+              id: browsers
+              with:
+                  path: ${{ env.PLAYWRIGHT_BROWSERS_PATH }}
+                  key: playwright-ubuntu-24.04-${{ runner.arch }}-${{ matrix.device.browser }}-${{ hashFiles('bun.lock') }}
+            - name: Install browser system dependencies
+              run: bun run --cwd apps/web playwright install-deps "$BROWSER"
+              env:
+                  BROWSER: ${{ matrix.device.browser }}
+            - name: Install browser
+              if: steps.browsers.outputs.cache-hit != 'true'
+              run: bun run --cwd apps/web playwright install "$BROWSER"
+              env:
+                  BROWSER: ${{ matrix.device.browser }}
+
+            - name: Hash web build inputs
+              id: source
+              shell: bash
+              run: |
+                  hash=$(git rev-parse HEAD:apps/web HEAD:packages HEAD:package.json HEAD:bun.lock | sha256sum)
+                  printf 'hash=%s\n' "${hash%% *}" >> "$GITHUB_OUTPUT"
+            - uses: actions/cache@v5
+              with:
+                  path: apps/web/.next/cache/webpack/*-development
+                  key: e2e-webpack-ubuntu-24.04-${{ runner.arch }}-${{ env.BUN_VERSION }}-${{ steps.source.outputs.hash }}
+
+            - name: Run Playwright shard
+              env:
+                  DEVICE: ${{ matrix.device.name }}
+                  SHARD: ${{ matrix.shard }}/2
+                  E2E_SCRIPT: ${{ github.event_name == 'schedule' && 'test:e2e:nightly' || 'test:e2e' }}
+              run: bun run "$E2E_SCRIPT" --project="$DEVICE" --shard="$SHARD"
+            - name: Upload failure traces
+              if: failure()
+              uses: actions/upload-artifact@v7
+              with:
+                  name: traces-${{ matrix.device.browser }}-${{ matrix.shard }}
+                  overwrite: true
+                  path: ${{ env.E2E_OUTPUT }}/results/**/trace.zip
+                  include-hidden-files: true
+                  if-no-files-found: ignore
+                  retention-days: 7
+            - name: Upload blob report
+              if: '!cancelled()'
+              uses: actions/upload-artifact@v7
+              with:
+                  name: blob-${{ matrix.device.browser }}-${{ matrix.shard }}
+                  overwrite: true
+                  path: ${{ env.E2E_OUTPUT }}/blob-report/*.zip
+                  include-hidden-files: true
+                  if-no-files-found: ignore
+                  retention-days: 30
+
+    report:
+        name: E2E Result
+        needs: shards
+        if: '!cancelled()'
+        runs-on: ubuntu-24.04
+        timeout-minutes: 5
+        steps:
+            - uses: actions/checkout@v7
+            - uses: oven-sh/setup-bun@v2
+              with:
+                  bun-version: 1.4.4
+            - uses: actions/cache@v5
+              with:
+                  path: ~/.bun/install/cache
+                  key: bun-${{ runner.os }}-${{ runner.arch }}-${{ env.BUN_VERSION }}-${{ hashFiles('bun.lock') }}
+            - run: bun install --frozen-lockfile
+            - uses: actions/download-artifact@v8
+              with:
+                  pattern: blob-*
+                  path: ${{ env.E2E_OUTPUT }}/blob-report
+                  merge-multiple: true
+            - name: Merge blob reports
+              id: merge
+              working-directory: apps/web
+              shell: bash
+              run: |
+                  blobs="$GITHUB_WORKSPACE/$E2E_OUTPUT/blob-report"
+                  shopt -s nullglob
+                  reports=("$blobs"/*.zip)
+                  if (( ${#reports[@]} > 0 )); then
+                      bun run playwright merge-reports --reporter=html "$blobs"
+                  fi
+                  echo "count=${#reports[@]}" >> "$GITHUB_OUTPUT"
+            - name: Upload HTML report
+              if: steps.merge.outputs.count != '0'
+              uses: actions/upload-artifact@v7
+              with:
+                  name: playwright-report
+                  overwrite: true
+                  path: apps/web/playwright-report
+                  retention-days: 7
+            - name: Require all shards to pass
+              env:
+                  SHARD_RESULT: ${{ needs.shards.result }}
+                  REPORT_COUNT: ${{ steps.merge.outputs.count }}
+              run: |
+                  if [ "$SHARD_RESULT" != success ] || [ "$REPORT_COUNT" != 4 ]; then
+                      echo "Shard result: $SHARD_RESULT; reports: $REPORT_COUNT/4. If reports expired, rerun all jobs."
+                      exit 1
+                  fi
