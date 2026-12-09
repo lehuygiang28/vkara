@@ -21,8 +21,10 @@ import type { ClientMessage, TvRoomRestoreState } from '@vkara/validators/ws/cli
 import { applyTvRestoreToRoom } from '@/modules/room/apply-tv-restore';
 import { applyClaimHost, staleParticipantTtlMs } from '@/modules/room/participant-policy';
 import {
+    anyActiveRemoteHostSeat,
     handOffRemoteHost,
     issueResumeCredential,
+    promoteConnectedRemoteHostIfNone,
     verifyResumeCredential,
     type StoredRoom,
 } from './guest-resume';
@@ -148,6 +150,21 @@ function broadcastRoomState(roomId: string, room: Room): void {
     publishToRoom(roomId, { type: 'roomUpdate', room: cleanUpRoomField(room) });
 }
 
+function maybePromotePhoneAfterExplicitLeaveGuestRoom(
+    room: StoredRoom,
+    leavingParticipant: Participant | undefined,
+    isConnected: (id: string) => boolean,
+): void {
+    if (!room.guestSession) return;
+    if (leavingParticipant?.role !== 'host') return;
+    promoteConnectedRemoteHostIfNone(
+        room,
+        Object.values(room.participants),
+        isConnected,
+        staleParticipantTtlMs(room),
+    );
+}
+
 async function getClientInfo(wsId: string): Promise<ClientInfo | null> {
     const clientInfo = await redis.hgetall(`client:${wsId}`);
     if (!clientInfo.roomId) return null;
@@ -208,15 +225,41 @@ export function createRoomService({ wsConnections, sendToClient }: RoomServiceDe
                     evictedClientIds.push(...affected);
                     room.clients = room.clients.filter((id) => !affected.includes(id));
                     if (leavingParticipant) leavingParticipant.connectionIds = [];
-                    handOffRemoteHost(
-                        Object.values(room.participants),
+                    const isConnected = (id: string) =>
+                        room.clients.includes(id) && wsConnections.has(id);
+                    const abandoningPhoneOwner = Boolean(
+                        room.guestSession &&
+                            leavingParticipant &&
+                            leavingDeviceId === room.hostDeviceId &&
+                            !leavingParticipant.isTvConnection,
+                    );
+                    handOffRemoteHost(Object.values(room.participants), leavingParticipant, isConnected);
+                    if (abandoningPhoneOwner && leavingParticipant) {
+                        leavingParticipant.role = 'member';
+                    }
+                    maybePromotePhoneAfterExplicitLeaveGuestRoom(
+                        room,
                         leavingParticipant,
-                        (id) => room.clients.includes(id) && wsConnections.has(id),
+                        isConnected,
                     );
                     if (leavingParticipant) {
-                        if (!room.guestSession || room.hostDeviceId !== leavingDeviceId) {
+                        const keepTvOwnerSeat =
+                            room.guestSession &&
+                            leavingDeviceId === room.hostDeviceId &&
+                            leavingParticipant.isTvConnection;
+                        if (!room.guestSession || !keepTvOwnerSeat) {
                             delete room.participants[leavingDeviceId];
                             if (room.guestSession) delete room.guestSession.seats[leavingDeviceId];
+                        }
+                        if (abandoningPhoneOwner) {
+                            const livePhoneHost = Object.values(room.participants).find(
+                                (p) =>
+                                    p.role === 'host' &&
+                                    !p.isTvConnection &&
+                                    !p.isAgent &&
+                                    p.connectionIds.some(isConnected),
+                            );
+                            room.hostDeviceId = livePhoneHost?.deviceId ?? '';
                         }
                     }
                     if (room.clients.length === 0) {
@@ -399,6 +442,27 @@ export function createRoomService({ wsConnections, sendToClient }: RoomServiceDe
             ) {
                 session.tvBootstrapAvailable = false;
                 participant.role = 'host';
+            } else if (
+                !opts.initialRoom &&
+                session &&
+                !participant.isTvConnection &&
+                !participant.isAgent &&
+                participant.role !== 'host'
+            ) {
+                // Rule C applies to fresh joins and resumes. This member's own seat isn't a host seat.
+                const isConnected = (id: string) =>
+                    room.clients.includes(id) && wsConnections.has(id);
+                if (
+                    !anyActiveRemoteHostSeat(
+                        room,
+                        Object.values(room.participants),
+                        isConnected,
+                        Date.now(),
+                        staleParticipantTtlMs(room),
+                    )
+                ) {
+                    participant.role = 'host';
+                }
             }
         };
         const room = await mutateRoom(roomId, admit, {
@@ -420,7 +484,6 @@ export function createRoomService({ wsConnections, sendToClient }: RoomServiceDe
         if (room.hostDeviceId === opts.deviceId) {
             sendToClient(ws, { type: 'youAreHost' });
         } else if (room.participants[opts.deviceId]?.role === 'host') {
-            // Co-host (e.g. first remote joining a TV-led room).
             sendToClient(ws, { type: 'youAreHost' });
         }
 
