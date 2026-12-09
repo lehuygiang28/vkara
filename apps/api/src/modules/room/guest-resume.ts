@@ -17,8 +17,13 @@ export function remoteHostSeatIsActive(
         return false;
     }
     const seat = room.guestSession?.seats[participant.deviceId];
-    // Owner credential outlives guest offline TTL (see participant-policy prune skip).
-    if (seat && participant.deviceId === room.hostDeviceId) {
+    // Phone-room owner credential outlives offline TTL until explicit leave revokes the seat.
+    if (
+        seat &&
+        participant.deviceId === room.hostDeviceId &&
+        participant.role === 'host' &&
+        room.participants[participant.deviceId]
+    ) {
         return true;
     }
     if (isLiveConnection(participant.connectionIds, isConnected)) return true;

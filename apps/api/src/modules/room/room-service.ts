@@ -227,16 +227,32 @@ export function createRoomService({ wsConnections, sendToClient }: RoomServiceDe
                     if (leavingParticipant) leavingParticipant.connectionIds = [];
                     const isConnected = (id: string) =>
                         room.clients.includes(id) && wsConnections.has(id);
+                    const abandoningPhoneOwner = Boolean(
+                        room.guestSession &&
+                            leavingParticipant &&
+                            leavingDeviceId === room.hostDeviceId &&
+                            !leavingParticipant.isTvConnection,
+                    );
                     handOffRemoteHost(Object.values(room.participants), leavingParticipant, isConnected);
+                    if (abandoningPhoneOwner && leavingParticipant) {
+                        leavingParticipant.role = 'member';
+                    }
                     maybePromotePhoneAfterExplicitLeaveGuestRoom(
                         room,
                         leavingParticipant,
                         isConnected,
                     );
                     if (leavingParticipant) {
-                        if (!room.guestSession || room.hostDeviceId !== leavingDeviceId) {
+                        const keepTvOwnerSeat =
+                            room.guestSession &&
+                            leavingDeviceId === room.hostDeviceId &&
+                            leavingParticipant.isTvConnection;
+                        if (!room.guestSession || !keepTvOwnerSeat) {
                             delete room.participants[leavingDeviceId];
                             if (room.guestSession) delete room.guestSession.seats[leavingDeviceId];
+                        }
+                        if (abandoningPhoneOwner) {
+                            promoteNewHost(room, leavingDeviceId);
                         }
                     }
                     if (room.clients.length === 0) {

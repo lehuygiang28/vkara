@@ -928,14 +928,97 @@ it('resumes only the matching seat, drops stale sockets and preserves live sibli
     expect(publish).toHaveBeenCalledWith(id, expect.objectContaining({ type: 'roomUpdate' }));
 });
 
-it('keeps a late join as member after the phone owner is past offline grace and restores a single host on owner resume', async () => {
+it('does not promote others when a member explicitly leaves while the remote host seat is expired but not pruned', async () => {
+    const { member, room, id, join } = await setup(true);
+    await join();
+    const phone1Id = resumeFor(member.ws).participantId;
+    const phone2 = client('second');
+    await phone2.act({ type: 'joinRoom', roomId: id, password: 'pass' });
+    const phone2Id = resumeFor(phone2.ws).participantId;
+    const phone3 = client('third');
+    await phone3.act({ type: 'joinRoom', roomId: id, password: 'pass' });
+    const phone3Id = resumeFor(phone3.ws).participantId;
+    room().participants[phone1Id]!.connectionIds = ['stale'];
+    room().guestSession!.seats[phone1Id]!.offlineUntil = Date.now() - 1;
+    sockets.delete(member.ws.id);
+
+    await phone2.act({ type: 'leaveRoom' });
+    expect(room().participants[phone3Id]?.role).toBe('member');
+    expect(room().participants[phone2Id]).toBeUndefined();
+});
+
+it('revokes the phone owner seat on explicit leave and promotes the oldest live human', async () => {
+    const { host, member, id, room, join } = await setup();
+    await join();
+    const owner = resumeFor(host.ws);
+    const oldest = resumeFor(member.ws).participantId;
+    const later = client('later');
+    await later.act({ type: 'joinRoom', roomId: id, password: 'pass' });
+    const newer = resumeFor(later.ws).participantId;
+    room().participants[oldest]!.joinedAt = 1;
+    room().participants[newer]!.joinedAt = 2;
+    await client('agent').act({ type: 'joinRoom', roomId: id, password: 'pass', isAgent: true });
+    send.mockClear();
+    await host.act({ type: 'leaveRoom' });
+    expect(room().participants[owner.participantId]).toBeUndefined();
+    expect(room().guestSession!.seats[owner.participantId]).toBeUndefined();
+    expect(room().hostDeviceId).toBe(oldest);
+    expect(room().participants[oldest]?.role).toBe('host');
+    expect(room().participants[newer]?.role).toBe('member');
+    expect(send).toHaveBeenCalledWith(member.ws, { type: 'youAreHost' });
+    await member.act({ type: 'lockRoom' });
+    await expect(host.act({ type: 'reJoinRoom', roomId: id, resume: owner })).rejects.toMatchObject(
+        { code: ErrorCode.RESUME_DENIED },
+    );
+    await member.act({ type: 'unlockRoom' });
+    const ownerAgain = client('owner-again');
+    await ownerAgain.act({ type: 'joinRoom', roomId: id, password: 'pass' });
+    const ownerAgainId = resumeFor(ownerAgain.ws).participantId;
+    expect(room().participants[ownerAgainId]?.role).toBe('member');
+    expect(room().participants[oldest]?.role).toBe('host');
+    expect(room().locked).toBe(false);
+});
+
+it('gives host to a join after the phone owner explicitly left alone', async () => {
+    const { host, room, id } = await setup();
+    const ownerResume = resumeFor(host.ws);
+    await host.act({ type: 'leaveRoom' });
+    expect(room().participants[ownerResume.participantId]).toBeUndefined();
+
+    const late = client('late');
+    send.mockClear();
+    await late.act({ type: 'joinRoom', roomId: id, password: 'pass' });
+    const lateId = resumeFor(late.ws).participantId;
+    expect(room().participants[lateId]?.role).toBe('host');
+    expect(send).toHaveBeenCalledWith(late.ws, { type: 'youAreHost' });
+});
+
+it('promotes a connected phone immediately when the phone owner explicitly leaves', async () => {
+    const { host, member, room, join } = await setup();
+    await join();
+    const memberId = resumeFor(member.ws).participantId;
+    send.mockClear();
+    await host.act({ type: 'leaveRoom' });
+    expect(room().participants[memberId]?.role).toBe('host');
+    expect(send).toHaveBeenCalledWith(member.ws, { type: 'youAreHost' });
+});
+
+it('denies the owner resume credential after an explicit leave', async () => {
+    const { host, id } = await setup();
+    const resume = resumeFor(host.ws);
+    await host.act({ type: 'leaveRoom' });
+    await expect(host.act({ type: 'reJoinRoom', roomId: id, resume })).rejects.toMatchObject({
+        code: ErrorCode.RESUME_DENIED,
+    });
+});
+
+it('keeps the phone owner on disconnect and does not promote a join while the owner is away', async () => {
     const clock = vi.spyOn(Date, 'now').mockReturnValue(1_000_000);
     try {
         const { host, room, id, join } = await setup();
         await join();
         const ownerResume = resumeFor(host.ws);
         const ownerId = ownerResume.participantId;
-        expect(room().hostDeviceId).toBe(ownerId);
 
         await service.leaveCurrentRoom(host.ws);
         clock.mockReturnValue(1_000_000 + STALE_PARTICIPANT_TTL_MS + 1);
@@ -959,58 +1042,16 @@ it('keeps a late join as member after the phone owner is past offline grace and 
     }
 });
 
-it('does not promote others when a member explicitly leaves while the remote host seat is expired but not pruned', async () => {
-    const { member, room, id, join } = await setup(true);
-    await join();
-    const phone1Id = resumeFor(member.ws).participantId;
-    const phone2 = client('second');
-    await phone2.act({ type: 'joinRoom', roomId: id, password: 'pass' });
-    const phone2Id = resumeFor(phone2.ws).participantId;
-    const phone3 = client('third');
-    await phone3.act({ type: 'joinRoom', roomId: id, password: 'pass' });
-    const phone3Id = resumeFor(phone3.ws).participantId;
-    room().participants[phone1Id]!.connectionIds = ['stale'];
-    room().guestSession!.seats[phone1Id]!.offlineUntil = Date.now() - 1;
-    sockets.delete(member.ws.id);
-
-    await phone2.act({ type: 'leaveRoom' });
-    expect(room().participants[phone3Id]?.role).toBe('member');
-    expect(room().participants[phone2Id]).toBeUndefined();
-});
-
-it('keeps the owner seat on explicit leave and hands remote control to the oldest live human', async () => {
-    const { host, member, id, room, join } = await setup();
-    await join();
-    const owner = resumeFor(host.ws);
-    const oldest = resumeFor(member.ws).participantId;
-    const later = client('later');
-    await later.act({ type: 'joinRoom', roomId: id, password: 'pass' });
-    const newer = resumeFor(later.ws).participantId;
-    room().participants[oldest]!.joinedAt = 1;
-    room().participants[newer]!.joinedAt = 2;
-    await client('agent').act({ type: 'joinRoom', roomId: id, password: 'pass', isAgent: true });
-    send.mockClear();
-    await host.act({ type: 'leaveRoom' });
-    expect(room().hostDeviceId).toBe(owner.participantId);
-    expect(room().participants[owner.participantId]?.connectionIds).toEqual([]);
-    expect(room().participants[oldest]?.role).toBe('host');
-    expect(room().participants[newer]?.role).toBe('member');
-    expect(send).toHaveBeenCalledWith(member.ws, { type: 'youAreHost' });
-    await member.act({ type: 'lockRoom' });
-    await host.act({ type: 'reJoinRoom', roomId: id, resume: owner });
-    await host.act({ type: 'unlockRoom' });
-    expect(room().locked).toBe(false);
-});
-
-it('marks a room empty on explicit owner leave and clears the marker when the owner resumes', async () => {
+it('marks a room empty on explicit phone owner leave and clears the marker on a fresh join', async () => {
     const { host, id, room } = await setup();
     const resume = resumeFor(host.ws);
     await host.act({ type: 'leaveRoom' });
     expect(room()).toMatchObject({ clients: [], emptySince: expect.any(Number) });
-    expect(room().guestSession!.seats[resume.participantId]?.offlineUntil).toBeUndefined();
-    await host.act({ type: 'reJoinRoom', roomId: id, resume });
+    expect(room().guestSession!.seats[resume.participantId]).toBeUndefined();
+    const again = client('owner-again');
+    await again.act({ type: 'joinRoom', roomId: id, password: 'pass' });
     expect(room().emptySince).toBeUndefined();
-    expect(room().clients).toEqual([host.ws.id]);
+    expect(room().clients).toEqual([again.ws.id]);
 });
 
 it('persists restored player state but starts with fresh membership and private credentials', async () => {
