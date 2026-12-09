@@ -1,4 +1,4 @@
-import { beforeEach, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ElysiaWS } from 'elysia/ws';
 import { ErrorCode, isValidRoomId, RoomError, type ServerMessage } from '@vkara/room';
 import type { ClientMessage } from '@vkara/validators/ws/client-message';
@@ -160,6 +160,108 @@ it('locks admission, grants and revokes co-host control, then removes the partic
         host.ws,
         expect.objectContaining({ type: 'roomClosed', roomId: id }),
     );
+});
+
+describe('TV createRoom one-shot bootstrap host', () => {
+    it('gives the first phone host and the second phone member in a TV-created room', async () => {
+        const { member, room, id, join } = await setup(true);
+        send.mockClear();
+        await join();
+        const firstId = resumeFor(member.ws).participantId;
+        expect(room().participants[firstId]?.role).toBe('host');
+        expect(send).toHaveBeenCalledWith(member.ws, { type: 'youAreHost' });
+        expect(room().guestSession?.tvBootstrapAvailable).toBe(false);
+
+        const second = client('second');
+        await second.act({ type: 'joinRoom', roomId: id, password: 'pass' });
+        const secondId = resumeFor(second.ws).participantId;
+        expect(room().participants[secondId]?.role).toBe('member');
+        expect(send).not.toHaveBeenCalledWith(second.ws, { type: 'youAreHost' });
+    });
+
+    it('keeps a seated second phone as member while the bootstrap host is offline in grace', async () => {
+        const { member, room, id, join } = await setup(true);
+        await join();
+        const firstId = resumeFor(member.ws).participantId;
+        const second = client('second');
+        await second.act({ type: 'joinRoom', roomId: id, password: 'pass' });
+        const secondId = resumeFor(second.ws).participantId;
+        expect(room().participants[secondId]?.role).toBe('member');
+
+        await service.leaveCurrentRoom(member.ws);
+        expect(room().participants[firstId]?.connectionIds).toEqual([]);
+        expect(room().participants[firstId]?.role).toBe('host');
+        expect(room().guestSession?.seats[firstId]?.offlineUntil).toBeTypeOf('number');
+        expect(room().participants[secondId]?.role).toBe('member');
+    });
+
+    it('does not bootstrap a phone that joins after the one-shot grant was consumed', async () => {
+        const { room, id, join } = await setup(true);
+        await join();
+        const second = client('second');
+        await second.act({ type: 'joinRoom', roomId: id, password: 'pass' });
+        expect(room().guestSession?.tvBootstrapAvailable).toBe(false);
+
+        const third = client('third');
+        send.mockClear();
+        await third.act({ type: 'joinRoom', roomId: id, password: 'pass' });
+        const thirdId = resumeFor(third.ws).participantId;
+        expect(room().participants[thirdId]?.role).toBe('member');
+        expect(send).not.toHaveBeenCalledWith(third.ws, { type: 'youAreHost' });
+    });
+
+    it('does not bootstrap a late phone after the first remote host explicitly left', async () => {
+        const { member, room, id, join } = await setup(true);
+        await join();
+        await member.act({ type: 'leaveRoom' });
+        expect(room().guestSession?.tvBootstrapAvailable).toBe(false);
+
+        const late = client('late');
+        send.mockClear();
+        await late.act({ type: 'joinRoom', roomId: id, password: 'pass' });
+        const lateId = resumeFor(late.ws).participantId;
+        expect(room().participants[lateId]?.role).toBe('member');
+        expect(send).not.toHaveBeenCalledWith(late.ws, { type: 'youAreHost' });
+    });
+
+    it('restores the bootstrap remote host on resume within offline grace', async () => {
+        const clock = vi.spyOn(Date, 'now').mockReturnValue(1_000_000);
+        try {
+            const { member, id, room, join } = await setup(true);
+            await join();
+            const resume = resumeFor(member.ws);
+            await service.leaveCurrentRoom(member.ws);
+            expect(room().guestSession?.seats[resume.participantId]?.offlineUntil).toBeTypeOf(
+                'number',
+            );
+            const replacement = client('replacement');
+            send.mockClear();
+            await replacement.act({ type: 'reJoinRoom', roomId: id, resume });
+            expect(room().participants[resume.participantId]?.role).toBe('host');
+            expect(send).toHaveBeenCalledWith(replacement.ws, { type: 'youAreHost' });
+        } finally {
+            clock.mockRestore();
+        }
+    });
+
+    it('bootstraps only one remote host across two sequential first joins', async () => {
+        const host = client('tv');
+        await host.act({ type: 'createRoom', password: 'party', isTvClient: true });
+        const joined = send.mock.calls.find(([, m]) => m.type === 'roomJoined')?.[1];
+        if (joined?.type !== 'roomJoined') throw Error('missing roomJoined');
+        const id = joined.room.id;
+        const room = () => rooms.get(id)!;
+
+        const first = client('first');
+        const second = client('second');
+        await first.act({ type: 'joinRoom', roomId: id, password: 'party' });
+        await second.act({ type: 'joinRoom', roomId: id, password: 'party' });
+        const hosts = [first, second].filter(
+            (remote) => room().participants[resumeFor(remote.ws).participantId]?.role === 'host',
+        );
+        expect(hosts).toHaveLength(1);
+        expect(room().guestSession?.tvBootstrapAvailable).toBe(false);
+    });
 });
 
 it('resumes a disconnected remote into a locked TV room, but not after explicit leave', async () => {

@@ -5,7 +5,7 @@ const API_PORT = Number(process.env.VKARA_E2E_API_PORT ?? 8100);
 
 export default defineConfig({
     testDir: '.',
-    testMatch: 'mobile-room-rejoin.spec.ts',
+    testMatch: ['mobile-room-rejoin.spec.ts', 'tv-first-phone-host.spec.ts'],
     fullyParallel: false,
     workers: 1,
     forbidOnly: Boolean(process.env.CI),
