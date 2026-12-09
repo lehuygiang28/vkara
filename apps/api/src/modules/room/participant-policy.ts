@@ -1,5 +1,5 @@
 import { ErrorCode, RoomError, type Room } from '@vkara/room';
-import { promoteConnectedRemoteHostIfNone, type StoredRoom } from './guest-resume';
+import type { StoredRoom } from './guest-resume';
 
 /** Offline participants older than this are removed when the room is unlocked. */
 export const STALE_PARTICIPANT_TTL_MS = 5 * 60 * 1000;
@@ -20,23 +20,17 @@ export function canJoinWhenLocked(
     return Boolean(room.participants[deviceId]);
 }
 
-export type PruneStaleParticipantsResult = {
-    changed: boolean;
-    promotedHostDeviceIds: string[];
-};
-
 /** Drop offline participants past the grace window so lock allowlists stay accurate. */
 export function pruneStaleParticipants(
     room: StoredRoom,
     now: number,
     isClientConnected: (clientId: string) => boolean,
-): PruneStaleParticipantsResult {
-    const promotedHostDeviceIds: string[] = [];
+): boolean {
     if (!room.participants || typeof room.participants !== 'object') {
         room.participants = {};
         room.hostDeviceId = room.hostDeviceId ?? '';
         room.locked = Boolean(room.locked);
-        return { changed: true, promotedHostDeviceIds };
+        return true;
     }
 
     const ttlMs = staleParticipantTtlMs(room);
@@ -65,29 +59,16 @@ export function pruneStaleParticipants(
                 ? now >= (seat.offlineUntil ?? Infinity)
                 : now - (participant.lastSeen || 0) > ttlMs)
         ) {
-            const wasRemoteHost =
-                session &&
-                participant.role === 'host' &&
-                !participant.isTvConnection &&
-                !participant.isAgent;
             delete room.participants[deviceId];
             if (session) delete session.seats[deviceId];
             changed = true;
-            if (wasRemoteHost) {
-                const promoted = promoteConnectedRemoteHostIfNone(
-                    room,
-                    Object.values(room.participants),
-                    isClientConnected,
-                    ttlMs,
-                );
-                if (promoted) promotedHostDeviceIds.push(promoted);
-            } else if (!session && room.hostDeviceId === deviceId) {
+            if (!session && room.hostDeviceId === deviceId) {
                 promoteHostAfterStalePrune(room);
             }
         }
     }
 
-    return { changed, promotedHostDeviceIds };
+    return changed;
 }
 
 function promoteHostAfterStalePrune(room: Room): void {

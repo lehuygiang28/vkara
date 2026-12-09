@@ -106,7 +106,7 @@ describe('pruneStaleParticipants', () => {
             },
         });
 
-        const { changed } = pruneStaleParticipants(room, now, () => false);
+        const changed = pruneStaleParticipants(room, now, () => false);
 
         expect(changed).toBe(true);
         expect(room.participants.guest).toBeUndefined();
@@ -124,7 +124,7 @@ describe('pruneStaleParticipants', () => {
         });
         const now = STALE_PARTICIPANT_TTL_MS + 1;
 
-        const { changed } = pruneStaleParticipants(room, now, () => false);
+        const changed = pruneStaleParticipants(room, now, () => false);
 
         expect(changed).toBe(false);
         expect(room.participants.guest).toBeDefined();

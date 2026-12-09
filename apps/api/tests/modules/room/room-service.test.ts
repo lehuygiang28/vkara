@@ -18,7 +18,7 @@ import {
     checkEmbeddable,
     filterYouTubeVideosByEmbeddability,
 } from '@/modules/youtube/resolve-embed-playability';
-import { pruneStaleParticipants, STALE_PARTICIPANT_TTL_MS } from '@/modules/room/participant-policy';
+import { STALE_PARTICIPANT_TTL_MS } from '@/modules/room/participant-policy';
 import {
     touchHttpAgentLastSeen,
     upsertHttpAgentParticipant,
@@ -249,26 +249,18 @@ describe('TV createRoom one-shot bootstrap host', () => {
     });
 
     it('does not promote the second phone while the bootstrap host is still in offline grace', async () => {
-        const clock = vi.spyOn(Date, 'now').mockReturnValue(1_000_000);
-        try {
-            const { host, member, room, id, join } = await setup(true);
-            await join();
-            const firstId = resumeFor(member.ws).participantId;
-            const second = client('second');
-            await second.act({ type: 'joinRoom', roomId: id, password: 'pass' });
-            const secondId = resumeFor(second.ws).participantId;
-            await service.leaveCurrentRoom(member.ws);
-            expect(room().participants[firstId]?.role).toBe('host');
-            await host.act({ type: 'leaveRoom' });
-            expect(room().participants[secondId]?.role).toBe('member');
-            const deadline = Date.now() + STALE_PARTICIPANT_TTL_MS;
-            clock.mockReturnValue(deadline);
-            pruneStaleParticipants(room(), deadline, (clientId) => clientId === second.ws.id);
-            expect(room().participants[firstId]).toBeUndefined();
-            expect(room().participants[secondId]?.role).toBe('host');
-        } finally {
-            clock.mockRestore();
-        }
+        const { host, member, room, id, join } = await setup(true);
+        await join();
+        const firstId = resumeFor(member.ws).participantId;
+        const second = client('second');
+        await second.act({ type: 'joinRoom', roomId: id, password: 'pass' });
+        const secondId = resumeFor(second.ws).participantId;
+        await service.leaveCurrentRoom(member.ws);
+        expect(room().participants[firstId]?.role).toBe('host');
+        expect(room().guestSession?.seats[firstId]?.offlineUntil).toBeTypeOf('number');
+        await host.act({ type: 'leaveRoom' });
+        expect(room().participants[secondId]?.role).toBe('member');
+        expect(room().participants[firstId]?.role).toBe('host');
     });
 
     it('gives host to a phone that joins after the TV explicitly leaves with no phones seated', async () => {

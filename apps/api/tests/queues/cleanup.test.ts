@@ -7,24 +7,17 @@ import { recordOrphanedClientsRemoved, recordRoomReleased } from '@/modules/stat
 import { scheduleCleanupJobs } from '@/queues/cleanup';
 import { captureUnexpected } from '@/sentry';
 
-const { register, scan, load, mutate, close, add, worker, redis, logger, sendToClient, publish, phoneWs } =
-    vi.hoisted(() => {
-        const phoneWs = { id: 'phone', send: vi.fn() };
-        return {
-            register: vi.fn<(job: () => Promise<unknown>) => void>(),
-            scan: vi.fn(),
-            load: vi.fn(),
-            mutate: vi.fn(),
-            close: vi.fn(),
-            add: vi.fn(),
-            worker: vi.fn<(events: EventEmitter) => void>(),
-            redis: { hgetall: vi.fn(), exists: vi.fn(), del: vi.fn() },
-            logger: { debug: vi.fn(), error: vi.fn(), info: vi.fn(), warn: vi.fn() },
-            sendToClient: vi.fn(),
-            publish: vi.fn(),
-            phoneWs,
-        };
-    });
+const { register, scan, load, mutate, close, add, worker, redis, logger } = vi.hoisted(() => ({
+    register: vi.fn<(job: () => Promise<unknown>) => void>(),
+    scan: vi.fn(),
+    load: vi.fn(),
+    mutate: vi.fn(),
+    close: vi.fn(),
+    add: vi.fn(),
+    worker: vi.fn<(events: EventEmitter) => void>(),
+    redis: { hgetall: vi.fn(), exists: vi.fn(), del: vi.fn() },
+    logger: { debug: vi.fn(), error: vi.fn(), info: vi.fn(), warn: vi.fn() },
+}));
 vi.mock('bullmq', () => ({
     Queue: class {
         add = add;
@@ -55,15 +48,7 @@ vi.mock('@/modules/stats/service-stats', () => ({
     recordRoomReleased: vi.fn(),
     recordOrphanedClientsRemoved: vi.fn(),
 }));
-vi.mock('@/server', () => ({
-    closeRoom: close,
-    wsConnections: new Map([
-        ['online', { id: 'online', send: vi.fn() }],
-        ['phone', phoneWs],
-    ]),
-    sendToClient,
-}));
-vi.mock('@/modules/room/room-broadcast', () => ({ publishToRoom: publish }));
+vi.mock('@/server', () => ({ closeRoom: close, wsConnections: new Set(['online']) }));
 vi.mock('@/utils/room-store', () => ({ scanRedisKeys: scan, loadRoom: load, mutateRoom: mutate }));
 vi.mock('@/utils/logger', () => ({ createContextLogger: () => logger }));
 
@@ -71,74 +56,6 @@ const run = register.mock.calls[0][0];
 const events = worker.mock.calls[0][0];
 beforeEach(() => vi.resetAllMocks());
 afterEach(() => vi.restoreAllMocks());
-
-it('notifies phones promoted when a guest remote host seat expires during cleanup', async () => {
-    const now = 1_000_000;
-    vi.spyOn(Date, 'now').mockReturnValue(now);
-    const room: StoredRoom = {
-        ...createTestRoom({
-            id: 'guest-promote',
-            clients: ['phone'],
-            hostDeviceId: 'tv',
-            participants: {
-                tv: {
-                    deviceId: 'tv',
-                    displayName: 'TV',
-                    role: 'member',
-                    joinedAt: 0,
-                    lastSeen: now,
-                    connectionIds: [],
-                    isTvConnection: true,
-                    isAgent: false,
-                },
-                oldHost: {
-                    deviceId: 'oldHost',
-                    displayName: 'Old',
-                    role: 'host',
-                    joinedAt: 1,
-                    lastSeen: 0,
-                    connectionIds: [],
-                    isTvConnection: false,
-                    isAgent: false,
-                },
-                member: {
-                    deviceId: 'member',
-                    displayName: 'Member',
-                    role: 'member',
-                    joinedAt: 2,
-                    lastSeen: now,
-                    connectionIds: ['phone'],
-                    isTvConnection: false,
-                    isAgent: false,
-                },
-            },
-        }),
-        guestSession: {
-            instanceId: 'inst',
-            tvBootstrapAvailable: false,
-            seats: {
-                tv: { digest: 'tv' },
-                oldHost: { digest: 'old', offlineUntil: now },
-                member: { digest: 'mem' },
-            },
-        },
-    };
-    scan.mockResolvedValueOnce(['room:guest-promote']).mockResolvedValueOnce([]);
-    load.mockResolvedValueOnce(room);
-    mutate.mockImplementationOnce((_id: string, update: (r: StoredRoom) => void) => {
-        update(room);
-        return room;
-    });
-
-    expect(await run()).toEqual({ cleanedRoomsCount: 0, orphanedClientsCount: 0 });
-    expect(room.participants.oldHost).toBeUndefined();
-    expect(room.participants.member?.role).toBe('host');
-    expect(publish).toHaveBeenCalledWith(
-        'guest-promote',
-        expect.objectContaining({ type: 'roomUpdate' }),
-    );
-    expect(sendToClient).toHaveBeenCalledWith(phoneWs, { type: 'youAreHost' });
-});
 
 it('prunes disconnected clients but releases only rooms past their empty grace period', async () => {
     const now = 1_000_000;
