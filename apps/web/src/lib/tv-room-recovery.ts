@@ -220,6 +220,16 @@ export function captureTvRoomSnapshot(room: Omit<Room, 'clients'> | null): TvRoo
     };
 }
 
+export function buildTvLayoutCreateRoomMessage(options?: {
+    password?: string;
+}): Omit<Extract<ClientMessage, { type: 'createRoom' }>, 'id' | 'timestamp' | 'requiresAck'> {
+    return {
+        type: 'createRoom',
+        isTvClient: true,
+        password: options?.password,
+    };
+}
+
 export function buildTvRecoveryCreateRoomMessage(
     snapshot: TvRoomSnapshot,
 ): Omit<Extract<ClientMessage, { type: 'createRoom' }>, 'id' | 'timestamp' | 'requiresAck'> {
@@ -252,6 +262,6 @@ export function recoverTvRoom(
         return true;
     }
 
-    ensureConnectedAndSend({ type: 'createRoom', isTvClient: true });
+    ensureConnectedAndSend(buildTvLayoutCreateRoomMessage());
     return true;
 }

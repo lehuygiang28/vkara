@@ -362,7 +362,11 @@ it('offers a phone-remote escape from a narrow player and an explicit room creat
     expect(container.textContent).toContain('tvIdleModeHint');
     expect(findButton('youtubePage.layoutBothAria')).toBeUndefined();
     await click(button('createButton'));
-    expect(send).toHaveBeenCalledWith({ type: 'createRoom', password: undefined });
+    expect(send).toHaveBeenCalledWith({
+        type: 'createRoom',
+        password: undefined,
+        isTvClient: true,
+    });
     await click(button('youtubePage.layoutRemoteDesc'));
     expect(useYouTubeStore.getState().layoutMode).toBe('remote');
 });

@@ -6,6 +6,7 @@ import {
     planTvBootRoomSession,
     planTvInboundSessionEnd,
     planTvRejoinErrorResponse,
+    buildTvLayoutCreateRoomMessage,
     buildTvRecoveryCreateRoomMessage,
     captureTvRoomSnapshot,
     clearTvBootCredentialsAfterExplicitLeave,
@@ -246,7 +247,16 @@ describe('tv-room-recovery', () => {
     it('plain recoverTvRoom create includes isTvClient', () => {
         const send = vi.fn();
         recoverTvRoom(send, null);
-        expect(send).toHaveBeenCalledWith({ type: 'createRoom', isTvClient: true });
+        expect(send).toHaveBeenCalledWith(buildTvLayoutCreateRoomMessage());
+    });
+
+    it('buildTvLayoutCreateRoomMessage always marks TV layout creates', () => {
+        expect(buildTvLayoutCreateRoomMessage()).toEqual({ type: 'createRoom', isTvClient: true });
+        expect(buildTvLayoutCreateRoomMessage({ password: 'secret' })).toEqual({
+            type: 'createRoom',
+            isTvClient: true,
+            password: 'secret',
+        });
     });
 
     it('resolveTvRecoveryPreferredRoomId uses pending rejoin when room is absent', () => {
