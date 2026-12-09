@@ -993,14 +993,66 @@ it('gives host to a join after the phone owner explicitly left alone', async () 
     expect(send).toHaveBeenCalledWith(late.ws, { type: 'youAreHost' });
 });
 
-it('promotes a connected phone immediately when the phone owner explicitly leaves', async () => {
-    const { host, member, room, join } = await setup();
+it('promotes a live phone on owner explicit leave and revokes the owner seat (regression guard)', async () => {
+    const { host, member, room, id, join } = await setup();
     await join();
+    const owner = resumeFor(host.ws);
     const memberId = resumeFor(member.ws).participantId;
     send.mockClear();
     await host.act({ type: 'leaveRoom' });
+    expect(room().participants[owner.participantId]).toBeUndefined();
+    expect(room().guestSession!.seats[owner.participantId]).toBeUndefined();
     expect(room().participants[memberId]?.role).toBe('host');
+    expect(room().hostDeviceId).toBe(memberId);
     expect(send).toHaveBeenCalledWith(member.ws, { type: 'youAreHost' });
+    await expect(host.act({ type: 'reJoinRoom', roomId: id, resume: owner })).rejects.toMatchObject(
+        { code: ErrorCode.RESUME_DENIED },
+    );
+});
+
+it('does not move hostDeviceId to an offline member with stale connectionIds when the phone owner explicitly leaves', async () => {
+    const { host, member, room, id, join } = await setup();
+    await join();
+    const ownerResume = resumeFor(host.ws);
+    const offlineId = resumeFor(member.ws).participantId;
+    room().participants[offlineId]!.connectionIds = ['dead-after-restart'];
+    room().clients = room().clients.filter((cid) => cid !== member.ws.id);
+    sockets.delete(member.ws.id);
+
+    await host.act({ type: 'leaveRoom' });
+    expect(room().participants[offlineId]?.role).toBe('member');
+    expect(room().hostDeviceId).not.toBe(offlineId);
+    expect(room().hostDeviceId).toBe('');
+
+    const late = client('late');
+    send.mockClear();
+    await late.act({ type: 'joinRoom', roomId: id, password: 'pass' });
+    const lateId = resumeFor(late.ws).participantId;
+    expect(room().participants[lateId]?.role).toBe('host');
+    expect(send).toHaveBeenCalledWith(late.ws, { type: 'youAreHost' });
+    await expect(host.act({ type: 'reJoinRoom', roomId: id, resume: ownerResume })).rejects.toMatchObject(
+        { code: ErrorCode.RESUME_DENIED },
+    );
+});
+
+it('does not make the TV host when the phone owner explicitly leaves and the next phone joins', async () => {
+    const { host, room, id } = await setup();
+    const tv = client('tv-member');
+    await tv.act({ type: 'joinRoom', roomId: id, password: 'pass', isTvClient: true });
+    const tvId = resumeFor(tv.ws).participantId;
+    expect(room().participants[tvId]?.role).toBe('member');
+
+    await host.act({ type: 'leaveRoom' });
+    expect(room().participants[tvId]?.role).toBe('member');
+    expect(room().hostDeviceId).toBe('');
+
+    const phone = client('next-phone');
+    send.mockClear();
+    await phone.act({ type: 'joinRoom', roomId: id, password: 'pass' });
+    const phoneId = resumeFor(phone.ws).participantId;
+    expect(room().participants[phoneId]?.role).toBe('host');
+    expect(room().participants[tvId]?.role).toBe('member');
+    expect(send).toHaveBeenCalledWith(phone.ws, { type: 'youAreHost' });
 });
 
 it('denies the owner resume credential after an explicit leave', async () => {

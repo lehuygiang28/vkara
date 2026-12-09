@@ -252,7 +252,14 @@ export function createRoomService({ wsConnections, sendToClient }: RoomServiceDe
                             if (room.guestSession) delete room.guestSession.seats[leavingDeviceId];
                         }
                         if (abandoningPhoneOwner) {
-                            promoteNewHost(room, leavingDeviceId);
+                            const livePhoneHost = Object.values(room.participants).find(
+                                (p) =>
+                                    p.role === 'host' &&
+                                    !p.isTvConnection &&
+                                    !p.isAgent &&
+                                    p.connectionIds.some(isConnected),
+                            );
+                            room.hostDeviceId = livePhoneHost?.deviceId ?? '';
                         }
                     }
                     if (room.clients.length === 0) {
