@@ -443,13 +443,13 @@ export function createRoomService({ wsConnections, sendToClient }: RoomServiceDe
                 session.tvBootstrapAvailable = false;
                 participant.role = 'host';
             } else if (
-                !opts.resumeToken &&
                 !opts.initialRoom &&
                 session &&
                 !participant.isTvConnection &&
                 !participant.isAgent &&
                 participant.role !== 'host'
             ) {
+                // Rule C applies to fresh joins and resumes. This member's own seat isn't a host seat.
                 const isConnected = (id: string) =>
                     room.clients.includes(id) && wsConnections.has(id);
                 if (
