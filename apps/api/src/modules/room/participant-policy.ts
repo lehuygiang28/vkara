@@ -20,17 +20,23 @@ export function canJoinWhenLocked(
     return Boolean(room.participants[deviceId]);
 }
 
+export type PruneStaleParticipantsResult = {
+    changed: boolean;
+    promotedHostDeviceIds: string[];
+};
+
 /** Drop offline participants past the grace window so lock allowlists stay accurate. */
 export function pruneStaleParticipants(
     room: StoredRoom,
     now: number,
     isClientConnected: (clientId: string) => boolean,
-): boolean {
+): PruneStaleParticipantsResult {
+    const promotedHostDeviceIds: string[] = [];
     if (!room.participants || typeof room.participants !== 'object') {
         room.participants = {};
         room.hostDeviceId = room.hostDeviceId ?? '';
         room.locked = Boolean(room.locked);
-        return true;
+        return { changed: true, promotedHostDeviceIds };
     }
 
     const ttlMs = staleParticipantTtlMs(room);
@@ -68,20 +74,20 @@ export function pruneStaleParticipants(
             if (session) delete session.seats[deviceId];
             changed = true;
             if (wasRemoteHost) {
-                promoteConnectedRemoteHostIfNone(
+                const promoted = promoteConnectedRemoteHostIfNone(
                     room,
                     Object.values(room.participants),
                     isClientConnected,
-                    now,
                     ttlMs,
                 );
+                if (promoted) promotedHostDeviceIds.push(promoted);
             } else if (!session && room.hostDeviceId === deviceId) {
                 promoteHostAfterStalePrune(room);
             }
         }
     }
 
-    return changed;
+    return { changed, promotedHostDeviceIds };
 }
 
 function promoteHostAfterStalePrune(room: Room): void {

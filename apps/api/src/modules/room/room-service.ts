@@ -149,6 +149,21 @@ function broadcastRoomState(roomId: string, room: Room): void {
     publishToRoom(roomId, { type: 'roomUpdate', room: cleanUpRoomField(room) });
 }
 
+function maybePromotePhoneAfterTvLeavesGuestRoom(
+    room: StoredRoom,
+    tvParticipant: Participant | undefined,
+    isConnected: (id: string) => boolean,
+): void {
+    if (!tvParticipant?.isTvConnection || !room.guestSession) return;
+    const promoted = promoteConnectedRemoteHostIfNone(
+        room,
+        Object.values(room.participants),
+        isConnected,
+        staleParticipantTtlMs(room),
+    );
+    if (promoted !== undefined) tvParticipant.role = 'member';
+}
+
 async function getClientInfo(wsId: string): Promise<ClientInfo | null> {
     const clientInfo = await redis.hgetall(`client:${wsId}`);
     if (!clientInfo.roomId) return null;
@@ -212,15 +227,7 @@ export function createRoomService({ wsConnections, sendToClient }: RoomServiceDe
                     const isConnected = (id: string) =>
                         room.clients.includes(id) && wsConnections.has(id);
                     handOffRemoteHost(Object.values(room.participants), leavingParticipant, isConnected);
-                    if (leavingParticipant?.isTvConnection && room.guestSession) {
-                        promoteConnectedRemoteHostIfNone(
-                            room,
-                            Object.values(room.participants),
-                            isConnected,
-                            Date.now(),
-                            staleParticipantTtlMs(room),
-                        );
-                    }
+                    maybePromotePhoneAfterTvLeavesGuestRoom(room, leavingParticipant, isConnected);
                     if (leavingParticipant) {
                         if (!room.guestSession || room.hostDeviceId !== leavingDeviceId) {
                             delete room.participants[leavingDeviceId];
@@ -241,6 +248,15 @@ export function createRoomService({ wsConnections, sendToClient }: RoomServiceDe
                         leavingDeviceId !== room.hostDeviceId
                     ) {
                         seat.offlineUntil = Date.now() + staleParticipantTtlMs(room);
+                    }
+                    if (
+                        participant?.isTvConnection &&
+                        participant.connectionIds.length === 0 &&
+                        room.guestSession
+                    ) {
+                        const isConnected = (id: string) =>
+                            room.clients.includes(id) && wsConnections.has(id);
+                        maybePromotePhoneAfterTvLeavesGuestRoom(room, participant, isConnected);
                     }
                     if (room.clients.length === 0) {
                         room.emptySince = Date.now();
@@ -397,7 +413,17 @@ export function createRoomService({ wsConnections, sendToClient }: RoomServiceDe
                 opts.resumeToken ? undefined : opts.displayName,
                 existing?.isAgent ?? opts.isAgent,
             );
-            if (room.hostDeviceId === opts.deviceId) participant.role = 'host';
+            if (room.hostDeviceId === opts.deviceId) {
+                const remoteHostExists = Object.values(room.participants).some(
+                    (p) =>
+                        p.deviceId !== opts.deviceId &&
+                        p.role === 'host' &&
+                        !p.isTvConnection &&
+                        !p.isAgent,
+                );
+                participant.role =
+                    participant.isTvConnection && remoteHostExists ? 'member' : 'host';
+            }
             if (
                 !opts.resumeToken &&
                 !opts.initialRoom &&
@@ -425,10 +451,7 @@ export function createRoomService({ wsConnections, sendToClient }: RoomServiceDe
             requestId: opts.requestId,
             room: cleanUpRoomField(room),
         });
-        if (room.hostDeviceId === opts.deviceId) {
-            sendToClient(ws, { type: 'youAreHost' });
-        } else if (room.participants[opts.deviceId]?.role === 'host') {
-            // Co-host (e.g. first remote joining a TV-led room).
+        if (room.participants[opts.deviceId]?.role === 'host') {
             sendToClient(ws, { type: 'youAreHost' });
         }
 

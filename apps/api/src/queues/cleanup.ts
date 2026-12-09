@@ -5,6 +5,7 @@ import type { Room } from '@vkara/room';
 import { createRedisOptions } from '@vkara/redis';
 
 import { env } from '@/env';
+import { notifyGuestHostPromotions } from '@/modules/room/notify-guest-host-promotion';
 import { pruneStaleParticipants } from '@/modules/room/participant-policy';
 import { recordOrphanedClientsRemoved, recordRoomReleased } from '@/modules/stats/service-stats';
 import {
@@ -13,7 +14,7 @@ import {
     watchRedisClient,
     withCronMonitor,
 } from '@/sentry';
-import { closeRoom, wsConnections } from '@/server';
+import { closeRoom, sendToClient, wsConnections } from '@/server';
 import { createContextLogger } from '@/utils/logger';
 import { loadRoom, mutateRoom, scanRedisKeys } from '@/utils/room-store';
 
@@ -134,28 +135,46 @@ async function cleanupInactiveRooms() {
             const connectedClientIds = getConnectedClientIds(room);
 
             if (connectedClientIds.length > 0) {
-                await mutateRoom(
+                let promotedHostDeviceIds: string[] = [];
+                const liveRoom = await mutateRoom(
                     roomId,
                     (liveRoom) => {
-                        pruneStaleParticipants(liveRoom, now, (clientId) =>
+                        const pruned = pruneStaleParticipants(liveRoom, now, (clientId) =>
                             wsConnections.has(clientId),
                         );
+                        promotedHostDeviceIds = pruned.promotedHostDeviceIds;
                         pruneRoomClients(liveRoom);
                     },
                     { isRejoin: true },
                 );
+                notifyGuestHostPromotions(
+                    roomId,
+                    liveRoom,
+                    promotedHostDeviceIds,
+                    wsConnections,
+                    sendToClient,
+                );
                 continue;
             }
 
+            let promotedHostDeviceIds: string[] = [];
             const emptyRoom = await mutateRoom(
                 roomId,
                 (liveRoom) => {
-                    pruneStaleParticipants(liveRoom, now, (clientId) =>
+                    const pruned = pruneStaleParticipants(liveRoom, now, (clientId) =>
                         wsConnections.has(clientId),
                     );
+                    promotedHostDeviceIds = pruned.promotedHostDeviceIds;
                     pruneRoomClients(liveRoom);
                 },
                 { isRejoin: true },
+            );
+            notifyGuestHostPromotions(
+                roomId,
+                emptyRoom,
+                promotedHostDeviceIds,
+                wsConnections,
+                sendToClient,
             );
 
             const emptySince = emptyRoom.emptySince ?? emptyRoom.lastActivity;

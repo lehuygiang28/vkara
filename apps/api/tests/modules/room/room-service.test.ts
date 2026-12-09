@@ -210,7 +210,42 @@ describe('TV createRoom one-shot bootstrap host', () => {
         expect(send).not.toHaveBeenCalledWith(third.ws, { type: 'youAreHost' });
     });
 
-    it('hands host to a remaining phone when the TV leaves after the bootstrap host explicitly left', async () => {
+    it('hands host to a remaining phone when the TV disconnects after the bootstrap host explicitly left', async () => {
+        const { host, member, room, id, join } = await setup(true);
+        await join();
+        await member.act({ type: 'leaveRoom' });
+        const second = client('second');
+        send.mockClear();
+        await second.act({ type: 'joinRoom', roomId: id, password: 'pass' });
+        const secondId = resumeFor(second.ws).participantId;
+        expect(room().participants[secondId]?.role).toBe('member');
+        await service.leaveCurrentRoom(host.ws);
+        expect(room().participants[secondId]?.role).toBe('host');
+        expect(send).toHaveBeenCalledWith(second.ws, { type: 'youAreHost' });
+        await second.act({ type: 'lockRoom' });
+        expect(room().locked).toBe(true);
+    });
+
+    it('keeps a promoted phone as host when the TV reconnects after disconnect', async () => {
+        const { host, member, room, id, join } = await setup(true);
+        await join();
+        await member.act({ type: 'leaveRoom' });
+        const second = client('second');
+        await second.act({ type: 'joinRoom', roomId: id, password: 'pass' });
+        const secondId = resumeFor(second.ws).participantId;
+        const tvResume = resumeFor(host.ws);
+        await service.leaveCurrentRoom(host.ws);
+        expect(room().participants[secondId]?.role).toBe('host');
+        sockets.delete(host.ws.id);
+        const tvAgain = client('tv-again');
+        send.mockClear();
+        await tvAgain.act({ type: 'reJoinRoom', roomId: id, resume: tvResume, isTvClient: true });
+        expect(room().participants[secondId]?.role).toBe('host');
+        expect(room().participants[tvResume.participantId]?.role).toBe('member');
+        expect(send).not.toHaveBeenCalledWith(tvAgain.ws, { type: 'youAreHost' });
+    });
+
+    it('hands host to a remaining phone when the TV explicitly leaves after the bootstrap host explicitly left', async () => {
         const { host, member, room, id, join } = await setup(true);
         await join();
         await member.act({ type: 'leaveRoom' });
@@ -237,7 +272,7 @@ describe('TV createRoom one-shot bootstrap host', () => {
             const secondId = resumeFor(second.ws).participantId;
             await service.leaveCurrentRoom(member.ws);
             expect(room().participants[firstId]?.role).toBe('host');
-            await host.act({ type: 'leaveRoom' });
+            await service.leaveCurrentRoom(host.ws);
             expect(room().participants[secondId]?.role).toBe('member');
             const deadline = Date.now() + STALE_PARTICIPANT_TTL_MS;
             clock.mockReturnValue(deadline);

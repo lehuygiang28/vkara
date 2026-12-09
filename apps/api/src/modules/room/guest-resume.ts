@@ -40,9 +40,9 @@ export function promoteConnectedRemoteHostIfNone(
     room: StoredRoom,
     participants: Participant[],
     isConnected: (id: string) => boolean,
-    now: number,
     staleTtlMs: number,
-): void {
+): string | undefined {
+    const now = Date.now();
     if (anyActiveRemoteHostSeat(room, participants, isConnected, now, staleTtlMs)) return;
     const remotes = participants.filter(
         (p) => !p.isTvConnection && !p.isAgent && isLiveConnection(p.connectionIds, isConnected),
@@ -50,7 +50,9 @@ export function promoteConnectedRemoteHostIfNone(
     const next = remotes.sort(
         (a, b) => a.joinedAt - b.joinedAt || a.deviceId.localeCompare(b.deviceId),
     )[0];
-    if (next) next.role = 'host';
+    if (!next) return;
+    next.role = 'host';
+    return next.deviceId;
 }
 
 export interface StoredRoom extends Room {
