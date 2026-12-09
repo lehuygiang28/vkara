@@ -107,6 +107,54 @@ it('prunes disconnected clients but releases only rooms past their empty grace p
     expect(recordRoomReleased).toHaveBeenCalledOnce();
 });
 
+it('keeps offline participants and their seats however long they have been offline', async () => {
+    const now = 3_000_000_000;
+    const lastSeen = now - 30 * 24 * 60 * 60 * 1000;
+    vi.spyOn(Date, 'now').mockReturnValue(now);
+    const withOfflineSeat = (id: string, clients: string[]): StoredRoom => ({
+        ...createTestRoom({
+            id,
+            clients,
+            lastActivity: now - 30_000,
+            emptySince: now - 30_000,
+            participants: {
+                singer: {
+                    deviceId: 'singer',
+                    displayName: 'Singer',
+                    role: 'member',
+                    joinedAt: lastSeen,
+                    lastSeen,
+                    connectionIds: ['gone'],
+                    isTvConnection: false,
+                    isAgent: false,
+                },
+            },
+        }),
+        guestSession: {
+            instanceId: id,
+            tvBootstrapAvailable: false,
+            seats: { singer: { digest: 'seat-digest' } },
+        },
+    });
+    const active = withOfflineSeat('active', ['online']);
+    const empty = withOfflineSeat('empty', []);
+    const rooms = new Map([active, empty].map((room) => [room.id, room]));
+    scan.mockResolvedValueOnce(['room:active', 'room:empty']).mockResolvedValueOnce([]);
+    load.mockImplementation((id: string) => rooms.get(id));
+    mutate.mockImplementation((id: string, update: (room: StoredRoom) => void) => {
+        const room = rooms.get(id)!;
+        update(room);
+        return room;
+    });
+
+    expect(await run()).toEqual({ cleanedRoomsCount: 0, orphanedClientsCount: 0 });
+    for (const room of [active, empty]) {
+        expect(room.participants.singer).toMatchObject({ lastSeen, connectionIds: [] });
+        expect(room.guestSession?.seats.singer).toEqual({ digest: 'seat-digest' });
+    }
+    expect(close).not.toHaveBeenCalled();
+});
+
 it('deletes clients with a missing room or over 24 hours offline without a room', async () => {
     const now = 200_000_000;
     vi.spyOn(Date, 'now').mockReturnValue(now);
@@ -217,7 +265,7 @@ it('starts an empty period at the current time when there is no activity timesta
 
     expect(await run()).toEqual({ cleanedRoomsCount: 0, orphanedClientsCount: 0 });
     expect(room.emptySince).toBe(now);
-    expect(room.participants).toEqual({});
+    expect(room.participants.offline?.connectionIds).toEqual([]);
     expect(close).not.toHaveBeenCalled();
 });
 

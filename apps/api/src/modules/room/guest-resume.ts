@@ -5,43 +5,27 @@ function isLiveConnection(connectionIds: string[], isConnected: (id: string) => 
     return connectionIds.some(isConnected);
 }
 
-/** Remote host still entitled to control (connected or within offline grace). */
 export function remoteHostSeatIsActive(
     room: StoredRoom,
     participant: Participant,
     isConnected: (id: string) => boolean,
-    now: number,
-    staleTtlMs: number,
 ): boolean {
     if (participant.isTvConnection || participant.isAgent || participant.role !== 'host') {
         return false;
     }
-    const seat = room.guestSession?.seats[participant.deviceId];
-    // Phone-room owner credential outlives offline TTL until explicit leave revokes the seat.
-    if (
-        seat &&
-        participant.deviceId === room.hostDeviceId &&
-        participant.role === 'host' &&
-        room.participants[participant.deviceId]
-    ) {
-        return true;
-    }
-    if (isLiveConnection(participant.connectionIds, isConnected)) return true;
-    if (!seat) return false;
-    const deadline = seat.offlineUntil ?? participant.lastSeen + staleTtlMs;
-    return now < deadline;
+    // An offline host keeps its seat until an explicit Leave or kick removes it.
+    return (
+        isLiveConnection(participant.connectionIds, isConnected) ||
+        Boolean(room.guestSession?.seats[participant.deviceId])
+    );
 }
 
 export function anyActiveRemoteHostSeat(
     room: StoredRoom,
     participants: Participant[],
     isConnected: (id: string) => boolean,
-    now: number,
-    staleTtlMs: number,
 ): boolean {
-    return participants.some((p) =>
-        remoteHostSeatIsActive(room, p, isConnected, now, staleTtlMs),
-    );
+    return participants.some((p) => remoteHostSeatIsActive(room, p, isConnected));
 }
 
 /** When no remote holds the host seat, give host to the earliest connected phone. */
@@ -49,10 +33,8 @@ export function promoteConnectedRemoteHostIfNone(
     room: StoredRoom,
     participants: Participant[],
     isConnected: (id: string) => boolean,
-    staleTtlMs: number,
 ): string | undefined {
-    const now = Date.now();
-    if (anyActiveRemoteHostSeat(room, participants, isConnected, now, staleTtlMs)) return;
+    if (anyActiveRemoteHostSeat(room, participants, isConnected)) return;
     const remotes = participants.filter(
         (p) => !p.isTvConnection && !p.isAgent && isLiveConnection(p.connectionIds, isConnected),
     );
@@ -68,7 +50,7 @@ export interface StoredRoom extends Room {
     guestSession?: {
         instanceId: string;
         tvBootstrapAvailable: boolean;
-        seats: Record<string, { digest: string; offlineUntil?: number }>;
+        seats: Record<string, { digest: string }>;
     };
 }
 
