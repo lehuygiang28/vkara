@@ -188,8 +188,10 @@ describe('TV createRoom one-shot bootstrap host', () => {
         const secondId = resumeFor(second.ws).participantId;
         expect(room().participants[secondId]?.role).toBe('member');
 
-        sockets.delete(member.ws.id);
+        await service.leaveCurrentRoom(member.ws);
+        expect(room().participants[firstId]?.connectionIds).toEqual([]);
         expect(room().participants[firstId]?.role).toBe('host');
+        expect(room().guestSession?.seats[firstId]?.offlineUntil).toBeTypeOf('number');
         expect(room().participants[secondId]?.role).toBe('member');
     });
 
@@ -228,7 +230,10 @@ describe('TV createRoom one-shot bootstrap host', () => {
             const { member, id, room, join } = await setup(true);
             await join();
             const resume = resumeFor(member.ws);
-            sockets.delete(member.ws.id);
+            await service.leaveCurrentRoom(member.ws);
+            expect(room().guestSession?.seats[resume.participantId]?.offlineUntil).toBeTypeOf(
+                'number',
+            );
             const replacement = client('replacement');
             send.mockClear();
             await replacement.act({ type: 'reJoinRoom', roomId: id, resume });

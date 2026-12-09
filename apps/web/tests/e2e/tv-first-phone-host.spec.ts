@@ -184,6 +184,9 @@ async function openPhoneSettings(page: Page): Promise<void> {
         .getByRole('button', { name: 'More' })
         .click();
     await page.getByRole('menuitem', { name: 'Settings' }).click();
+    await expect(page.getByRole('heading', { name: 'Settings', level: 1 })).toBeVisible({
+        timeout: 30_000,
+    });
 }
 
 async function assertPhoneHasHostLockControl(page: Page): Promise<void> {
