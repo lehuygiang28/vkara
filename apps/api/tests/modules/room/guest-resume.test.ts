@@ -122,6 +122,7 @@ describe('guest-session remote host seats', () => {
     it('remoteHostSeatIsActive honors live connection, offline grace, and non-remote roles', () => {
         const host = participant('host', { role: 'host' });
         const room = guestRoom({ host });
+        room.hostDeviceId = 'host';
         room.guestSession!.seats.host = { digest: 'd' };
         const now = 1_000_000;
         room.guestSession!.seats.host.offlineUntil = now + STALE_PARTICIPANT_TTL_MS;
@@ -133,7 +134,7 @@ describe('guest-session remote host seats', () => {
         );
         room.guestSession!.seats.host.offlineUntil = now - 1;
         expect(remoteHostSeatIsActive(room, host, () => false, now, STALE_PARTICIPANT_TTL_MS)).toBe(
-            false,
+            true,
         );
         const tv = participant('tv', { role: 'host', isTvConnection: true });
         expect(remoteHostSeatIsActive(room, tv, () => true, now, STALE_PARTICIPANT_TTL_MS)).toBe(
@@ -152,9 +153,12 @@ describe('guest-session remote host seats', () => {
         expect(remoteHostSeatIsActive(room, host, () => false, 150, STALE_PARTICIPANT_TTL_MS)).toBe(
             true,
         );
-        const stale = participant('stale', { role: 'host', connectionIds: ['gone'] });
-        room.guestSession!.seats.stale = { digest: 's' };
-        expect(remoteHostSeatIsActive(room, stale, () => false, 0, STALE_PARTICIPANT_TTL_MS)).toBe(
+        const stale = participant('stale', { role: 'host', connectionIds: ['gone'], lastSeen: 100 });
+        room.guestSession!.seats.stale = { digest: 's', offlineUntil: 200 };
+        expect(remoteHostSeatIsActive(room, stale, () => false, 150, STALE_PARTICIPANT_TTL_MS)).toBe(
+            true,
+        );
+        expect(remoteHostSeatIsActive(room, stale, () => false, 250, STALE_PARTICIPANT_TTL_MS)).toBe(
             false,
         );
     });

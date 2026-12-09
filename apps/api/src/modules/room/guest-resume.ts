@@ -16,9 +16,13 @@ export function remoteHostSeatIsActive(
     if (participant.isTvConnection || participant.isAgent || participant.role !== 'host') {
         return false;
     }
-    if (isLiveConnection(participant.connectionIds, isConnected)) return true;
     const seat = room.guestSession?.seats[participant.deviceId];
-    if (!seat || participant.connectionIds.length !== 0) return false;
+    // Owner credential outlives guest offline TTL (see participant-policy prune skip).
+    if (seat && participant.deviceId === room.hostDeviceId) {
+        return true;
+    }
+    if (isLiveConnection(participant.connectionIds, isConnected)) return true;
+    if (!seat) return false;
     const deadline = seat.offlineUntil ?? participant.lastSeen + staleTtlMs;
     return now < deadline;
 }

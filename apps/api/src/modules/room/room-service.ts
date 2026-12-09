@@ -152,9 +152,11 @@ function broadcastRoomState(roomId: string, room: Room): void {
 
 function maybePromotePhoneAfterExplicitLeaveGuestRoom(
     room: StoredRoom,
+    leavingParticipant: Participant | undefined,
     isConnected: (id: string) => boolean,
 ): void {
     if (!room.guestSession) return;
+    if (leavingParticipant?.role !== 'host') return;
     promoteConnectedRemoteHostIfNone(
         room,
         Object.values(room.participants),
@@ -226,7 +228,11 @@ export function createRoomService({ wsConnections, sendToClient }: RoomServiceDe
                     const isConnected = (id: string) =>
                         room.clients.includes(id) && wsConnections.has(id);
                     handOffRemoteHost(Object.values(room.participants), leavingParticipant, isConnected);
-                    maybePromotePhoneAfterExplicitLeaveGuestRoom(room, isConnected);
+                    maybePromotePhoneAfterExplicitLeaveGuestRoom(
+                        room,
+                        leavingParticipant,
+                        isConnected,
+                    );
                     if (leavingParticipant) {
                         if (!room.guestSession || room.hostDeviceId !== leavingDeviceId) {
                             delete room.participants[leavingDeviceId];
