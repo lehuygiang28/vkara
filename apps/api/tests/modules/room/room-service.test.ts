@@ -1089,6 +1089,50 @@ it('does not promote others when a member explicitly leaves while the remote hos
     expect(room().participants[phone2Id]).toBeUndefined();
 });
 
+it('does not promote on a phone owner Leave while another phone host is offline, and that host resumes as host', async () => {
+    const { host, member, room, id, join } = await setup();
+    await join();
+    const resume = resumeFor(member.ws);
+    const coHostId = resume.participantId;
+    await host.act({ type: 'promoteParticipant', targetDeviceId: coHostId });
+    const second = client('second');
+    await second.act({ type: 'joinRoom', roomId: id, password: 'pass' });
+    const secondId = resumeFor(second.ws).participantId;
+
+    await service.leaveCurrentRoom(member.ws);
+    sockets.delete(member.ws.id);
+    expect(room().participants[coHostId]?.role).toBe('host');
+    expect(room().guestSession?.seats[coHostId]?.digest).toBeTypeOf('string');
+
+    await host.act({ type: 'leaveRoom' });
+    expect(room().participants[secondId]?.role).toBe('member');
+    expect(hostIds(room())).toEqual([coHostId]);
+    expect(room().guestSession?.seats[coHostId]?.digest).toBeTypeOf('string');
+
+    await client('a-again').act({ type: 'reJoinRoom', roomId: id, resume });
+    expect(room().participants[coHostId]?.role).toBe('host');
+    expect(hostIds(room())).toEqual([coHostId]);
+});
+
+it('still promotes the oldest live phone on a phone owner Leave when no other host seat exists', async () => {
+    const { host, member, room, id, join } = await setup();
+    await join();
+    const offlineId = resumeFor(member.ws).participantId;
+    const second = client('second');
+    await second.act({ type: 'joinRoom', roomId: id, password: 'pass' });
+    const secondId = resumeFor(second.ws).participantId;
+
+    await service.leaveCurrentRoom(member.ws);
+    sockets.delete(member.ws.id);
+    room().participants[offlineId]!.joinedAt = 1;
+    room().participants[secondId]!.joinedAt = 2;
+
+    await host.act({ type: 'leaveRoom' });
+    expect(room().participants[secondId]?.role).toBe('host');
+    expect(hostIds(room())).toEqual([secondId]);
+    expect(room().participants[offlineId]?.role).toBe('member');
+});
+
 it('revokes the phone owner seat on explicit leave and promotes the oldest live human', async () => {
     const { host, member, id, room, join } = await setup();
     await join();

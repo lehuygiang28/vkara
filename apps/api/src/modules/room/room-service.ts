@@ -228,7 +228,16 @@ export function createRoomService({ wsConnections, sendToClient }: RoomServiceDe
                             leavingDeviceId === room.hostDeviceId &&
                             !leavingParticipant.isTvConnection,
                     );
-                    handOffRemoteHost(Object.values(room.participants), leavingParticipant, isConnected);
+                    const participants = Object.values(room.participants);
+                    if (
+                        !anyActiveRemoteHostSeat(
+                            room,
+                            participants.filter((p) => p !== leavingParticipant),
+                            isConnected,
+                        )
+                    ) {
+                        handOffRemoteHost(participants, leavingParticipant, isConnected);
+                    }
                     if (abandoningPhoneOwner && leavingParticipant) {
                         leavingParticipant.role = 'member';
                     }

@@ -32,9 +32,9 @@ Code: `apps/api/src/modules/room/room-service.ts:leaveRoom` (`removeParticipant:
 
 ### C. Host handoff after an explicit leave, or on a join or resume when no remote host seat remains
 
-After an explicit leave, if no remote host remains, or only the TV is host, a connected phone is promoted. The pick is deterministic: the earliest `joinedAt`, then the smallest `deviceId` by `localeCompare`. If no phone is present, the next phone to join or to successfully resume becomes host.
+After an explicit leave, if no remote host seat remains, connected or offline, or only the TV is host, a connected phone is promoted. The leave-time handoff skips promotion while any other remote host seat exists, so a connected member is not promoted past an offline host. The pick is deterministic: the earliest `joinedAt`, then the smallest `deviceId` by `localeCompare`. If no phone is present, the next phone to join or to successfully resume becomes host.
 
-An offline phone host still holds its seat and counts as a remote host, so rule C promotes nobody while one exists, however long it has been offline. Rule C only applies when no remote host seat exists at all, for example after the only phone host explicitly left or was kicked, or when only the TV is host.
+An offline phone host still holds its seat and counts as a remote host, so rule C promotes nobody while one exists, however long it has been offline, on a join, a resume or another device's explicit leave (including the phone owner's). Rule C only applies when no remote host seat exists at all, for example after the only phone host explicitly left or was kicked, or when only the TV is host.
 
 Why: the phones can keep controlling the room after a host leaves, the same set of connected phones always gives the same result, and a host that only lost its network gets its room back.
 
@@ -98,6 +98,8 @@ Only existing tests are listed. Parameterized names are written as in the source
 | C | An offline host seat blocks promotion on resume | `apps/api/tests/modules/room/room-service.test.ts` | `keeps a resuming phone as member while an offline phone host holds its seat` |
 | C, F | An offline host seat blocks promotion on join and resume after 30 days | `apps/api/tests/modules/room/room-service.test.ts` | `does not promote a joining phone while an offline phone host holds its seat` |
 | C, F | An offline host seat blocks promotion on TV leave, after a brief or long outage | `apps/api/tests/modules/room/room-service.test.ts` | `does not promote phone2 on TV leave when phone1 has stale connectionIds after a $duration outage` |
+| C | Phone owner Leave while another phone host is offline: no promotion, one host seat, the offline host resumes as host | `apps/api/tests/modules/room/room-service.test.ts` | `does not promote on a phone owner Leave while another phone host is offline, and that host resumes as host` |
+| C | Phone owner Leave with no other host seat still promotes the oldest live phone, skipping an offline member | `apps/api/tests/modules/room/room-service.test.ts` | `still promotes the oldest live phone on a phone owner Leave when no other host seat exists` |
 | D | Auto-created TV room: first phone gets host | `apps/web/tests/e2e/tv-first-phone-host.spec.ts` | `auto-created TV room` |
 | D | **Tạo phòng mới** button: first phone gets host | `apps/web/tests/e2e/tv-first-phone-host.spec.ts` | `manual TV lobby create (Tạo phòng mới)` |
 | D, E | Automatic bootstrap gives host to only one of two sequential first joins | `apps/api/tests/modules/room/room-service.test.ts` | `bootstraps only one remote host across two sequential first joins` |
