@@ -147,7 +147,7 @@ describe('playVideoNowInRoom', () => {
             historyQueue: [],
             videoQueue: [video('later')],
         });
-        expect(publishToRoom).toHaveBeenCalledWith('4821', { type: 'replay' });
+        expect(publishToRoom).toHaveBeenCalledWith('4821', { type: 'replay', command: expect.objectContaining({ kind: 'replay', currentTime: 0, videoId: 'now' }) });
     });
 
     it('moves the selected song out of queue and history and archives the old song once', async () => {
@@ -160,7 +160,7 @@ describe('playVideoNowInRoom', () => {
         expect(room.playingNow?.id).toBe('jump');
         expect(room.historyQueue.map((v) => v.id)).toEqual(['now', 'older']);
         expect(room.videoQueue.map((v) => v.id)).toEqual(['first', 'last']);
-        expect(publishToRoom).not.toHaveBeenCalledWith('4821', { type: 'replay' });
+        expect(publishToRoom).not.toHaveBeenCalledWith('4821', expect.objectContaining({ type: 'replay' }));
     });
 
     it('starts the requested video and publishes roomUpdate', async () => {

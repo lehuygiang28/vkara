@@ -169,9 +169,9 @@ it('plays, pauses, clamps skip-back to zero, replays, and enables Next only with
     expect(send.mock.calls.flat()).toEqual([
         { type: 'play' },
         { type: 'pause' },
-        { type: 'seek', time: 0 },
-        { type: 'seek', time: 10 },
-        { type: 'replay' },
+        { type: 'seek', time: 0, commandId: expect.any(String), playbackEpoch: 0 },
+        { type: 'seek', time: 10, commandId: expect.any(String), playbackEpoch: 0 },
+        { type: 'replay', commandId: expect.any(String), playbackEpoch: 0 },
         { type: 'nextVideo' },
     ]);
 });
@@ -308,7 +308,7 @@ it('previews a scrub during a drag, sends one seek on release, and follows room 
 
     await pointer('pointerup', 90);
     expect(progress()?.getAttribute('aria-valuetext')).toBe('0:45');
-    expect(send.mock.calls.flat()).toEqual([{ type: 'seek', time: 45 }]);
+    expect(send.mock.calls.flat()).toEqual([{ type: 'seek', time: 45, commandId: expect.any(String), playbackEpoch: 0 }]);
 
     setRoom({ currentTime: 3 });
     expect(progress()?.getAttribute('aria-valuetext')).toBe('0:03');

@@ -168,6 +168,23 @@ it('keeps a live socket after pong and reconnects when the next heartbeat goes u
     expect(ws()).toMatchObject({ connectionStatus: 'OPEN', connectionEpoch: epoch + 1 });
 });
 
+it('does not retry a seek or replay that could overwrite a newer operator command', () => {
+    const socket = connect();
+    const room = normalizePersistedRoom({ id: '1234' });
+    if (!room) throw new Error('Expected a room fixture');
+    socket.open();
+    socket.receive({ type: 'pong' });
+    ws().sendMessage({ type: 'joinRoom', roomId: room.id });
+    socket.receive({ type: 'roomJoined', room, requestId: socket.requestId('joinRoom'), yourId: 'socket' });
+    ws().sendMessage({ type: 'seek', time: 25, commandId: 'old-seek', playbackEpoch: 1 });
+    ws().sendMessage({ type: 'replay', commandId: 'new-replay', playbackEpoch: 1 });
+    vi.advanceTimersByTime(4_000);
+    expect(socket.sent.slice(2)).toEqual([
+        expect.objectContaining({ type: 'seek', commandId: 'old-seek', requiresAck: false }),
+        expect.objectContaining({ type: 'replay', commandId: 'new-replay', requiresAck: false }),
+    ]);
+});
+
 it('drops unacknowledged commands after three retries and does not replay a cleared room command', () => {
     const socket = connect();
     const room = normalizePersistedRoom({ id: '1234' });

@@ -9,6 +9,7 @@ import { readPlaybackPositionSeconds } from '@/lib/active-playback';
 import { shouldSuppressPlaybackBroadcast } from '@/lib/youtube-playback-sync';
 import {
     acceptSyncPlaybackPositionTime,
+    observePlayback,
     PLAYBACK_TIME_BROADCAST_MIN_INTERVAL_MS,
     shouldBroadcastPlaybackTime,
     type PlaybackTimeSyncState,
@@ -33,25 +34,22 @@ export function usePlaybackPositionSync(): void {
     const lastSentRef = useRef<PlaybackTimeSyncState | undefined>(undefined);
     const prevIsPlayingRef = useRef<boolean | undefined>(undefined);
 
-    const readActiveSeconds = useCallback((): number | null => {
-        const { player, room } = useYouTubeStore.getState();
-        if (!room?.playingNow) {
-            return null;
-        }
-        return readPlaybackPositionSeconds({
-            video: room.playingNow,
-            youtubePlayer: player,
-            roomIsPlaying: room.isPlaying ?? false,
-            roomCurrentTime: room.currentTime ?? 0,
-        });
-    }, []);
-
     const sendSync = useCallback(
-        (seconds: number, force = false) => {
+        (force = false) => {
             if (!roomId || !isRoomSessionReady || !playingNowId) return;
             if (shouldSuppressPlaybackBroadcast()) return;
 
-            const serverTime = useYouTubeStore.getState().room?.currentTime ?? 0;
+            const { room, player, playbackCommandSeen } = useYouTubeStore.getState();
+            if (room?.id !== roomId || room.playingNow?.id !== playingNowId) return;
+            if (room.latestPlaybackCommand && room.latestPlaybackCommand.commandId !== playbackCommandSeen?.commandId) return;
+            const serverTime = room.currentTime;
+            const seconds = readPlaybackPositionSeconds({
+                video: room.playingNow,
+                youtubePlayer: player,
+                roomIsPlaying: room.isPlaying,
+                roomCurrentTime: serverTime,
+            });
+            if (seconds === null) return;
             const accepted = acceptSyncPlaybackPositionTime(serverTime, seconds);
             if (accepted === null) {
                 return;
@@ -68,6 +66,7 @@ export function usePlaybackPositionSync(): void {
                 time: accepted,
                 videoId: playingNowId,
                 force,
+                observation: observePlayback(room),
             });
         },
         [roomId, isRoomSessionReady, playingNowId],
@@ -86,27 +85,18 @@ export function usePlaybackPositionSync(): void {
         prevIsPlayingRef.current = isPlaying;
 
         if (wasPlaying === true && !isPlaying) {
-            const seconds = readActiveSeconds();
-            if (seconds !== null) {
-                sendSync(seconds, true);
-            }
+            sendSync(true);
         }
-    }, [effectiveLayoutMode, roomId, isPlaying, readActiveSeconds, sendSync]);
+    }, [effectiveLayoutMode, roomId, isPlaying, sendSync]);
 
     useEffect(() => {
         if (effectiveLayoutMode === 'remote') return;
         if (!roomId || !isPlaying) return;
 
-        const tick = () => {
-            const seconds = readActiveSeconds();
-            if (seconds === null) {
-                return;
-            }
-            sendSync(seconds);
-        };
+        const tick = () => sendSync();
 
         tick();
         const id = window.setInterval(tick, PERIODIC_SYNC_INTERVAL_MS);
         return () => window.clearInterval(id);
-    }, [effectiveLayoutMode, roomId, isPlaying, readActiveSeconds, sendSync]);
+    }, [effectiveLayoutMode, roomId, isPlaying, sendSync]);
 }

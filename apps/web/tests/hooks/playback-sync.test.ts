@@ -16,7 +16,8 @@ import {
     resetTikTokPlaybackStateForTests,
 } from '@/lib/tiktok-playback-sync';
 import {
-    markUserSeekTarget,
+    markLocalPlaybackCommand,
+    markPlaybackCommandSent,
     resetPlaybackSyncForTests,
 } from '@/lib/youtube-playback-sync';
 import { useActionFeedbackStore } from '@/store/action-feedback-store';
@@ -145,7 +146,7 @@ it('waits for the current socket epoch, then reports a periodic anchor and a for
 
     act(() => useWebSocketStore.setState({ roomSessionEpoch: 2 }));
     expect(send.mock.calls.flat()).toEqual([
-        { type: 'syncPlaybackPosition', time: 12, videoId: song.id, force: false },
+        { type: 'syncPlaybackPosition', time: 12, videoId: song.id, force: false, observation: { playbackEpoch: 0, revision: 0 } },
     ]);
 
     act(() => useYouTubeStore.setState({ layoutMode: 'both' }));
@@ -155,8 +156,8 @@ it('waits for the current socket epoch, then reports a periodic anchor and a for
     setRoom({ isPlaying: false, currentTime: 27 });
     act(() => vi.advanceTimersByTime(30_000));
     expect(send.mock.calls.flat().slice(1)).toEqual([
-        { type: 'syncPlaybackPosition', time: 26, videoId: song.id, force: false },
-        { type: 'syncPlaybackPosition', time: 27, videoId: song.id, force: true },
+        { type: 'syncPlaybackPosition', time: 26, videoId: song.id, force: false, observation: { playbackEpoch: 0, revision: 0 } },
+        { type: 'syncPlaybackPosition', time: 27, videoId: song.id, force: true, observation: { playbackEpoch: 0, revision: 0 } },
     ]);
 });
 
@@ -170,7 +171,7 @@ it('does not report from a remote or an empty player and lets the URL-selected h
 
     setRoom({ isPlaying: true, playingNow: next, currentTime: 1 });
     expect(send.mock.calls.flat()).toEqual([
-        { type: 'syncPlaybackPosition', time: 1, videoId: next.id, force: false },
+        { type: 'syncPlaybackPosition', time: 1, videoId: next.id, force: false, observation: { playbackEpoch: 0, revision: 0 } },
     ]);
 });
 
@@ -194,7 +195,7 @@ it('ignores a TikTok embed until ready, rejecting backward and unacknowledged se
     expect(send).not.toHaveBeenCalled();
 
     useYouTubeStore.getState().setWsId('tv');
-    markUserSeekTarget(40);
+    markPlaybackCommandSent(markLocalPlaybackCommand());
     const receive = useYouTubeStore.getState().handleServerMessage;
     act(() => receive({ type: 'currentTimeChanged', videoId: clip.id, currentTime: 40 }, String));
     report(40);
@@ -204,7 +205,7 @@ it('ignores a TikTok embed until ready, rejecting backward and unacknowledged se
     );
     report(41);
     expect(send.mock.calls.flat()).toEqual([
-        { type: 'syncPlaybackPosition', time: 56, videoId: clip.id, force: false },
+        { type: 'syncPlaybackPosition', time: 56, videoId: clip.id, force: false, observation: { playbackEpoch: 0, revision: 0 } },
     ]);
 
     registerTikTokIframe(null);
@@ -381,8 +382,8 @@ it('reports observed photo indices only from the current host room session', () 
     image(3);
     image(1);
     expect(send.mock.calls.flat()).toEqual([
-        { type: 'syncTikTokPhotoIndex', index: 3, maxIndex: 3, videoId: photo.id },
-        { type: 'syncTikTokPhotoIndex', index: 1, maxIndex: 3, videoId: photo.id },
+        { type: 'syncTikTokPhotoIndex', index: 3, maxIndex: 3, videoId: photo.id, observation: { playbackEpoch: 0, revision: 0 } },
+        { type: 'syncTikTokPhotoIndex', index: 1, maxIndex: 3, videoId: photo.id, observation: { playbackEpoch: 0, revision: 0 } },
     ]);
     setRoom({ playingNow: clip });
     image(4);

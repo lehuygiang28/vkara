@@ -1,4 +1,4 @@
-import type { ClientMessage } from '@vkara/validators/ws/client-message';
+import type { ClientMessage, PlaybackObservation } from '@vkara/validators/ws/client-message';
 import type { CaptionTrack, YouTubeVideo } from '@vkara/youtube';
 
 import type { ErrorCode } from './errors';
@@ -35,6 +35,14 @@ export type AutoPlayCandidate = {
     forVideoId: string;
 };
 
+export type PlaybackCommand = PlaybackObservation & {
+    kind: 'seek' | 'replay';
+    commandId: string;
+    roomId: string;
+    videoId: string;
+    currentTime: number;
+};
+
 export interface Room {
     id: string;
     password?: string;
@@ -62,6 +70,10 @@ export interface Room {
     creatorId: string;
     isPlaying: boolean;
     currentTime: number;
+    /** Advances when the active track occurrence changes, not on seek or replay. */
+    playbackEpoch?: number;
+    /** Latest explicit discontinuity in this occurrence; passive reports never change it. */
+    latestPlaybackCommand?: PlaybackCommand | null;
     /** TikTok photo-post carousel index (synced across clients). */
     tiktokPhotoIndex: number;
     /** Highest image index reported by the TV embed for the current photo post. */
@@ -74,6 +86,21 @@ export interface Room {
     participants: Record<string, Participant>;
     /** Device id of the current host (migratable — moves to the longest-joined member on host leave). */
     hostDeviceId: string;
+}
+
+export function observePlayback(room: Pick<Room, 'playbackEpoch' | 'latestPlaybackCommand'>): PlaybackObservation {
+    return {
+        playbackEpoch: room.playbackEpoch ?? 0,
+        revision: room.latestPlaybackCommand?.revision ?? 0,
+    };
+}
+
+export function matchesPlaybackObservation(
+    room: Pick<Room, 'playbackEpoch' | 'latestPlaybackCommand'>,
+    observation: PlaybackObservation | undefined,
+): boolean {
+    const current = observePlayback(room);
+    return !observation || (observation.playbackEpoch === current.playbackEpoch && observation.revision === current.revision);
 }
 
 export type MessageBase = Pick<ClientMessage, 'id' | 'timestamp'>;
@@ -105,17 +132,24 @@ export type ServerMessage =
     | { type: 'youAreHost' }
     | { type: 'joinTokenMinted'; joinToken: string; roomId: string; exp: number }
     | { type: 'kicked'; reason: string; roomId?: string; participantId?: string }
-    | { type: 'replay' }
+    | { type: 'replay'; command?: PlaybackCommand }
     | { type: 'play' }
     | { type: 'pause' }
     | { type: 'volumeChanged'; volume: number }
-    | { type: 'currentTimeChanged'; currentTime: number; videoId: string | null }
-    | { type: 'playbackSeeked'; currentTime: number; videoId: string | null; sender: string }
+    | { type: 'currentTimeChanged'; currentTime: number; videoId: string | null; observation?: PlaybackObservation }
+    | {
+          type: 'playbackSeeked';
+          currentTime: number;
+          videoId: string | null;
+          sender: string;
+          command?: PlaybackCommand;
+      }
     | {
           type: 'tiktokPhotoIndexChanged';
           index: number;
           maxIndex: number;
           videoId: string | null;
+          observation?: PlaybackObservation;
       };
 
 export type ConnectionStatus = 'CONNECTING' | 'OPEN' | 'CLOSING' | 'CLOSED';

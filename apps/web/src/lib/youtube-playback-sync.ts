@@ -1,3 +1,5 @@
+import { v4 as uuid } from 'uuid';
+
 /** >1080p (1440p/4K when available); YouTube may downgrade based on bandwidth. */
 export const PREFERRED_PLAYBACK_QUALITY: YT.SuggestedVideoQuality = 'highres';
 
@@ -58,11 +60,16 @@ export function isYoutubePlaybackIntentState(state: number): boolean {
     return state === YT.PlayerState.PLAYING || state === YT.PlayerState.PAUSED;
 }
 
-let seekGeneration = 0;
-let pendingUserSeek: { target: number; appliedLocally: boolean } | null = null;
+let pendingCommand: {
+    id: string;
+    appliedLocally: boolean;
+    status: 'waiting-session' | 'sent' | 'rejoined';
+} | null = null;
+let localCommandPrefix: string | undefined;
+let localCommandSequence = 0;
 let suppressPlaybackBroadcast = false;
 
-/** Block TV position sync while a local play/pause/seek has not been acknowledged yet. */
+/** Suppress position reports during player updates driven by a playback command. */
 export function markServerPlaybackCommand(): void {
     suppressPlaybackBroadcast = true;
 }
@@ -71,44 +78,64 @@ export function clearPlaybackBroadcastSuppression(): void {
     suppressPlaybackBroadcast = false;
 }
 
-export function shouldSuppressPlaybackBroadcast(): boolean {
-    return suppressPlaybackBroadcast || pendingUserSeek !== null;
+export function hasPendingPlaybackCommand(): boolean {
+    return pendingCommand !== null && pendingCommand.status !== 'rejoined';
 }
 
-export function receivePlaybackSeek(
-    seconds: number,
-    source: 'local' | 'remote' | 'replay',
+export function shouldSuppressPlaybackBroadcast(): boolean {
+    return suppressPlaybackBroadcast || hasPendingPlaybackCommand();
+}
+
+export function receivePlaybackCommand(
+    commandId: string | undefined,
+    { legacyLocalEcho = false, preserveDeferred = false, preservePending = false } = {},
 ): 'apply' | 'acknowledged' | 'superseded' {
-    if (pendingUserSeek === null) {
-        return 'apply';
+    const localEcho = commandId
+        ? localCommandPrefix !== undefined && commandId.startsWith(localCommandPrefix)
+        : legacyLocalEcho;
+    if (localEcho) {
+        if (commandId && pendingCommand?.id !== commandId) return 'superseded';
+        const appliedLocally = pendingCommand?.appliedLocally ?? true;
+        pendingCommand = null;
+        return appliedLocally ? 'acknowledged' : 'apply';
     }
-    if (source === 'remote' || (source === 'replay' && pendingUserSeek.target !== seconds)) {
-        pendingUserSeek.appliedLocally = false;
-        return 'apply';
-    }
-    if (pendingUserSeek.target !== seconds) {
+    if ((preserveDeferred && pendingCommand?.status === 'waiting-session') ||
+        (preservePending && hasPendingPlaybackCommand())) {
         return 'superseded';
     }
-    const { appliedLocally } = pendingUserSeek;
-    pendingUserSeek = null;
-    clearPlaybackBroadcastSuppression();
-    return appliedLocally ? 'acknowledged' : 'apply';
+    if (pendingCommand) pendingCommand.appliedLocally = false;
+    return 'apply';
 }
 
-export function markUserSeekTarget(seconds: number): number {
-    seekGeneration += 1;
-    suppressPlaybackBroadcast = true;
-    pendingUserSeek = { target: seconds, appliedLocally: true };
-    return seekGeneration;
+export function acknowledgeStalePlaybackCommand(commandId: string): void {
+    if (pendingCommand?.id === commandId) pendingCommand = null;
+}
+
+export function markLocalPlaybackCommand(): string {
+    localCommandPrefix ??= `${uuid()}:`;
+    const id = `${localCommandPrefix}${++localCommandSequence}`;
+    pendingCommand = { id, appliedLocally: true, status: 'waiting-session' };
+    return id;
+}
+
+export function markPlaybackCommandSent(id: string): boolean {
+    if (pendingCommand?.id !== id) return false;
+    pendingCommand.status = 'sent';
+    return true;
+}
+
+export function cancelDeferredPlaybackCommand(id = pendingCommand?.id): void {
+    if (pendingCommand?.status === 'waiting-session' && pendingCommand.id === id) pendingCommand = null;
+}
+
+export function finishPlaybackRejoin(): void {
+    if (pendingCommand?.status === 'sent') pendingCommand.status = 'rejoined';
+    clearPlaybackBroadcastSuppression();
 }
 
 export function markPlaybackTrackChange(): void {
-    pendingUserSeek = null;
+    pendingCommand = null;
     clearPlaybackBroadcastSuppression();
-}
-
-export function getCurrentSeekGeneration(): number {
-    return seekGeneration;
 }
 
 /** Seek the embed immediately when this client initiated the seek. */
@@ -120,7 +147,6 @@ export function applySeekToPlayer(player: YT.Player, targetSeconds: number): voi
 }
 
 export function resetPlaybackSyncForTests(): void {
-    seekGeneration = 0;
     markPlaybackTrackChange();
 }
 

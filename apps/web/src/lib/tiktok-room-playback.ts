@@ -1,4 +1,4 @@
-import type { RawClientMessage } from '@vkara/room';
+import { observePlayback, type RawClientMessage } from '@vkara/room';
 
 import {
     applyRoomPlaybackToTikTok,
@@ -6,7 +6,7 @@ import {
     getTikTokEmbedIsPaused,
     isTikTokPlayerReady,
 } from '@/lib/tiktok-playback-sync';
-import { markServerPlaybackCommand } from '@/lib/youtube-playback-sync';
+import { hasPendingPlaybackCommand, markServerPlaybackCommand } from '@/lib/youtube-playback-sync';
 import { useYouTubeStore } from '@/store/youtubeStore';
 
 /** Wait for iframe to settle after rapid tab hide/show before resuming. */
@@ -62,17 +62,22 @@ export function broadcastTikTokPauseToRoom({
     /** Remember to auto-play when the TV tab becomes visible again (tab-hidden pause only). */
     resumeWhenVisible?: boolean;
 }): number {
-    const room = useYouTubeStore.getState().room;
+    const { room, playbackCommandSeen } = useYouTubeStore.getState();
+    if (
+        room?.playingNow?.id !== videoId || hasPendingPlaybackCommand() ||
+        (room.latestPlaybackCommand && room.latestPlaybackCommand.commandId !== playbackCommandSeen?.commandId)
+    ) {
+        return anchorSeconds ?? room?.currentTime ?? 0;
+    }
     const seconds = anchorSeconds ?? captureTikTokPausePosition();
 
     if (resumeWhenVisible) {
         markBackgroundResume(videoId);
     }
 
-    if (!room?.isPlaying) {
-        return seconds;
-    }
+    if (!room.isPlaying) return seconds;
 
+    const observation = observePlayback(room);
     markServerPlaybackCommand();
     useYouTubeStore.setState((state) => ({
         room: state.room
@@ -88,8 +93,9 @@ export function broadcastTikTokPauseToRoom({
         time: seconds,
         videoId,
         force: true,
+        observation,
     });
-    ensureConnectedAndSend({ type: 'pause' });
+    ensureConnectedAndSend({ type: 'pause', observation });
     return seconds;
 }
 

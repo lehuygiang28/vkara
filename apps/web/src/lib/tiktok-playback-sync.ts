@@ -284,6 +284,8 @@ export function applyRoomPlaybackToTikTok(playing: boolean): void {
 }
 
 export function applySeekToTikTok(seconds: number): void {
+    clearPausePlayingChangeTimer();
+    pauseSnapshotSec = null;
     const clamped = Math.max(0, Math.round(seconds * 10) / 10);
     if (!ready) {
         pending.seekSeconds = clamped;

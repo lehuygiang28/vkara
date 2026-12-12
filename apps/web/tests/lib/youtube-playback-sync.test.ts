@@ -12,8 +12,9 @@ import {
     isYoutubeExplicitlyPaused,
     isYoutubePlaybackIntentState,
     markServerPlaybackCommand,
-    markUserSeekTarget,
-    receivePlaybackSeek,
+    markLocalPlaybackCommand,
+    markPlaybackCommandSent,
+    receivePlaybackCommand,
     resetPlaybackSyncForTests,
     shouldSuppressPlaybackBroadcast,
 } from '@/lib/youtube-playback-sync';
@@ -142,24 +143,28 @@ describe('shouldSuppressPlaybackBroadcast', () => {
     });
 
     it('stays suppressed while a user seek is pending', () => {
-        markUserSeekTarget(0);
+        const id = markLocalPlaybackCommand();
+        markPlaybackCommandSent(id);
         expect(shouldSuppressPlaybackBroadcast()).toBe(true);
-        expect(receivePlaybackSeek(0, 'local')).toBe('acknowledged');
+        expect(receivePlaybackCommand(id)).toBe('acknowledged');
         expect(shouldSuppressPlaybackBroadcast()).toBe(false);
     });
 });
 
-describe('receivePlaybackSeek', () => {
+describe('receivePlaybackCommand', () => {
     beforeEach(() => {
         resetPlaybackSyncForTests();
     });
 
     it('applies an intervening remote seek and the subsequent local echo in server order', () => {
-        markUserSeekTarget(120);
-        expect(receivePlaybackSeek(110, 'local')).toBe('superseded');
-        expect(receivePlaybackSeek(85, 'remote')).toBe('apply');
+        const first = markLocalPlaybackCommand();
+        markPlaybackCommandSent(first);
+        const last = markLocalPlaybackCommand();
+        markPlaybackCommandSent(last);
+        expect(receivePlaybackCommand(first)).toBe('superseded');
+        expect(receivePlaybackCommand('remote')).toBe('apply');
         expect(shouldSuppressPlaybackBroadcast()).toBe(true);
-        expect(receivePlaybackSeek(120, 'local')).toBe('apply');
+        expect(receivePlaybackCommand(last)).toBe('apply');
         expect(shouldSuppressPlaybackBroadcast()).toBe(false);
     });
 });

@@ -132,8 +132,9 @@ describe('rejectTikTokPlayWhileHidden', () => {
             time: 30,
             videoId: 'vid-1',
             force: true,
+            observation: { playbackEpoch: 0, revision: 0 },
         });
-        expect(send).toHaveBeenNthCalledWith(2, { type: 'pause' });
+        expect(send).toHaveBeenNthCalledWith(2, { type: 'pause', observation: { playbackEpoch: 0, revision: 0 } });
         expect(getTikTokBackgroundResumeVideoIdForTests()).toBe('vid-1');
     });
 });

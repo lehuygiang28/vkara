@@ -384,10 +384,10 @@ it('drives playback and the queue with the remote, then auto-hides the player co
     expect(send).toHaveBeenLastCalledWith({ type: 'pause' });
     await remote(417);
     expect(player.seekTo).toHaveBeenLastCalledWith(42, true);
-    expect(send).toHaveBeenLastCalledWith({ type: 'seek', time: 42 });
+    expect(send).toHaveBeenLastCalledWith({ type: 'seek', time: 42, commandId: expect.any(String), playbackEpoch: 0 });
     await remote(412);
     expect(player.seekTo).toHaveBeenLastCalledWith(32, true);
-    expect(send).toHaveBeenLastCalledWith({ type: 'seek', time: 32 });
+    expect(send).toHaveBeenLastCalledWith({ type: 'seek', time: 32, commandId: expect.any(String), playbackEpoch: 0 });
     await remote(10233);
     expect(send).toHaveBeenLastCalledWith({ type: 'nextVideo' });
 
@@ -485,7 +485,7 @@ it.each(['back', 'replay', 'play next', 'countdown'])(
         if (action === 'replay') {
             await remote(13, keys.nextUpReplay);
             expect(player.seekTo).toHaveBeenLastCalledWith(0, true);
-            expect(playbackMessages()).toEqual([{ type: 'replay' }]);
+            expect(playbackMessages()).toEqual([{ type: 'replay', commandId: expect.any(String), playbackEpoch: 0 }]);
         } else if (action === 'back') {
             await remote(10009);
             expect(playbackMessages()).toEqual([]);
@@ -596,7 +596,7 @@ it('keeps the YouTube player across a TikTok song and routes TikTok playback and
     act(() => tiktokEmbed.onPlayingChangeAction?.({ playing: true }));
     expect(send).toHaveBeenCalledExactlyOnceWith({ type: 'play' });
     act(() => tiktokEmbed.onPlayingChangeAction?.({ playing: false }));
-    expect(send).toHaveBeenLastCalledWith({ type: 'pause' });
+    expect(send).toHaveBeenLastCalledWith({ type: 'pause', observation: { playbackEpoch: 0, revision: 0 } });
     act(() => tiktokEmbed.onPlayerErrorAction?.());
     act(() => tiktokEmbed.onPlayerErrorAction?.());
     expect(send.mock.calls.filter(([msg]) => msg.type === 'skipUnplayableVideo')).toEqual([
@@ -697,7 +697,7 @@ it('honors distinct media keys while settings are open and exits only at the roo
     await remote(413);
     expect(send).toHaveBeenLastCalledWith({ type: 'pause' });
     await remote(10232);
-    expect(send).toHaveBeenLastCalledWith({ type: 'replay' });
+    expect(send).toHaveBeenLastCalledWith({ type: 'replay', commandId: expect.any(String), playbackEpoch: 0 });
     expect(settingsOpen()).toBe(true);
 
     await remote(10009);

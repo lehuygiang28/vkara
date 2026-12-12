@@ -42,6 +42,13 @@ export const displayNameSchema = z.string().trim().max(40);
 
 const withBase = <T extends z.ZodRawShape>(shape: T) => messageBaseSchema.extend(shape);
 
+const playbackObservationSchema = z.object({
+    playbackEpoch: z.number().int().nonnegative(),
+    revision: z.number().int().nonnegative(),
+});
+
+export type PlaybackObservation = z.infer<typeof playbackObservationSchema>;
+
 export const wsClientMessageSchema = z.discriminatedUnion('type', [
     withBase({ type: z.literal('ping') }),
     withBase({
@@ -122,16 +129,26 @@ export const wsClientMessageSchema = z.discriminatedUnion('type', [
         videoId: z.string(),
         tracks: z.array(captionTrackSchema),
     }),
-    withBase({ type: z.literal('replay') }),
+    withBase({
+        type: z.literal('replay'),
+        commandId: z.string().min(1).max(100).optional(),
+        playbackEpoch: z.number().int().nonnegative().optional(),
+    }),
     withBase({ type: z.literal('play') }),
-    withBase({ type: z.literal('pause') }),
-    withBase({ type: z.literal('seek'), time: z.number() }),
+    withBase({ type: z.literal('pause'), observation: playbackObservationSchema.optional() }),
+    withBase({
+        type: z.literal('seek'),
+        time: z.number().nonnegative(),
+        commandId: z.string().min(1).max(100).optional(),
+        playbackEpoch: z.number().int().nonnegative().optional(),
+    }),
     withBase({
         type: z.literal('syncPlaybackPosition'),
         time: z.number(),
         /** Must match `room.playingNow.id` so stale TV embed time cannot bleed after next/playNow. */
         videoId: z.string(),
         force: z.boolean().optional(),
+        observation: playbackObservationSchema.optional(),
     }),
     withBase({ type: z.literal('videoFinished') }),
     withBase({ type: z.literal('skipUnplayableVideo'), videoId: z.string() }),
@@ -151,6 +168,7 @@ export const wsClientMessageSchema = z.discriminatedUnion('type', [
         index: z.number().int().nonnegative(),
         maxIndex: z.number().int().nonnegative(),
         videoId: z.string(),
+        observation: playbackObservationSchema.optional(),
     }),
 ]);
 

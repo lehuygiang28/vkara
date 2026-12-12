@@ -6,9 +6,8 @@ import { useShallow } from 'zustand/react/shallow';
 
 import { pendingAutoPlayCandidate } from '@vkara/room';
 
-import { applyPlaybackSeek } from '@/lib/active-playback';
+import { usePlayerAction } from '@/hooks/use-player-action';
 import { ensureConnectedAndSend } from '@/lib/ensure-ws-send';
-import { markServerPlaybackCommand, markUserSeekTarget } from '@/lib/youtube-playback-sync';
 import { useCountdownStore } from '@/store/countdownTimersStore';
 import { useYouTubeStore } from '@/store/youtubeStore';
 
@@ -19,6 +18,7 @@ const TvNextUpOverlay = dynamic(
 
 function TvNextUpGateInner() {
     const shouldShowTimer = useCountdownStore((s) => s.shouldShowTimer);
+    const { handleReplayVideo } = usePlayerAction();
 
     const { playingNowId, nextQueuedVideo } = useYouTubeStore(
         useShallow((s) => ({
@@ -40,21 +40,6 @@ function TvNextUpGateInner() {
             ensureConnectedAndSend({ type: 'videoFinished' });
         }
     }, [dismissNextUp]);
-
-    const handleReplayVideo = useCallback(() => {
-        markUserSeekTarget(0);
-        useYouTubeStore.setState((state) => ({
-            room: state.room ? { ...state.room, currentTime: 0, isPlaying: true } : null,
-        }));
-        const { player, room } = useYouTubeStore.getState();
-        applyPlaybackSeek({
-            video: room?.playingNow,
-            youtubePlayer: player,
-            seconds: 0,
-        });
-        markServerPlaybackCommand();
-        ensureConnectedAndSend({ type: 'replay' });
-    }, []);
 
     const handleNextUpReplay = useCallback(() => {
         dismissNextUp();

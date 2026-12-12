@@ -636,6 +636,7 @@ it('ignores late player updates for the previous video and replays from zero', a
         currentTime: 24,
         videoId: 'active',
         sender: host.ws.id,
+        command: expect.objectContaining({ kind: 'seek', currentTime: 24, videoId: 'active' }),
     });
     await host.act({ type: 'syncPlaybackPosition', time: 45, force: true, videoId: 'old' });
     expect(room().currentTime).toBe(24);
@@ -657,7 +658,7 @@ it('ignores late player updates for the previous video and replays from zero', a
         showQRInPlayer: false,
         volume: 100,
     });
-    expect(publish).toHaveBeenLastCalledWith(id, { type: 'replay' });
+    expect(publish).toHaveBeenLastCalledWith(id, { type: 'replay', command: expect.objectContaining({ kind: 'replay', currentTime: 0 }) });
 });
 
 it('imports playable playlist entries, starts once and skips entries already in the room', async () => {
@@ -851,6 +852,7 @@ it('starts a prioritized song and advances to the suggested song when autoplay i
         type: 'currentTimeChanged',
         currentTime: 12,
         videoId: 'one',
+        observation: { playbackEpoch: 1, revision: 0 },
     });
     await host.act({ type: 'nextVideo' });
     expect(room().playingNow?.id).toBe('two');

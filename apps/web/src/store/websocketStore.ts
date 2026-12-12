@@ -409,7 +409,8 @@ class WebSocketManager {
         const message = {
             id: uuid(),
             timestamp: Date.now(),
-            requiresAck: true,
+            // Retrying a seek or replay can rewind a newer operator command.
+            requiresAck: messageData.type !== 'seek' && messageData.type !== 'replay',
             ...messageData,
         } as ClientMessage;
         const admission =
@@ -520,11 +521,13 @@ class WebSocketManager {
             return message.id;
         }
 
-        this.messageQueue.set(message.id, {
-            message,
-            timestamp: Date.now(),
-            retries: 0,
-        });
+        if (message.requiresAck) {
+            this.messageQueue.set(message.id, {
+                message,
+                timestamp: Date.now(),
+                retries: 0,
+            });
+        }
 
         if (this.socket?.readyState === WebSocket.OPEN) {
             this.sendMessageToServer(message);

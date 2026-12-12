@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect } from 'react';
+import { observePlayback } from '@vkara/room';
 
 import { ensureConnectedAndSend } from '@/lib/ensure-ws-send';
 import { useIsRoomSessionReady } from '@/hooks/use-room-session-ready';
@@ -10,6 +11,7 @@ import {
     setTikTokPhotoImageChangeHandler,
 } from '@/lib/tiktok-playback-sync';
 import { selectTikTokPhotoSyncPlayingNowId } from '@/lib/tiktok-host-store-selectors';
+import { hasPendingPlaybackCommand } from '@/lib/youtube-playback-sync';
 
 /**
  * TV / laptop player reports TikTok photo carousel index to the room so remotes stay in sync.
@@ -34,11 +36,15 @@ export function useTikTokPhotoIndexSync(): void {
         }
 
         setTikTokPhotoImageChangeHandler((index) => {
+            const { room, playbackCommandSeen } = useYouTubeStore.getState();
+            if (room?.playingNow?.id !== photoPlayingNowId || hasPendingPlaybackCommand()) return;
+            if (room.latestPlaybackCommand && room.latestPlaybackCommand.commandId !== playbackCommandSeen?.commandId) return;
             ensureConnectedAndSend({
                 type: 'syncTikTokPhotoIndex',
                 index,
                 maxIndex: getTikTokPhotoMaxImageIndex(),
                 videoId: photoPlayingNowId,
+                observation: observePlayback(room),
             });
         });
 
