@@ -35,7 +35,7 @@
         "format": "prettier --write .",
         "format:check": "prettier --check .",
         "test": "vitest run --config vitest.config.mts",
-        "openspec:validate": "bunx --bun --package @fission-ai/openspec@2.4.0 openspec validate --changes --strict",
+        "openspec:validate": "bun run --bun openspec validate --changes --strict",
         "test:guest-room-reconnect:ci": "bun run openspec:validate && bun run --cwd apps/api test:guest-room-reconnect:integration && bun run ci",
         "test:watch": "vitest --config vitest.config.mts",
         "typecheck": "bun run typecheck:api && bun run typecheck:web",
@@ -47,6 +47,7 @@
     "devDependencies": {
         "@eslint/eslintrc": "^3.3.1",
         "@eslint/js": "^9.28.0",
+        "@fission-ai/openspec": "2.4.0",
         "@next/eslint-plugin-next": "15.5.18",
         "next": "15.5.18",
         "eslint": "^9.28.0",
