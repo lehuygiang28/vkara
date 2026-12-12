@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { ErrorCode, normalizePersistedRoom } from '@vkara/room';
+import { parsePlaybackCommandId } from '@vkara/validators/ws/client-message';
 import type { YouTubeVideo } from '@vkara/youtube';
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -175,14 +176,18 @@ it('does not retry a failed queue lookup or replay it when the same session beco
     expect(search).toHaveBeenCalledTimes(2);
 });
 
-it('sends one epoch-scoped replay when a Play Now link selects the active video', async () => {
+it('sends one sequenced, epoch-scoped replay when a Play Now link selects the active video', async () => {
     params = new URLSearchParams('roomId=4821&name=Guest&play=song&once=replay123');
     await act(() => {
         useYouTubeStore.setState({ room: normalizePersistedRoom({ id: '4821', playingNow: song, playbackEpoch: 8 }) });
         useWebSocketStore.setState({ roomSessionEpoch: 2 });
         root.render(createElement(Probe));
     });
-    expect(send).toHaveBeenCalledExactlyOnceWith({ type: 'replay', playbackEpoch: 8 });
+    expect(send).toHaveBeenCalledTimes(1);
+    const message = send.mock.calls[0]?.[0];
+    expect(message).toMatchObject({ type: 'replay', playbackEpoch: 8 });
+    const id = message?.type === 'replay' && message.commandId;
+    expect(id ? parsePlaybackCommandId(id) : null).toMatchObject({ prefix: expect.any(String), sequence: expect.any(Number) });
 });
 
 it('avoids searching for a blank video ID and forwards the caller abort signal for a valid ID', async () => {

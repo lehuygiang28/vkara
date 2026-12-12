@@ -15,10 +15,11 @@ import {
     setTikTokEmbedPostType,
     setTikTokPlaybackEndHandler,
 } from '@/lib/tiktok-playback-sync';
-import { isPlayerPageHidden } from '@/lib/tiktok-room-playback';
+import { hasPendingTikTokEmbedPause, isPlayerPageHidden } from '@/lib/tiktok-room-playback';
 import { needsPlaybackSeekCorrection } from '@vkara/room';
 import { markServerPlaybackCommand } from '@/lib/youtube-playback-sync';
 import { cn } from '@/lib/utils';
+import { useYouTubeStore } from '@/store/youtubeStore';
 
 type TikTokTvEmbedProps = {
     videoId: string;
@@ -90,6 +91,7 @@ export function TikTokTvEmbed({
         let cancelPauseReconciliation: (() => void) | undefined;
 
         const onMessage = (event: MessageEvent) => {
+            if (!event.source || event.source !== iframeRef.current?.contentWindow) return;
             const data = event.data as {
                 type?: string;
                 value?: unknown;
@@ -117,12 +119,15 @@ export function TikTokTvEmbed({
                     applySeekToTikTok(seekTarget);
                 }
 
-                applyRoomPlaybackToTikTok(autoplayRef.current && !isPlayerPageHidden());
+                applyRoomPlaybackToTikTok(autoplayRef.current && !isPlayerPageHidden() &&
+                    !hasPendingTikTokEmbedPause(useYouTubeStore.getState().room));
             }
 
             if (data.type === 'onStateChange') {
-                cancelPauseReconciliation?.();
-                cancelPauseReconciliation = undefined;
+                if (data.value === 0 || data.value === 1) {
+                    cancelPauseReconciliation?.();
+                    cancelPauseReconciliation = undefined;
+                }
                 if (data.value === 1) {
                     onPlayingChangeRef.current?.({ playing: true });
                 }
@@ -132,6 +137,7 @@ export function TikTokTvEmbed({
                         if (getTikTokEmbedIsPlaying()) {
                             return;
                         }
+                        cancelPauseReconciliation?.();
                         cancelPauseReconciliation = onPlayingChangeRef.current?.({ playing: false, pausedWhileHidden }) || undefined;
                     });
                 }
@@ -153,7 +159,7 @@ export function TikTokTvEmbed({
     }, [videoId, isPhotoPost, closedCaption]);
 
     useEffect(() => {
-        if (autoplay && isPlayerPageHidden()) {
+        if (autoplay && (isPlayerPageHidden() || hasPendingTikTokEmbedPause(useYouTubeStore.getState().room))) {
             return;
         }
         applyRoomPlaybackToTikTok(autoplay);

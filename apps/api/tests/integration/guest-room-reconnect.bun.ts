@@ -160,6 +160,7 @@ test('TV room reconnect, first remote, lock, leave and host handoff over real so
             { type: 'pause', observation: { playbackEpoch, revision: 1 } }, 'errorWithCode',
         );
         expect(pause).toMatchObject({ code: ErrorCode.INVALID_MESSAGE, requestId: expect.any(String) });
+        await sibling.request({ type: 'ping' }, 'pong');
         const start = sibling.messages.length;
         sibling.ws.send(JSON.stringify({ ...a, id: crypto.randomUUID(), timestamp: Date.now() }));
         await sibling.request({ type: 'ping' }, 'pong');

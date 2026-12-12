@@ -15,8 +15,8 @@ import {
     applyPlaybackVolume,
     isTikTokPlayback,
     readPlaybackPositionSeconds,
-    syncTikTokPhotoIndex,
 } from '@/lib/active-playback';
+import { resetTikTokPhotoAfterReplay } from '@/lib/tiktok-playback-sync';
 import { clearTikTokBackgroundResumeIntent } from '@/lib/tiktok-room-playback';
 import {
     cancelDeferredPlaybackCommand,
@@ -280,12 +280,12 @@ export const usePlayerAction = (): PlayerAction => {
 
     const runLocalPlaybackCommand = useCallback(
         async (kind: 'seek' | 'replay', seconds: number) => {
-            const { player, room: original } = useYouTubeStore.getState();
+            const { player, room: original, participantId } = useYouTubeStore.getState();
             if (!original?.playingNow) return;
             // Some player adapters emit state changes while a seek is being dispatched.
             markServerPlaybackCommand();
             const appliedLocally = applyPlaybackSeek({ video: original.playingNow, youtubePlayer: player, seconds });
-            const commandId = markLocalPlaybackCommand(kind, seconds, appliedLocally);
+            const commandId = markLocalPlaybackCommand(kind, seconds, appliedLocally, participantId);
             clearPlaybackBroadcastSuppression();
             useYouTubeStore.setState({
                 room: {
@@ -296,7 +296,7 @@ export const usePlayerAction = (): PlayerAction => {
             });
             if (kind === 'replay') {
                 if (appliedLocally && isTikTokPhotoPost({ video: original.playingNow })) {
-                    syncTikTokPhotoIndex({ video: original.playingNow, index: 0 });
+                    resetTikTokPhotoAfterReplay();
                 }
                 applyPlaybackIntent({
                     video: original.playingNow,

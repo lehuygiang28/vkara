@@ -119,9 +119,13 @@ function playerColumn(props: Partial<React.ComponentProps<typeof PlayerColumn>> 
 }
 
 function tiktokMessage(type: string, value?: unknown) {
+    const iframe = container.querySelector<HTMLIFrameElement>('iframe[title^="TikTok video"]');
+    if (!iframe) throw new Error('Missing TikTok iframe');
+    if (!iframe.contentWindow) Object.defineProperty(iframe, 'contentWindow', { value: { postMessage: vi.fn() } });
     act(() =>
         window.dispatchEvent(
             new MessageEvent('message', {
+                source: iframe.contentWindow,
                 data: { type, value, 'x-tiktok-player': true },
             }),
         ),

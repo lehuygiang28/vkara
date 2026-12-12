@@ -32,6 +32,7 @@ type TikTokPlayerMessage = {
 };
 
 let iframe: HTMLIFrameElement | null = null;
+let playerIdentity = 0;
 let ready = false;
 let currentTimeSec = 0;
 let lastEmbedTime: number | undefined;
@@ -46,6 +47,7 @@ let playbackEndNotified = false;
 let onPlaybackEndHandler: (() => void) | null = null;
 let photoImageIndex = 0;
 let photoMaxImageIndex = 0;
+let photoResetIndex: number | undefined;
 let onPhotoImageChangeHandler: ((index: number) => void) | null = null;
 
 type PendingCommands = {
@@ -190,10 +192,15 @@ function flushPending(): void {
 }
 
 export function registerTikTokIframe(element: HTMLIFrameElement | null): void {
+    if (iframe !== element) playerIdentity++;
     iframe = element;
     if (!element) {
         ready = false;
     }
+}
+
+export function getTikTokPlayerIdentity(): number {
+    return playerIdentity;
 }
 
 export function setTikTokEmbedPostType(photo: boolean): void {
@@ -219,11 +226,22 @@ export function getTikTokPhotoMaxImageIndex(): number {
 /** Image carousel: host → player `navigateTo` (TikTok Embed Player docs). */
 export function navigateTikTokPhotoTo(index: number): void {
     const target = Math.max(0, Math.floor(index));
+    if (photoResetIndex !== undefined) photoResetIndex = target;
     if (!ready) {
         pending.navigateIndex = target;
         return;
     }
     post('navigateTo', target);
+}
+
+export function resetTikTokPhotoAfterReplay(index = 0): void {
+    if (photoImageIndex === index && photoResetIndex === undefined) return;
+    photoResetIndex = index;
+    navigateTikTokPhotoTo(index);
+}
+
+export function isTikTokPhotoResetPending(): boolean {
+    return photoResetIndex !== undefined;
 }
 
 export function navigateTikTokPhotoByDelta(delta: -1 | 1): void {
@@ -345,6 +363,10 @@ export function handleTikTokPlayerMessage(data: TikTokPlayerMessage): void {
             if (!Number.isFinite(index) || index < 0) {
                 break;
             }
+            if (photoResetIndex !== undefined) {
+                if (index !== photoResetIndex) break;
+                photoResetIndex = undefined;
+            }
             photoImageIndex = index;
             photoMaxImageIndex = Math.max(photoMaxImageIndex, index);
             onPhotoImageChangeHandler?.(index);
@@ -380,6 +402,7 @@ export function handleTikTokPlayerMessage(data: TikTokPlayerMessage): void {
 }
 
 export function resetTikTokPlaybackState(): void {
+    playerIdentity++;
     seekSettlement.clear();
     lastEmbedTime = undefined;
     ready = false;
@@ -390,6 +413,7 @@ export function resetTikTokPlaybackState(): void {
     playbackEndNotified = false;
     photoImageIndex = 0;
     photoMaxImageIndex = 0;
+    photoResetIndex = undefined;
     pending = {};
     embedPlayerState = -1;
     pauseSnapshotSec = null;

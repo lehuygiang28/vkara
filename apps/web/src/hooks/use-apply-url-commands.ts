@@ -15,6 +15,7 @@ import {
 } from '@/lib/url-command-policy';
 import { consumeCommandOnce, consumeSessionIntent } from '@/lib/url-command-consume';
 import { hydrateVideoById } from '@/lib/url-command-hydrate';
+import { nextPlaybackCommandId } from '@/lib/youtube-playback-sync';
 import {
     buildReplacedUrl,
     buildStrippedSearch,
@@ -150,7 +151,7 @@ export function useApplyUrlCommands(): void {
             ) {
                 return;
             }
-            send(message);
+            send(message.type === 'replay' ? { ...message, commandId: nextPlaybackCommandId(participantId) } : message);
         };
         void (async () => {
             if (document.next === '1') {
@@ -168,7 +169,7 @@ export function useApplyUrlCommands(): void {
                     const room = useYouTubeStore.getState().room;
                     // A same-video Play Now is an explicit replay; do not queue it for redelivery.
                     sendIfFresh(document.next !== '1' && room?.playingNow?.id === video.id
-                        ? { type: 'replay', playbackEpoch: room.playbackEpoch ?? 0 }
+                         ? { type: 'replay', playbackEpoch: room.playbackEpoch ?? 0 }
                         : { type: 'playNow', video });
                 }
             }

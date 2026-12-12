@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { ErrorCode, normalizePersistedRoom, type PlaybackCommand } from '@vkara/room';
+import { parsePlaybackCommandId } from '@vkara/validators/ws/client-message';
 import type { YouTubeVideo } from '@vkara/youtube';
 import React, { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -329,6 +330,65 @@ it('rewinds immediately offline and sends the replay once after rejoining the sa
     });
     expect(player.seekTo).toHaveBeenCalledTimes(1);
     expect(send).toHaveBeenCalledExactlyOnceWith({ type: 'replay', commandId: expect.any(String), playbackEpoch: 0 });
+});
+
+it('restores the paused iframe after same-video Play Now times out without sending the replay', async () => {
+    const pausedRoom = { ...room, isPlaying: false, currentTime: 60 };
+    vi.stubGlobal('YT', { PlayerState: { PLAYING: 1, PAUSED: 2 } });
+    let playerState = 2;
+    const player = {
+        seekTo: vi.fn(), setVolume: vi.fn(), getPlayerState: () => playerState,
+        playVideo: vi.fn(() => { playerState = 1; }),
+        pauseVideo: vi.fn(() => { playerState = 2; }),
+    };
+    useYouTubeStore.setState({ room: pausedRoom, player: player as unknown as YT.Player });
+    ready.mockResolvedValueOnce(false);
+
+    await act(() => actions.handlePlayVideoNow(song));
+    expect(player.seekTo).toHaveBeenCalledExactlyOnceWith(0, true);
+    expect(player.playVideo).toHaveBeenCalledOnce();
+
+    act(() => useYouTubeStore.getState().handleServerMessage({ type: 'roomJoined', room: pausedRoom, yourId: 'rejoined' }, String));
+    expect(player.seekTo.mock.calls).toEqual([[0, true], [60, true]]);
+    expect(player.pauseVideo).toHaveBeenCalledOnce();
+    expect(useYouTubeStore.getState().room).toMatchObject({ isPlaying: false, currentTime: 60 });
+    expect(send).not.toHaveBeenCalled();
+});
+
+it('keeps command IDs sequenced on resume and gives a fresh participant a new prefix on the same track', async () => {
+    const receive = useYouTubeStore.getState().handleServerMessage;
+    const join = (yourId: string, yourParticipantId: string) => receive({ type: 'roomJoined', room, yourId, yourParticipantId }, String);
+    act(() => join('socket-1', 'seat-1'));
+    await act(() => actions.handleSeekToSeconds(15));
+    act(() => join('socket-2', 'seat-1'));
+    await act(() => actions.handleSeekToSeconds(20));
+    act(() => {
+        receive({ type: 'leftRoom' }, String);
+        join('socket-3', 'seat-2');
+    });
+    await act(() => actions.handlePlayVideoNow(song));
+
+    const [first, resumed, fresh] = send.mock.calls.map(([request]) => parsePlaybackCommandId(request.commandId));
+    expect(first).toMatchObject({ prefix: expect.any(String), sequence: expect.any(Number) });
+    expect(resumed).toEqual({ prefix: first?.prefix, sequence: (first?.sequence ?? 0) + 1 });
+    expect(fresh?.prefix).not.toBe(first?.prefix);
+    expect(fresh).toMatchObject({ prefix: expect.any(String), sequence: 1 });
+});
+
+it('does not send an offline replay under a different participant after reconnect', async () => {
+    const wait = Promise.withResolvers<boolean>();
+    ready.mockReturnValueOnce(wait.promise);
+    useYouTubeStore.setState({ participantId: 'old-seat' });
+    const pending = actions.handlePlayVideoNow(song);
+
+    await act(async () => {
+        useYouTubeStore.getState().handleServerMessage({ type: 'roomJoined', room, yourId: 'replacement', yourParticipantId: 'new-seat' }, String);
+        wait.resolve(true);
+        await pending;
+    });
+
+    expect(useYouTubeStore.getState().room).toMatchObject({ currentTime: 12, isPlaying: false });
+    expect(send).not.toHaveBeenCalled();
 });
 
 it('keeps an offline replay playing through a paused rejoin and sends it before the latest seek', async () => {

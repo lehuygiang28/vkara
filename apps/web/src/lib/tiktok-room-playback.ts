@@ -1,13 +1,14 @@
-import { observePlayback, type RawClientMessage } from '@vkara/room';
+import { observePlayback, type RawClientMessage, type Room } from '@vkara/room';
 
 import {
     acceptsTikTokPosition,
     applyRoomPlaybackToTikTok,
     captureTikTokPausePosition,
     getTikTokEmbedIsPaused,
+    getTikTokPlayerIdentity,
     isTikTokPlayerReady,
 } from '@/lib/tiktok-playback-sync';
-import { hasPendingPlaybackCommand, markServerPlaybackCommand } from '@/lib/youtube-playback-sync';
+import { getPendingAppliedReplayId, hasPendingPlaybackCommand, markServerPlaybackCommand } from '@/lib/youtube-playback-sync';
 import { useYouTubeStore } from '@/store/youtubeStore';
 
 /** Wait for iframe to settle after rapid tab hide/show before resuming. */
@@ -101,33 +102,61 @@ export function broadcastTikTokPauseToRoom({
     return seconds;
 }
 
-/** Wait for the seek echo before publishing a settled iframe pause with the new revision. */
+type ActiveRoom = Omit<Room, 'clients'>;
+type PendingEmbedPause = {
+    room: ActiveRoom;
+    playerIdentity: number;
+    seenCommandId: string | undefined;
+    localReplayId: string | undefined;
+    resumeWhenVisible: boolean;
+};
+
+let pendingEmbedPause: PendingEmbedPause | undefined;
+
+function matchesEmbedPause(pause: PendingEmbedPause, room: ActiveRoom | null): room is ActiveRoom {
+    if (!getTikTokEmbedIsPaused() || pause.playerIdentity !== getTikTokPlayerIdentity() ||
+        room?.id !== pause.room.id || room.creatorId !== pause.room.creatorId ||
+        (room.playbackEpoch ?? 0) !== (pause.room.playbackEpoch ?? 0) ||
+        room.playingNow?.id !== pause.room.playingNow?.id) return false;
+    const pendingReplayId = getPendingAppliedReplayId();
+    if (pendingReplayId !== undefined && pendingReplayId !== pause.localReplayId) return false;
+    const command = room.latestPlaybackCommand;
+    return command?.kind !== 'replay' || command.commandId === pause.seenCommandId || command.commandId === pause.localReplayId;
+}
+
+export function hasPendingTikTokEmbedPause(room: ActiveRoom | null): boolean {
+    return pendingEmbedPause !== undefined && matchesEmbedPause(pendingEmbedPause, room);
+}
+
 export function reconcileTikTokEmbedPause(options: Parameters<typeof broadcastTikTokPauseToRoom>[0]): () => void {
-    const initial = useYouTubeStore.getState().room;
-    if (initial?.playingNow?.id !== options.videoId) return () => {};
-    let active = true;
-    const reconcile = () => {
-        if (!active) return true;
-        const { room, playbackCommandSeen } = useYouTubeStore.getState();
-        if (room?.id !== initial.id || room?.creatorId !== initial.creatorId ||
-            room?.playbackEpoch !== initial.playbackEpoch || room?.playingNow?.id !== options.videoId) return true;
-        if (hasPendingPlaybackCommand() || (room.latestPlaybackCommand &&
-            room.latestPlaybackCommand.commandId !== playbackCommandSeen?.commandId)) return false;
-        active = false;
-        if (room.latestPlaybackCommand?.kind !== 'replay' ||
-            room.latestPlaybackCommand.commandId === initial.latestPlaybackCommand?.commandId) {
-            broadcastTikTokPauseToRoom(options);
-        }
-        return true;
+    const initial = useYouTubeStore.getState();
+    if (initial.room?.playingNow?.id !== options.videoId) return () => {};
+    if (!hasPendingPlaybackCommand() &&
+        (!initial.room.latestPlaybackCommand || initial.room.latestPlaybackCommand.commandId === initial.playbackCommandSeen?.commandId)) {
+        broadcastTikTokPauseToRoom(options);
+        return () => {};
+    }
+    const pause: PendingEmbedPause = {
+        room: initial.room,
+        playerIdentity: getTikTokPlayerIdentity(),
+        seenCommandId: initial.playbackCommandSeen?.commandId,
+        localReplayId: getPendingAppliedReplayId(),
+        resumeWhenVisible: options.resumeWhenVisible === true,
     };
-    if (reconcile()) return () => {};
-    const unsubscribe = useYouTubeStore.subscribe(() => {
-        if (!getTikTokEmbedIsPaused() || reconcile()) cancel();
-    });
-    const timeout = setTimeout(() => cancel(), 15_000);
+    pendingEmbedPause = pause;
+    const unsubscribe = useYouTubeStore.subscribe(reconcile);
+
+    function reconcile({ room, playbackCommandSeen }: ReturnType<typeof useYouTubeStore.getState>) {
+        if (pendingEmbedPause !== pause || !matchesEmbedPause(pause, room)) return cancel();
+        if (hasPendingPlaybackCommand() || (room.latestPlaybackCommand &&
+            room.latestPlaybackCommand.commandId !== playbackCommandSeen?.commandId)) return;
+        cancel();
+        broadcastTikTokPauseToRoom(options);
+        if (pause.resumeWhenVisible) resumeTikTokAfterBackgroundIfNeeded(options);
+    }
+
     function cancel() {
-        active = false;
-        clearTimeout(timeout);
+        if (pendingEmbedPause === pause) pendingEmbedPause = undefined;
         unsubscribe();
     }
     return cancel;
@@ -173,7 +202,7 @@ function performTikTokVisibilityResume({
     }
 
     const hasBackgroundIntent = backgroundResumeVideoId === videoId;
-    const embedDrifted = room.isPlaying && getTikTokEmbedIsPaused();
+    const embedDrifted = room.isPlaying && getTikTokEmbedIsPaused() && !hasPendingTikTokEmbedPause(room);
 
     if (!hasBackgroundIntent && !embedDrifted) {
         return;
@@ -239,7 +268,7 @@ export function resumeTikTokAfterBackgroundIfNeeded({
     const room = useYouTubeStore.getState().room;
     const shouldSchedule =
         backgroundResumeVideoId === videoId ||
-        (room?.playingNow?.id === videoId && room.isPlaying && getTikTokEmbedIsPaused());
+        (room?.playingNow?.id === videoId && room.isPlaying && getTikTokEmbedIsPaused() && !hasPendingTikTokEmbedPause(room));
 
     if (!shouldSchedule) {
         return false;

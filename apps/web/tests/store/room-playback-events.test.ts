@@ -13,7 +13,7 @@ import { beginVolumeGesture, endVolumeGesture, resetVolumeRemoteSyncForTests } f
 import { useRoomRejoinSecretStore } from '@/store/roomRejoinSecretStore';
 import { useRoomSettingsStore } from '@/store/roomSettingsStore';
 import { useYouTubeStore } from '@/store/youtubeStore';
-import { handleTikTokPlayerMessage, registerTikTokIframe, resetTikTokPlaybackState } from '@/lib/tiktok-playback-sync';
+import { handleTikTokPlayerMessage, navigateTikTokPhotoTo, registerTikTokIframe, resetTikTokPlaybackState } from '@/lib/tiktok-playback-sync';
 
 const state = useYouTubeStore.getState;
 const room = normalizePersistedRoom({ id: 'living-room', lastActivity: 1 })!;
@@ -157,13 +157,16 @@ it('recovers just the latest missed explicit seek on rejoin and not a stale pass
     expect(player.seekTo).toHaveBeenCalledExactlyOnceWith(10, true);
 });
 
-it('uses the replay command once and rejects delayed seeks from the old occurrence of the same song', () => {
+it.each([true, false])('uses the snapshot anchor for a new occurrence of the same song (has command: %s)', (hasLatest) => {
     const { player, active } = setupRetainedPlayer();
-    const latest = { ...seek('restart', 1, 0, 2), kind: 'replay' as const };
-    receive({ type: 'roomJoined', room: { ...active, playbackEpoch: 2, latestPlaybackCommand: latest }, yourId: 'tv-new' });
+    const latest = seek('second-occurrence', 1, 10, 2);
+    receive({ type: 'roomJoined', room: { ...active, playbackEpoch: 2, currentTime: 45, latestPlaybackCommand: hasLatest ? latest : null }, yourId: 'tv-new' });
     echo(seek('old', 99, 42));
-    receive({ type: 'replay', command: latest });
-    expect(player.seekTo).toHaveBeenCalledExactlyOnceWith(0, true);
+    if (hasLatest) echo(latest);
+    expect(state().room?.currentTime).toBe(45);
+    receive({ type: 'roomJoined', room: { ...active, playbackEpoch: 2, currentTime: 50, latestPlaybackCommand: hasLatest ? latest : null }, yourId: 'tv-newer' });
+    expect(player.seekTo).toHaveBeenCalledExactlyOnceWith(45, true);
+    expect(state().room?.currentTime).toBe(50);
 });
 
 it('does not rewind an optimistic replay when its room snapshot arrives before the echo', () => {
@@ -216,6 +219,25 @@ it('resets a retained TikTok carousel when recovering a missed replay', () => {
     const latest = { ...seek('missed', 2, 0), kind: 'replay' } as const;
     receive({ type: 'roomJoined', room: { ...active, latestPlaybackCommand: latest, tiktokPhotoIndex: 0 }, yourId: 'tv-new' });
     expect(postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: 'navigateTo', value: 0 }), '*');
+});
+
+it.each([true, false])('restores a retained TikTok carousel after an unconfirmed replay (reset observed: %s)', (observedReset) => {
+    const photo = { ...song, type: 'photo' as const, url: 'https://www.tiktok.com/@artist/photo/1234567890123456789' };
+    const postMessage = vi.fn();
+    registerTikTokIframe({ contentWindow: { postMessage } } as unknown as HTMLIFrameElement);
+    handleTikTokPlayerMessage({ type: 'onPlayerReady', 'x-tiktok-player': true });
+    handleTikTokPlayerMessage({ type: 'onImageChange', value: 3, 'x-tiktok-player': true });
+    navigateTikTokPhotoTo(0);
+    if (observedReset) handleTikTokPlayerMessage({ type: 'onImageChange', value: 0, 'x-tiktok-player': true });
+    const snapshot = { ...room, playingNow: photo, playbackEpoch: 1, currentTime: 12, tiktokPhotoIndex: 3 };
+    state().setRoom({ ...snapshot, currentTime: 0, isPlaying: true });
+    markPlaybackCommandSent(markLocalPlaybackCommand('replay', 0, true));
+    postMessage.mockClear();
+
+    receive({ type: 'roomJoined', room: snapshot, yourId: 'tv-new' });
+
+    expect(state().room).toMatchObject({ currentTime: 12, isPlaying: false, tiktokPhotoIndex: 3 });
+    expect(postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: 'navigateTo', value: 3 }), '*');
 });
 
 it('accepts idle and active snapshots in sequence and ignores a late snapshot after leaving', () => {

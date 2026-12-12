@@ -66,10 +66,12 @@ type PendingCommand = {
     kind: 'seek' | 'replay';
     seconds: number;
     appliedLocally: boolean;
-    status: 'waiting-session' | 'sent';
+    status: 'waiting-session' | 'sent' | 'cancelled';
     priorReplayId?: string;
+    appliedReplayId?: string;
 };
 let pendingCommand: PendingCommand | null = null;
+let localCommandParticipant: string | null = null;
 let localCommandPrefix: string | undefined;
 let localCommandSequence = 0;
 let suppressPlaybackBroadcast = false;
@@ -93,6 +95,10 @@ export function hasPendingPlaybackCommand(): boolean {
     return pendingCommand !== null;
 }
 
+export function getPendingAppliedReplayId(): string | undefined {
+    return pendingCommand?.status === 'cancelled' ? undefined : pendingCommand?.appliedReplayId;
+}
+
 export function isPlaybackCommandAwaitingEcho(id: string): boolean {
     return pendingCommand?.id === id && pendingCommand.status === 'sent';
 }
@@ -103,20 +109,24 @@ export function shouldSuppressPlaybackBroadcast(): boolean {
 
 export function receivePlaybackCommand(
     commandId: string,
-    { rejoining = false } = {},
+    { rejoining = false, kind }: { rejoining?: boolean; kind?: PendingCommand['kind'] } = {},
 ): 'apply' | 'acknowledged' | 'superseded' {
     if (pendingCommand?.id === commandId) {
         const { appliedLocally } = pendingCommand;
         pendingCommand = null;
         return appliedLocally ? 'acknowledged' : 'apply';
     }
-    const isEarlierLocalEcho = pendingCommand && localCommandPrefix && commandId.startsWith(localCommandPrefix) &&
+    const isEarlierLocalEcho = pendingCommand?.status === 'sent' && localCommandPrefix &&
+        pendingCommand.id.startsWith(localCommandPrefix) && commandId.startsWith(localCommandPrefix) &&
         Number(commandId.slice(localCommandPrefix.length)) < Number(pendingCommand.id.slice(localCommandPrefix.length));
     if (pendingCommand?.status === 'waiting-session' ||
         (!rejoining && isEarlierLocalEcho)) {
         return 'superseded';
     }
-    if (pendingCommand) pendingCommand.appliedLocally = false;
+    if (pendingCommand) {
+        pendingCommand.appliedLocally = false;
+        if (kind === 'replay') pendingCommand.appliedReplayId = undefined;
+    }
     return 'apply';
 }
 
@@ -126,13 +136,23 @@ export function acknowledgeStalePlaybackCommand(commandId: string): boolean {
     return true;
 }
 
-export function markLocalPlaybackCommand(kind: PendingCommand['kind'], seconds: number, appliedLocally: boolean): string {
+export function nextPlaybackCommandId(participantId: string | null): string {
+    if (localCommandParticipant !== participantId) {
+        localCommandParticipant = participantId;
+        localCommandPrefix = undefined;
+        localCommandSequence = 0;
+    }
     localCommandPrefix ??= `${uuid()}:`;
-    const id = `${localCommandPrefix}${++localCommandSequence}`;
+    return `${localCommandPrefix}${++localCommandSequence}`;
+}
+
+export function markLocalPlaybackCommand(kind: PendingCommand['kind'], seconds: number, appliedLocally: boolean, participantId: string | null = null): string {
+    const id = nextPlaybackCommandId(participantId);
     const priorReplayId = kind === 'seek' && pendingCommand?.status === 'waiting-session'
         ? (pendingCommand.kind === 'replay' ? pendingCommand.id : pendingCommand.priorReplayId)
         : undefined;
-    pendingCommand = { id, kind, seconds, appliedLocally, status: 'waiting-session', priorReplayId };
+    const appliedReplayId = kind === 'replay' && appliedLocally ? id : pendingCommand?.appliedReplayId;
+    pendingCommand = { id, kind, seconds, appliedLocally, status: 'waiting-session', priorReplayId, appliedReplayId };
     return id;
 }
 
@@ -147,14 +167,16 @@ export function markPlaybackCommandSent(id: string): PendingCommand | null {
 }
 
 export function cancelDeferredPlaybackCommand(id = pendingCommand?.id): void {
-    if (pendingCommand?.status === 'waiting-session' && pendingCommand.id === id) pendingCommand = null;
+    if (pendingCommand?.status !== 'waiting-session' || pendingCommand.id !== id) return;
+    if (pendingCommand.appliedLocally || pendingCommand.appliedReplayId) pendingCommand.status = 'cancelled';
+    else pendingCommand = null;
 }
 
-export function finishPlaybackRejoin(): boolean {
-    if (pendingCommand?.status !== 'sent') return false;
-    const { appliedLocally } = pendingCommand;
+export function finishPlaybackRejoin(): Pick<PendingCommand, 'appliedLocally' | 'appliedReplayId'> | null {
+    if (!pendingCommand || pendingCommand.status === 'waiting-session') return null;
+    const reconciled = pendingCommand;
     pendingCommand = null;
-    return appliedLocally;
+    return reconciled;
 }
 
 export function markPlaybackTrackChange(): void {
@@ -178,6 +200,9 @@ export function applySeekToPlayer(player: YT.Player, targetSeconds: number): boo
 
 export function resetPlaybackSyncForTests(): void {
     markPlaybackTrackChange();
+    localCommandParticipant = null;
+    localCommandPrefix = undefined;
+    localCommandSequence = 0;
 }
 
 /**

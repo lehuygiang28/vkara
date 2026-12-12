@@ -15,8 +15,8 @@ it('synchronizes the iframe on ready, defers pause, and handles a single end per
     vi.useFakeTimers();
     const root = createRoot(document.body.appendChild(document.createElement('main')));
     const props = { videoId: 'one', autoplay: true, volume: 0, startSeconds: 20, onReadyAction: vi.fn(), onEndedAction: vi.fn(), onPlayerErrorAction: vi.fn(), onPlayingChangeAction: vi.fn() };
-    function message(type: string, value?: number) {
-        window.dispatchEvent(new MessageEvent('message', { data: { 'x-tiktok-player': true, type, value } }));
+    function message(type: string, value?: number, source = document.querySelector('iframe')?.contentWindow) {
+        window.dispatchEvent(new MessageEvent('message', { source, data: { 'x-tiktok-player': true, type, value } }));
     }
     try {
         act(() => root.render(h(TikTokTvEmbed, props)));
@@ -47,8 +47,13 @@ it('synchronizes the iframe on ready, defers pause, and handles a single end per
         expect(props.onEndedAction).toHaveBeenCalledOnce();
         message('onPlayerError');
         act(() => root.render(h(TikTokTvEmbed, { videoId: 'two', autoplay: false, closedCaption: true, onEndedAction: props.onEndedAction })));
-        expect(document.querySelector('iframe')).not.toBe(frame);
+        const replacement = document.querySelector('iframe');
+        if (!replacement) throw new Error('Missing replacement player');
+        expect(replacement).not.toBe(frame);
+        Object.defineProperty(replacement, 'contentWindow', { configurable: true, value: { postMessage: vi.fn() } });
         message('onPlayerReady');
+        message('onStateChange', 0, frame.contentWindow);
+        expect(props.onEndedAction).toHaveBeenCalledOnce();
         message('onStateChange', 0);
         expect(props.onEndedAction).toHaveBeenCalledTimes(2);
         act(() => root.render(null));
