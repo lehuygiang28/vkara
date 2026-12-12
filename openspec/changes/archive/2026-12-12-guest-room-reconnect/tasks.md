@@ -11,4 +11,4 @@
 ## 3. Release proof
 
 - [x] 3.1 Add real Redis/WebSocket scenarios and scoped 100% coverage enforcement.
-- [x] 3.2 Integrate the combined CI proof and run it successfully; run `bun run test:guest-room-reconnect:ci` (defined in [package.json](../../../package.json)).
+- [x] 3.2 Integrate the combined CI proof and run it successfully; run `bun run test:guest-room-reconnect:ci` (defined in [package.json](../../../../package.json)).

@@ -2,7 +2,7 @@
 
 The web app and realtime API can use different origins; TV shells load the hosted web app. Current device IDs are client-controlled, room codes are short and reusable, and the room record lives in Redis.
 
-> **Superseded seat lifetime.** The offline seat TTL in this design (5 minutes unlocked, 24 hours locked, with `offlineUntil` and a grace fallback) was superseded by the persistent-seat policy in [PR #35](https://github.com/lehuygiang28/vkara/pull/35). Seats and roles now persist while a device is disconnected, with no time limit, until an explicit Leave, a kick, or deletion of the room. [docs/room-roles.md](../../../docs/room-roles.md) (rules B, C, E, F) is the source of truth for seat and role rules.
+> **Superseded seat lifetime.** The offline seat TTL in this design (5 minutes unlocked, 24 hours locked, with `offlineUntil` and a grace fallback) was superseded by the persistent-seat policy in [PR #35](https://github.com/lehuygiang28/vkara/pull/35). Seats and roles now persist while a device is disconnected, with no time limit, until an explicit Leave, a kick, or deletion of the room. [docs/room-roles.md](../../../../docs/room-roles.md) (rules B, C, E, F) is the source of truth for seat and role rules.
 
 ## Goals / Non-Goals
 
