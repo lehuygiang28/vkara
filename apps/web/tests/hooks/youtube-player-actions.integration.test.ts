@@ -249,6 +249,29 @@ it('applies seeks immediately but does not broadcast a superseded seek after rec
     expect(send.mock.calls).toEqual([[{ type: 'seek', time: 60 }]]);
 });
 
+it('sends the selected seek target even if a passive anchor arrives while waiting for the room', async () => {
+    let reconnect!: (ready: boolean) => void;
+    ready.mockReturnValueOnce(
+        new Promise((resolve) => {
+            reconnect = resolve;
+        }),
+    );
+    const pending = actions.handleSeekToSeconds(25);
+    expect(useYouTubeStore.getState().room?.currentTime).toBe(25);
+
+    await act(async () => {
+        useYouTubeStore.getState().handleServerMessage(
+            { type: 'currentTimeChanged', videoId: song.id, currentTime: 40 },
+            String,
+        );
+        expect(useYouTubeStore.getState().room?.currentTime).toBe(40);
+        reconnect(true);
+        await pending;
+    });
+
+    expect(send).toHaveBeenCalledExactlyOnceWith({ type: 'seek', time: 25 });
+});
+
 it.each([
     { label: 'left the room', replacement: null },
     { label: 'joined a different room', replacement: { ...room, id: 'other' } },

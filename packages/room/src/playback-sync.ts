@@ -4,7 +4,7 @@ export const PLAYBACK_TIME_BROADCAST_MIN_INTERVAL_MS = 15_000;
 /** Always broadcast when the position jumps by at least this many seconds. */
 export const PLAYBACK_TIME_BROADCAST_MIN_DELTA_SEC = 10;
 
-/** Skip seekTo on the TV player when echo drift is within this tolerance. */
+/** Skip iframe position correction on startup when drift is within this tolerance. */
 export const PLAYBACK_PLAYER_DRIFT_TOLERANCE_SEC = 2;
 
 export type PlaybackTimeSyncState = {
@@ -68,23 +68,6 @@ export function needsPlaybackSeekCorrection(playerSeconds: number, targetSeconds
     const player = Math.floor(playerSeconds);
     const target = Math.floor(targetSeconds);
     return Math.abs(player - target) > PLAYBACK_PLAYER_DRIFT_TOLERANCE_SEC;
-}
-
-/**
- * Skip cloning room state when a playback-time echo would not seek and is within drift tolerance.
- * Used on dedicated TV hosts to avoid ~15s store churn from self-echoed `currentTimeChanged`.
- */
-export function isRedundantPlaybackTimeStoreUpdate(
-    roomSeconds: number,
-    targetSeconds: number,
-    needsSeek: boolean,
-): boolean {
-    if (needsSeek) {
-        return false;
-    }
-    const room = Math.floor(roomSeconds);
-    const target = Math.floor(targetSeconds);
-    return Math.abs(target - room) <= PLAYBACK_PLAYER_DRIFT_TOLERANCE_SEC;
 }
 
 export function shouldBroadcastPlaybackTime(

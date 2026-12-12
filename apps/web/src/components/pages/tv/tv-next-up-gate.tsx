@@ -42,8 +42,7 @@ function TvNextUpGateInner() {
     }, [dismissNextUp]);
 
     const handleReplayVideo = useCallback(() => {
-        const previous = useYouTubeStore.getState().room?.currentTime ?? 0;
-        markUserSeekTarget(0, previous);
+        markUserSeekTarget(0);
         useYouTubeStore.setState((state) => ({
             room: state.room ? { ...state.room, currentTime: 0, isPlaying: true } : null,
         }));

@@ -91,6 +91,22 @@ describe('captureTikTokPausePosition', () => {
         vi.useRealTimers();
     });
 
+    it('waits for the first timestamp rather than extrapolating from the Unix epoch', () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(1_700_000_000_000);
+        handleTikTokPlayerMessage({ type: 'onPlayerReady', 'x-tiktok-player': true });
+        expect(getTikTokSeekBaseSeconds(true)).toBe(0);
+
+        handleTikTokPlayerMessage({ type: 'onStateChange', value: 1, 'x-tiktok-player': true });
+        handleTikTokPlayerMessage({
+            type: 'onCurrentTime',
+            value: { currentTime: 1, duration: 60 },
+            'x-tiktok-player': true,
+        });
+        vi.advanceTimersByTime(1000);
+        expect(getTikTokSeekBaseSeconds(true)).toBe(2);
+    });
+
     it('freezes extrapolation when embed reports pause', () => {
         vi.useFakeTimers();
         vi.setSystemTime(0);

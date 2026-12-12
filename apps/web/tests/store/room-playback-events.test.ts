@@ -2,7 +2,12 @@ import { normalizePersistedRoom, type ServerMessage } from '@vkara/room';
 import type { YouTubeVideo } from '@vkara/youtube';
 import { afterEach, expect, it, vi } from 'vitest';
 
-import { resetPlaybackSyncForTests } from '@/lib/youtube-playback-sync';
+import {
+    markServerPlaybackCommand,
+    markUserSeekTarget,
+    resetPlaybackSyncForTests,
+    shouldSuppressPlaybackBroadcast,
+} from '@/lib/youtube-playback-sync';
 import { beginVolumeGesture, endVolumeGesture, resetVolumeRemoteSyncForTests } from '@/lib/remote-gesture-sync';
 import { useRoomRejoinSecretStore } from '@/store/roomRejoinSecretStore';
 import { useRoomSettingsStore } from '@/store/roomSettingsStore';
@@ -28,18 +33,81 @@ afterEach(() => {
     resetVolumeRemoteSyncForTests();
 });
 
-it('retains a TV snapshot for duplicate time ticks but seeks a drifted iframe', () => {
+it.each([36, 28])('updates the room anchor without seeking a TV playing at %is', (liveTime) => {
     const active = { ...room, playingNow: song, currentTime: 32 };
     state().setRoom(active);
-    const originalSnapshot = state().room;
-    receive({ type: 'currentTimeChanged', videoId: song.id, currentTime: 32.1 });
-    expect(state().room).toBe(originalSnapshot);
-
-    const player = { getPlayerState: () => 1, getCurrentTime: () => 5, seekTo: vi.fn() };
+    const player = { getPlayerState: () => 1, getCurrentTime: () => liveTime, seekTo: vi.fn() };
     state().setPlayer(player as unknown as YT.Player);
-    receive({ type: 'currentTimeChanged', videoId: song.id, currentTime: 32.1 });
-    expect(player.seekTo).toHaveBeenCalledWith(32, true);
-    expect(state().room?.currentTime).toBe(32.1);
+    receive({ type: 'currentTimeChanged', videoId: song.id, currentTime: 33 });
+    expect(player.seekTo).not.toHaveBeenCalled();
+    expect(state().room?.currentTime).toBe(33);
+});
+
+it('ignores duplicate, backward, and untagged or mismatched passive anchors without clearing suppression', () => {
+    state().setRoom({ ...room, playingNow: song, currentTime: 32 });
+    const original = state().room;
+    const player = { getCurrentTime: vi.fn(() => 35), seekTo: vi.fn() };
+    state().setPlayer(player as unknown as YT.Player);
+    markServerPlaybackCommand();
+
+    receive({ type: 'currentTimeChanged', videoId: song.id, currentTime: 32 });
+    receive({ type: 'currentTimeChanged', videoId: song.id, currentTime: 15 });
+    receive({ type: 'currentTimeChanged', videoId: 'old-track', currentTime: 45 });
+    receive({ type: 'currentTimeChanged', videoId: null, currentTime: 46 });
+    expect(state().room).toBe(original);
+
+    receive({ type: 'currentTimeChanged', videoId: song.id, currentTime: 38 });
+    expect(state().room?.currentTime).toBe(38);
+    expect(player.getCurrentTime).not.toHaveBeenCalled();
+    expect(player.seekTo).not.toHaveBeenCalled();
+    expect(shouldSuppressPlaybackBroadcast()).toBe(true);
+});
+
+it.each([{ from: 0, to: 95 }, { from: 90, to: 1 }, { from: 1, to: 0 }])(
+    'applies an explicit remote seek from $from to $to seconds',
+    ({ from, to }) => {
+        const player = { seekTo: vi.fn() };
+        state().setRoom({ ...room, playingNow: { ...song, duration: 120 }, currentTime: from });
+        state().setPlayer(player as unknown as YT.Player);
+        markServerPlaybackCommand();
+
+        receive({ type: 'playbackSeeked', videoId: 'old-track', currentTime: 3, sender: 'remote' });
+        expect(player.seekTo).not.toHaveBeenCalled();
+        receive({ type: 'playbackSeeked', videoId: song.id, currentTime: to, sender: 'remote' });
+        expect(player.seekTo).toHaveBeenCalledExactlyOnceWith(to, true);
+        expect(state().room?.currentTime).toBe(to);
+    },
+);
+
+it('acknowledges only the current local seek echo without moving the TV again', () => {
+    const player = { seekTo: vi.fn() };
+    state().setRoom({ ...room, playingNow: song, currentTime: 30 });
+    state().setPlayer(player as unknown as YT.Player);
+    state().setWsId('tv');
+    markUserSeekTarget(30);
+
+    receive({ type: 'playbackSeeked', videoId: song.id, currentTime: 29, sender: 'tv' });
+    expect(state().room?.currentTime).toBe(30);
+    expect(shouldSuppressPlaybackBroadcast()).toBe(true);
+
+    receive({ type: 'playbackSeeked', videoId: song.id, currentTime: 30, sender: 'tv' });
+    expect(player.seekTo).not.toHaveBeenCalled();
+    expect(shouldSuppressPlaybackBroadcast()).toBe(false);
+});
+
+it('does not drop remote seeks while a local seek is pending', () => {
+    const player = { seekTo: vi.fn() };
+    state().setRoom({ ...room, playingNow: song, currentTime: 40 });
+    state().setPlayer(player as unknown as YT.Player);
+    state().setWsId('tv');
+    markUserSeekTarget(40);
+
+    receive({ type: 'playbackSeeked', videoId: song.id, currentTime: 3, sender: 'remote' });
+    expect(state().room?.currentTime).toBe(3);
+    receive({ type: 'playbackSeeked', videoId: song.id, currentTime: 40, sender: 'tv' });
+    expect(player.seekTo.mock.calls).toEqual([[3, true], [40, true]]);
+    expect(state().room?.currentTime).toBe(40);
+    expect(shouldSuppressPlaybackBroadcast()).toBe(false);
 });
 
 it('accepts idle and active snapshots in sequence and ignores a late snapshot after leaving', () => {
@@ -121,9 +189,11 @@ it('replay rewinds the embed and resumes the paused room clock', () => {
     const player = { seekTo: vi.fn() };
     state().setRoom({ ...room, playingNow: song, currentTime: 32, isPlaying: false });
     state().setPlayer(player as unknown as YT.Player);
+    markUserSeekTarget(0);
     receive({ type: 'replay' });
     expect(player.seekTo).toHaveBeenCalledWith(0, true);
     expect(state().room).toMatchObject({ currentTime: 0, playingNow: song, isPlaying: true });
+    expect(shouldSuppressPlaybackBroadcast()).toBe(false);
 });
 
 it('plays a queued selection immediately, advances in order, and stops with newest history first', () => {

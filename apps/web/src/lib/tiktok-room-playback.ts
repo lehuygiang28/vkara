@@ -2,7 +2,6 @@ import type { RawClientMessage } from '@vkara/room';
 
 import {
     applyRoomPlaybackToTikTok,
-    applySeekToTikTok,
     captureTikTokPausePosition,
     getTikTokEmbedIsPaused,
     isTikTokPlayerReady,
@@ -10,7 +9,7 @@ import {
 import { markServerPlaybackCommand } from '@/lib/youtube-playback-sync';
 import { useYouTubeStore } from '@/store/youtubeStore';
 
-/** Wait for iframe to settle after rapid tab hide/show before play+seek. */
+/** Wait for iframe to settle after rapid tab hide/show before resuming. */
 const VISIBILITY_RESUME_DELAY_MS = 150;
 
 export function isPlayerPageHidden(): boolean {
@@ -143,16 +142,13 @@ function performTikTokVisibilityResume({
     clearTikTokBackgroundResumeIntent();
     markServerPlaybackCommand();
 
-    const resumeAt = Math.max(0, room.currentTime);
-
     if (!room.isPlaying) {
         useYouTubeStore.setState((state) => ({
-            room: state.room ? { ...state.room, isPlaying: true, currentTime: resumeAt } : null,
+            room: state.room ? { ...state.room, isPlaying: true } : null,
         }));
     }
 
     if (isTikTokPlayerReady()) {
-        applySeekToTikTok(resumeAt);
         applyRoomPlaybackToTikTok(true);
     }
 

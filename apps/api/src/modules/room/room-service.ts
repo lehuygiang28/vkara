@@ -1161,9 +1161,10 @@ export function createRoomService({ wsConnections, sendToClient }: RoomServiceDe
 
         lastPlaybackBroadcastByRoom.set(roomId, { at: Date.now(), seconds: time });
         publishToRoom(roomId, {
-            type: 'currentTimeChanged',
+            type: 'playbackSeeked',
             currentTime: time,
             videoId: playingVideoId,
+            sender: ws.id,
         });
     }
 

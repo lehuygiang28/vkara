@@ -632,9 +632,10 @@ it('ignores late player updates for the previous video and replays from zero', a
     expect(room().isPlaying).toBe(false);
     await host.act({ type: 'seek', time: 24 });
     expect(publish).toHaveBeenLastCalledWith(id, {
-        type: 'currentTimeChanged',
+        type: 'playbackSeeked',
         currentTime: 24,
         videoId: 'active',
+        sender: host.ws.id,
     });
     await host.act({ type: 'syncPlaybackPosition', time: 45, force: true, videoId: 'old' });
     expect(room().currentTime).toBe(24);
@@ -1664,9 +1665,10 @@ it('persists accepted playback time without broadcasting redundant updates', asy
     const { host, room, id } = await setup();
     await host.act({ type: 'seek', time: 0 });
     expect(publish).toHaveBeenLastCalledWith(id, {
-        type: 'currentTimeChanged',
+        type: 'playbackSeeked',
         currentTime: 0,
         videoId: null,
+        sender: host.ws.id,
     });
     await expect(
         host.act({ type: 'tiktokNavigatePhoto', videoId: 'missing', index: 1 }),

@@ -110,6 +110,7 @@ export type ServerMessage =
     | { type: 'pause' }
     | { type: 'volumeChanged'; volume: number }
     | { type: 'currentTimeChanged'; currentTime: number; videoId: string | null }
+    | { type: 'playbackSeeked'; currentTime: number; videoId: string | null; sender: string }
     | {
           type: 'tiktokPhotoIndexChanged';
           index: number;

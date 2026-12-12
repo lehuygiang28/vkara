@@ -429,7 +429,10 @@ it('broadcasts playback and preferences in order and ignores late updates for th
         'roomJoined',
     );
     const remote = await connect();
-    await remote.command({ type: 'joinRoom', roomId: room.id });
+    const { yourId } = messageOf(
+        await remote.command({ type: 'joinRoom', roomId: room.id }),
+        'roomJoined',
+    );
     const a = song('karaoke0001');
     const b = song('karaoke0002');
     await tv.command({ type: 'addVideo', video: a });
@@ -437,10 +440,10 @@ it('broadcasts playback and preferences in order and ignores late updates for th
         remote.command({ type: 'seek', time: 12 }),
         remote.command({ type: 'pause' }),
     ]);
-    expect(tv.messages.slice(-3).map((item) => item.type)).toEqual([
-        'currentTimeChanged',
-        'roomUpdate',
-        'pause',
+    expect(tv.messages.slice(-3)).toEqual([
+        { type: 'playbackSeeked', currentTime: 12, videoId: a.id, sender: yourId },
+        expect.objectContaining({ type: 'roomUpdate' }),
+        { type: 'pause' },
     ]);
     expect(await requireRoom(room.id)).toMatchObject({ currentTime: 12, isPlaying: false });
     await remote.command({ type: 'play' });
@@ -475,6 +478,7 @@ it('broadcasts playback and preferences in order and ignores late updates for th
     expect(
         await tv.command({ type: 'syncPlaybackPosition', videoId: b.id, time: 4, force: true }),
     ).toEqual([{ type: 'currentTimeChanged', currentTime: 4, videoId: b.id }]);
+    expect(tv.messages.at(-1)).toEqual({ type: 'currentTimeChanged', currentTime: 4, videoId: b.id });
     messageOf(await remote.command({ type: 'replay' }), 'replay');
     expect(await requireRoom(room.id)).toMatchObject({ currentTime: 0, isPlaying: true });
 });

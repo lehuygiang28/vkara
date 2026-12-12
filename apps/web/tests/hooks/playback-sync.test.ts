@@ -18,7 +18,6 @@ import {
 import {
     markUserSeekTarget,
     resetPlaybackSyncForTests,
-    shouldApplyRemoteCurrentTime,
 } from '@/lib/youtube-playback-sync';
 import { useActionFeedbackStore } from '@/store/action-feedback-store';
 import { useWebSocketStore } from '@/store/websocketStore';
@@ -194,10 +193,15 @@ it('ignores a TikTok embed until ready, rejecting backward and unacknowledged se
     report(8);
     expect(send).not.toHaveBeenCalled();
 
-    markUserSeekTarget(40, 30);
+    useYouTubeStore.getState().setWsId('tv');
+    markUserSeekTarget(40);
+    const receive = useYouTubeStore.getState().handleServerMessage;
+    act(() => receive({ type: 'currentTimeChanged', videoId: clip.id, currentTime: 40 }, String));
     report(40);
     expect(send).not.toHaveBeenCalled();
-    expect(shouldApplyRemoteCurrentTime(40, 30)).toBe(true);
+    act(() =>
+        receive({ type: 'playbackSeeked', videoId: clip.id, currentTime: 40, sender: 'tv' }, String),
+    );
     report(41);
     expect(send.mock.calls.flat()).toEqual([
         { type: 'syncPlaybackPosition', time: 56, videoId: clip.id, force: false },

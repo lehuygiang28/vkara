@@ -406,6 +406,34 @@ it('drives playback and the queue with the remote, then auto-hides the player co
     expect(controlsHidden()).toBe(true);
 });
 
+it('only moves the mounted TV player for explicit websocket seeks', async () => {
+    await mount();
+    const player = connectPlayer({ seconds: 32 });
+    expect(player.seekTo).not.toHaveBeenCalled();
+
+    act(() =>
+        useWebSocketStore.setState({
+            lastMessage: { type: 'currentTimeChanged', videoId: current.id, currentTime: 40 },
+        }),
+    );
+    expect(useYouTubeStore.getState().room?.currentTime).toBe(40);
+    expect(player.getCurrentTime()).toBe(32);
+    expect(player.seekTo).not.toHaveBeenCalled();
+
+    act(() =>
+        useWebSocketStore.setState({
+            lastMessage: {
+                type: 'playbackSeeked',
+                videoId: current.id,
+                currentTime: 1,
+                sender: 'phone',
+            },
+        }),
+    );
+    expect(useYouTubeStore.getState().room?.currentTime).toBe(1);
+    expect(player.seekTo).toHaveBeenCalledExactlyOnceWith(1, true);
+});
+
 it('shows a duration fallback for queued videos, but omits duration and views for live streams', async () => {
     const initialRoom = useYouTubeStore.getState().room;
     if (!initialRoom) throw new Error('Expected a room');

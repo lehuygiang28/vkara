@@ -269,8 +269,7 @@ export const usePlayerAction = (): PlayerAction => {
 
     const handleReplayVideo = useCallback(async () => {
         if (!(await ensureRoomReady())) return;
-        const previous = useYouTubeStore.getState().room?.currentTime ?? 0;
-        markUserSeekTarget(0, previous);
+        markUserSeekTarget(0);
         useYouTubeStore.setState((state) => ({
             room: state.room ? { ...state.room, currentTime: 0, isPlaying: true } : null,
         }));
@@ -316,8 +315,7 @@ export const usePlayerAction = (): PlayerAction => {
 
     const applyUserSeekLocally = useCallback(
         (clamped: number): number => {
-            const previous = getSeekBaseSeconds();
-            const generation = markUserSeekTarget(clamped, previous);
+            const generation = markUserSeekTarget(clamped);
             useYouTubeStore.setState((state) => ({
                 room: state.room ? { ...state.room, currentTime: clamped } : null,
             }));
@@ -329,11 +327,11 @@ export const usePlayerAction = (): PlayerAction => {
             });
             return generation;
         },
-        [getSeekBaseSeconds],
+        [],
     );
 
     const sendSeekToRoom = useCallback(
-        async (generation: number) => {
+        async ({ generation, target }: { generation: number; target: number }) => {
             const original = useYouTubeStore.getState().room;
             if (!(await ensureRoomReady())) {
                 return;
@@ -347,7 +345,7 @@ export const usePlayerAction = (): PlayerAction => {
             ) {
                 return;
             }
-            ensureConnectedAndSend({ type: 'seek', time: current.currentTime });
+            ensureConnectedAndSend({ type: 'seek', time: target });
         },
         [ensureRoomReady, ensureConnectedAndSend],
     );
@@ -360,7 +358,7 @@ export const usePlayerAction = (): PlayerAction => {
             }
 
             const generation = applyUserSeekLocally(clamped);
-            await sendSeekToRoom(generation);
+            await sendSeekToRoom({ generation, target: clamped });
         },
         [applyUserSeekLocally, clampSeekSeconds, sendSeekToRoom],
     );
@@ -413,7 +411,7 @@ export const usePlayerAction = (): PlayerAction => {
             }
 
             const generation = applyUserSeekLocally(clamped);
-            void sendSeekToRoom(generation);
+            void sendSeekToRoom({ generation, target: clamped });
         },
         [applyUserSeekLocally, clampSeekSeconds, getSeekBaseSeconds, sendSeekToRoom],
     );

@@ -4,8 +4,7 @@ import { type YouTubeVideo } from '@vkara/youtube';
 import {
     ErrorCode,
     normalizePersistedRoom,
-    needsPlaybackSeekCorrection,
-    isRedundantPlaybackTimeStoreUpdate,
+    isPlaybackPositionForActiveVideo,
     type Room,
     type ServerMessage,
 } from '@vkara/room';
@@ -19,17 +18,14 @@ import {
     applyPlaybackSeek,
     applyPlaybackVolume,
     bootstrapActivePlayback,
-    isTikTokPlayback,
     syncTikTokPhotoIndex,
 } from '@/lib/active-playback';
 import {
     clearPlaybackBroadcastSuppression,
-    isYoutubePlayerUsable,
     markServerPlaybackCommand,
     markPlaybackTrackChange,
-    shouldApplyRemoteCurrentTime,
+    receivePlaybackSeek,
 } from '@/lib/youtube-playback-sync';
-import { getTikTokSeekBaseSeconds } from '@/lib/tiktok-playback-sync';
 import { shouldApplyRemoteVolumeChange } from '@/lib/remote-gesture-sync';
 import { useRoomSettingsStore } from '@/store/roomSettingsStore';
 import { useRoomRejoinSecretStore } from '@/store/roomRejoinSecretStore';
@@ -227,6 +223,12 @@ export const useYouTubeStore = create(
                         useRoomSettingsStore.getState().resetJoinFormState();
                         setTvLobbyBanner(null);
                         set((state) => {
+                            if (
+                                state.room?.id !== joinedRoom?.id ||
+                                state.room?.playingNow?.id !== joinedRoom?.playingNow?.id
+                            ) {
+                                markPlaybackTrackChange();
+                            }
                             bootstrapActivePlayback({
                                 video: joinedRoom?.playingNow,
                                 youtubePlayer: state?.player ?? null,
@@ -340,77 +342,50 @@ export const useYouTubeStore = create(
                         );
                         break;
                     case 'currentTimeChanged':
-                        {
-                            set((state) => {
-                                const roomTime = state.room?.currentTime ?? 0;
-                                const activeVideoId = state.room?.playingNow?.id ?? null;
-                                const context = {
-                                    videoId: message.videoId,
-                                    activeVideoId,
-                                };
-                                if (
-                                    !shouldApplyRemoteCurrentTime(
-                                        message.currentTime,
-                                        roomTime,
-                                        context,
-                                    )
-                                ) {
-                                    if (
-                                        context.videoId != null &&
-                                        activeVideoId != null &&
-                                        context.videoId !== activeVideoId
-                                    ) {
-                                        clearPlaybackBroadcastSuppression();
-                                    }
-                                    return state;
-                                }
+                        set((state) => {
+                            const { room } = state;
+                            if (
+                                !room ||
+                                !isPlaybackPositionForActiveVideo(
+                                    room.playingNow?.id,
+                                    message.videoId,
+                                ) ||
+                                !Number.isFinite(message.currentTime) ||
+                                message.currentTime <= room.currentTime
+                            ) {
+                                return state;
+                            }
+                            return { room: { ...room, currentTime: message.currentTime } };
+                        });
+                        break;
+                    case 'playbackSeeked':
+                        set((state) => {
+                            const { room } = state;
+                            if (
+                                !room?.playingNow ||
+                                room.playingNow.id !== message.videoId ||
+                                !Number.isFinite(message.currentTime) ||
+                                message.currentTime < 0
+                            ) {
+                                return state;
+                            }
 
-                                const playing = state.room?.playingNow;
-                                let needsSeek = false;
-                                if (playing) {
-                                    const seekBase = isTikTokPlayback({ video: playing })
-                                        ? getTikTokSeekBaseSeconds(state.room?.isPlaying ?? false)
-                                        : isYoutubePlayerUsable(state.player)
-                                          ? state.player.getCurrentTime()
-                                          : roomTime;
-                                    needsSeek =
-                                        needsPlaybackSeekCorrection(
-                                            seekBase,
-                                            message.currentTime,
-                                        ) &&
-                                        (isTikTokPlayback({ video: playing }) ||
-                                            Boolean(state.player));
-                                    if (needsSeek) {
-                                        markServerPlaybackCommand();
-                                        applyPlaybackSeek({
-                                            video: playing,
-                                            youtubePlayer: state.player,
-                                            seconds: message.currentTime,
-                                        });
-                                    }
-                                }
-
-                                if (
-                                    isTvLayout &&
-                                    isRedundantPlaybackTimeStoreUpdate(
-                                        roomTime,
-                                        message.currentTime,
-                                        needsSeek,
-                                    )
-                                ) {
-                                    clearPlaybackBroadcastSuppression();
-                                    return state;
-                                }
-
+                            const seek = receivePlaybackSeek(
+                                message.currentTime,
+                                message.sender === state.wsId ? 'local' : 'remote',
+                            );
+                            if (seek === 'superseded') return state;
+                            if (seek === 'apply') {
+                                markServerPlaybackCommand();
+                                applyPlaybackSeek({
+                                    video: room.playingNow,
+                                    youtubePlayer: state.player,
+                                    seconds: message.currentTime,
+                                });
                                 clearPlaybackBroadcastSuppression();
-                                return {
-                                    ...state,
-                                    room: state.room
-                                        ? { ...state.room, currentTime: message.currentTime }
-                                        : null,
-                                };
-                            });
-                        }
+                            }
+                            return { room: { ...room, currentTime: message.currentTime } };
+                        });
                         break;
                     case 'volumeChanged':
                         {
@@ -430,14 +405,15 @@ export const useYouTubeStore = create(
                         break;
                     case 'replay':
                         {
-                            clearPlaybackBroadcastSuppression();
                             set((state) => {
+                                receivePlaybackSeek(0, 'replay');
                                 markServerPlaybackCommand();
                                 applyPlaybackSeek({
                                     video: state.room?.playingNow,
                                     youtubePlayer: state.player,
                                     seconds: 0,
                                 });
+                                clearPlaybackBroadcastSuppression();
                                 return {
                                     ...state,
                                     room: state.room

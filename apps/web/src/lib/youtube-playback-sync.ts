@@ -58,26 +58,9 @@ export function isYoutubePlaybackIntentState(state: number): boolean {
     return state === YT.PlayerState.PLAYING || state === YT.PlayerState.PAUSED;
 }
 
-const STALE_PLAYBACK_FORWARD_JUMP_SEC = 5;
-const STALE_TRACK_TIMELINE_SEC = 60;
-const SEEK_TARGET_MATCH_TOLERANCE_SEC = 1;
-
-type PendingUserSeek = {
-    target: number;
-    from: number;
-};
-
 let seekGeneration = 0;
-let pendingUserSeek: PendingUserSeek | null = null;
+let pendingUserSeek: { target: number; appliedLocally: boolean } | null = null;
 let suppressPlaybackBroadcast = false;
-
-function clearPendingUserSeek(): void {
-    pendingUserSeek = null;
-}
-
-export function hasPendingUserSeek(): boolean {
-    return pendingUserSeek !== null;
-}
 
 /** Block TV position sync while a local play/pause/seek has not been acknowledged yet. */
 export function markServerPlaybackCommand(): void {
@@ -92,102 +75,40 @@ export function shouldSuppressPlaybackBroadcast(): boolean {
     return suppressPlaybackBroadcast || pendingUserSeek !== null;
 }
 
-function matchesPendingSeekTarget(remoteSeconds: number): boolean {
+export function receivePlaybackSeek(
+    seconds: number,
+    source: 'local' | 'remote' | 'replay',
+): 'apply' | 'acknowledged' | 'superseded' {
     if (pendingUserSeek === null) {
-        return false;
+        return 'apply';
     }
-    return Math.abs(remoteSeconds - pendingUserSeek.target) <= SEEK_TARGET_MATCH_TOLERANCE_SEC;
+    if (source === 'remote' || (source === 'replay' && pendingUserSeek.target !== seconds)) {
+        pendingUserSeek.appliedLocally = false;
+        return 'apply';
+    }
+    if (pendingUserSeek.target !== seconds) {
+        return 'superseded';
+    }
+    const { appliedLocally } = pendingUserSeek;
+    pendingUserSeek = null;
+    clearPlaybackBroadcastSuppression();
+    return appliedLocally ? 'acknowledged' : 'apply';
 }
 
-/** User-initiated seek/replay: track expected target/from without time windows. */
-export function markUserSeekTarget(seconds: number, fromSeconds: number): number {
+export function markUserSeekTarget(seconds: number): number {
     seekGeneration += 1;
     suppressPlaybackBroadcast = true;
-    pendingUserSeek = {
-        target: Math.max(0, Math.floor(seconds)),
-        from: Math.max(0, Math.floor(fromSeconds)),
-    };
+    pendingUserSeek = { target: seconds, appliedLocally: true };
     return seekGeneration;
 }
 
-/** After next/playNow/playNow server update: block stale timeline until the new track anchors. */
 export function markPlaybackTrackChange(): void {
-    clearPendingUserSeek();
-    markServerPlaybackCommand();
+    pendingUserSeek = null;
+    clearPlaybackBroadcastSuppression();
 }
-
-export type RemoteCurrentTimeContext = {
-    videoId?: string | null;
-    activeVideoId?: string | null;
-};
 
 export function getCurrentSeekGeneration(): number {
     return seekGeneration;
-}
-
-/** Whether a remote `currentTimeChanged` should update room state. */
-export function shouldApplyRemoteCurrentTime(
-    remoteTime: number,
-    roomTime: number,
-    context?: RemoteCurrentTimeContext,
-): boolean {
-    const remote = Math.max(0, Math.floor(remoteTime));
-    const room = Math.max(0, Math.floor(roomTime));
-
-    if (
-        context?.videoId != null &&
-        context.activeVideoId != null &&
-        context.videoId !== context.activeVideoId
-    ) {
-        return false;
-    }
-
-    if (pendingUserSeek !== null) {
-        if (matchesPendingSeekTarget(remote)) {
-            clearPendingUserSeek();
-            clearPlaybackBroadcastSuppression();
-            return true;
-        }
-
-        if (remote === pendingUserSeek.from) {
-            return false;
-        }
-
-        if (
-            remote > pendingUserSeek.from &&
-            remote <= pendingUserSeek.target + SEEK_TARGET_MATCH_TOLERANCE_SEC
-        ) {
-            return true;
-        }
-
-        if (remote < room && remote > pendingUserSeek.from) {
-            return true;
-        }
-
-        return false;
-    }
-
-    // Stale TV position from the previous track after next/playNow reset room time to 0.
-    if (room <= SEEK_TARGET_MATCH_TOLERANCE_SEC && remote >= STALE_TRACK_TIMELINE_SEC) {
-        return false;
-    }
-
-    const isForActiveVideo =
-        context?.videoId != null &&
-        context?.activeVideoId != null &&
-        context.videoId === context.activeVideoId;
-
-    // Suppression blocks stale timeline echoes without a videoId tag. Anchors and seeks for the
-    // active track must still apply immediately after auto-next.
-    if (
-        !isForActiveVideo &&
-        shouldSuppressPlaybackBroadcast() &&
-        remote > room + STALE_PLAYBACK_FORWARD_JUMP_SEC
-    ) {
-        return false;
-    }
-
-    return true;
 }
 
 /** Seek the embed immediately when this client initiated the seek. */
@@ -200,8 +121,7 @@ export function applySeekToPlayer(player: YT.Player, targetSeconds: number): voi
 
 export function resetPlaybackSyncForTests(): void {
     seekGeneration = 0;
-    clearPendingUserSeek();
-    clearPlaybackBroadcastSuppression();
+    markPlaybackTrackChange();
 }
 
 /**
@@ -214,6 +134,7 @@ export function loadTrackOnPlayer(player: YT.Player, videoId: string, shouldPlay
         return;
     }
     markPlaybackTrackChange();
+    markServerPlaybackCommand();
     if (shouldPlay) {
         player.loadVideoById(videoId);
         return;

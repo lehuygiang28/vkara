@@ -32,7 +32,7 @@ type TikTokPlayerMessage = {
 let iframe: HTMLIFrameElement | null = null;
 let ready = false;
 let currentTimeSec = 0;
-let currentTimeSyncedAtMs = 0;
+let currentTimeSyncedAtMs: number | null = null;
 let durationSec = 0;
 let muted = false;
 /** Last volume the host asked for (TikTok only supports mute/unmute, not 0–100). */
@@ -250,7 +250,7 @@ export function getTikTokDuration(): number {
 
 /** Playback position for seek +/- and room sync (extrapolates while playing). */
 export function getTikTokSeekBaseSeconds(isPlaying: boolean): number {
-    if (!isPlaying) {
+    if (!isPlaying || currentTimeSyncedAtMs === null) {
         return Math.max(0, Math.floor(currentTimeSec));
     }
     const elapsedSec = Math.max(0, (Date.now() - currentTimeSyncedAtMs) / 1000);
@@ -372,7 +372,7 @@ export function handleTikTokPlayerMessage(data: TikTokPlayerMessage): void {
 export function resetTikTokPlaybackState(): void {
     ready = false;
     currentTimeSec = 0;
-    currentTimeSyncedAtMs = 0;
+    currentTimeSyncedAtMs = null;
     durationSec = 0;
     muted = false;
     playbackEndNotified = false;
