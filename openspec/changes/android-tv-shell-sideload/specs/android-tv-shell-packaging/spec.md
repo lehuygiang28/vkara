@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Thin Expo WebView shell is the packaging source of truth
-The monorepo SHALL provide a thin Android TV shell under `apps/android-tv/` implemented as an Expo application using the React Native TV fork (`react-native-tvos`) and a WebView that loads the hosted `/tv` experience. The shell MUST show splash and offline/timeout error UI, MUST attempt to keep the screen on while visible, and MUST load the baked `/tv` URL with a per-launch `launch` cache-bust query parameter. The shell MUST NOT embed the Next.js application bundle and MUST NOT use a cross-origin iframe for handoff. Any pre-pivot native Kotlin/Gradle scaffold under `apps/android-tv/` MUST be removed in favor of this Expo shell.
+The monorepo SHALL provide an Expo shell under `apps/android-tv/` using `react-native-tvos` and a WebView that loads the hosted `/tv` experience. It MUST NOT embed the Next.js bundle or use a cross-origin iframe for handoff. The Expo shell MUST replace any pre-pivot native Kotlin/Gradle scaffold under `apps/android-tv/`. The shell MUST attempt to keep the screen on while visible.
 
 #### Scenario: Successful handoff when online
 - **WHEN** the shell launches and the device has network connectivity
@@ -12,7 +12,7 @@ The monorepo SHALL provide a thin Android TV shell under `apps/android-tv/` impl
 - **THEN** the shell shows an error UI that allows retry and BACK to exit without completing handoff
 
 ### Requirement: Build config bakes URL and version without hardcoding the host
-The Android TV config/build SHALL resolve the handoff URL as `VKARA_TV_URL` when set, otherwise `vkara.defaultTvUrl` from the `apps/android-tv` SoT (`package.json` or equivalent single documented field consumed by `app.config`). Committed application source MUST NOT hardcode a production host as the bake SoT. Override values MUST start with `http://` or `https://` or config/build MUST fail. The shell version SoT SHALL be the Expo app version in `apps/android-tv`, used for `android-v*` release tagging.
+The build SHALL use `VKARA_TV_URL` when set. Otherwise, `app.config` SHALL read `vkara.defaultTvUrl` from `apps/android-tv/package.json` or one equivalent documented field. Committed application source MUST NOT hardcode a production host as the source of the baked URL. The Expo app version in `apps/android-tv` SHALL be the source for `android-v*` release tags.
 
 #### Scenario: Default URL when env unset
 - **WHEN** `VKARA_TV_URL` is unset during config evaluation for an official build
@@ -27,7 +27,7 @@ The Android TV config/build SHALL resolve the handoff URL as `VKARA_TV_URL` when
 - **THEN** config or build fails with a non-zero exit code
 
 ### Requirement: Stable applicationId and Leanback home-row identity via config-tv
-The Android `applicationId` / Expo `android.package` SHALL be `app.vkara.tv` and MUST remain stable across versions. The project MUST use `@react-native-tvos/config-tv` (or equivalent documented TV prebuild configuration) so the native project declares a Leanback launcher and a TV banner resource at 320×180. The app MUST be installable as a landscape Android TV home-row app without Google Play publication. Generated native projects SHOULD follow Continuous Native Generation with `android/` gitignored rather than treating committed Gradle trees as source of truth.
+The Android `applicationId` and Expo `android.package` SHALL remain `app.vkara.tv` across versions. The project MUST use `@react-native-tvos/config-tv` or an equivalent documented TV prebuild configuration. Generated native projects SHOULD use Continuous Native Generation and ignore `android/` in Git rather than rely on committed Gradle trees.
 
 #### Scenario: Package id unchanged across shell versions
 - **WHEN** a new shell version is built for release
@@ -36,6 +36,10 @@ The Android `applicationId` / Expo `android.package` SHALL be `app.vkara.tv` and
 #### Scenario: Leanback launcher present after prebuild
 - **WHEN** TV prebuild/EAS generates the Android project with config-tv enabled
 - **THEN** the Android manifest includes a Leanback launcher entry and references a 320×180 banner
+
+#### Scenario: Sideload without Google Play
+- **WHEN** a user sideloads the APK without Google Play publication
+- **THEN** it installs as a landscape Android TV home-row app
 
 ### Requirement: Cleartext policy split for official vs self-host rebuilds
 Official release builds with cleartext disabled SHALL NOT load cleartext HTTP targets under the default network security policy. Builds produced with `VKARA_ALLOW_CLEARTEXT=1` SHALL allow cleartext HTTP so self-hosters can point at LAN `http://` URLs. Documentation SHALL describe the cleartext rebuild path; the default CI/EAS release path MUST leave cleartext disabled.
