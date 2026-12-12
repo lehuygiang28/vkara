@@ -3,12 +3,10 @@
 ## Purpose
 
 Security and abuse constraints for URL command apply, join secrets, and one-shot mutations.
-
 ## Requirements
-
 ### Requirement: Mutations require matching roomId
 
-`queue`, `play`, and `next` MUST include a valid `roomId`. The client MUST apply those acts only when the live session `room.id` equals that `roomId` after the room session is ready. A mismatch MUST refuse the act and MUST NOT implicitly join another room to satisfy it. Join remains the only operation that may switch rooms.
+`queue`, `play`, and `next` MUST include a valid `roomId`. The client MUST apply those acts only when the live session `room.id` equals that `roomId` after the room session is ready. A mismatch MUST refuse the act and MUST NOT implicitly join another room to satisfy it. An invite targeting a different room MUST NOT implicitly leave the current room; the user MUST complete an explicit leave before joining the invite's room.
 
 #### Scenario: Act on the bound room
 
@@ -24,6 +22,11 @@ Security and abuse constraints for URL command apply, join secrets, and one-shot
 
 - **WHEN** the query contains `queue=abc&once=token3` and no `roomId`
 - **THEN** the client MUST NOT send `addVideo`
+
+#### Scenario: Invite targets another room
+
+- **WHEN** an invitation targets another room while the client is in a room
+- **THEN** the client MUST NOT leave, join, or run room mutations as a consequence of the invitation alone
 
 ### Requirement: Apply-once for room mutations
 

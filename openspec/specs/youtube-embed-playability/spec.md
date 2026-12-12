@@ -1,3 +1,8 @@
+# youtube-embed-playability Specification
+
+## Purpose
+Define how the app checks, caches, and uses YouTube embed playability results.
+
 ## Requirements
 
 ### Requirement: Redis cache for embed playability

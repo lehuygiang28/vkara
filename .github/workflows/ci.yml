@@ -38,7 +38,7 @@ jobs:
               run: bun install --frozen-lockfile
 
             - name: Validate OpenSpec
-              run: bunx --package @fission-ai/openspec@1.6.0 openspec validate --changes --strict
+              run: bun run openspec:validate
 
             - name: Test guest reconnect against Redis and WebSocket
               run: bun run --cwd apps/api test:guest-room-reconnect:integration

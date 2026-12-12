@@ -1,7 +1,9 @@
-## ADDED Requirements
+# guest-room-reconnect Specification
 
-> **Superseded seat lifetime.** The offline seat expiry in earlier drafts of this spec (five minutes unlocked, 24 hours locked) was superseded by the persistent-seat policy in [PR #35](https://github.com/lehuygiang28/vkara/pull/35). Seats and roles persist while a device is disconnected, with no time limit, until an explicit Leave, a kick, or deletion of the room. [docs/room-roles.md](../../../../../docs/room-roles.md) is the source of truth for seat and role rules.
+## Purpose
+Define how guests resume a room seat without an account and retain their current role across socket disconnects. See [room roles](../../../docs/room-roles.md) for seat lifetime and host rules.
 
+## Requirements
 ### Requirement: Guest membership is independent of the socket
 
 The server MUST assign a room-local public participant ID and issue a private, cryptographically random 256-bit resume credential after admission. A verified resume MUST reattach to the same participant and use its current server-side role without granting any new privilege. An existing seat MUST NOT be recovered from a public ID or room password alone. A valid existing seat MAY resume through the room lock without repeating the original password or agent join credential.

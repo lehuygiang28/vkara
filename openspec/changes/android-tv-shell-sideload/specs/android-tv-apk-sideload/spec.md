@@ -27,11 +27,12 @@ On `push` tags matching `android-v*`, CI SHALL invoke EAS with `VKARA_TV_URL` un
 - **THEN** CI validates bake/config (and may optionally run a non-release EAS profile) and does not create an `android-v*` GitHub Release
 
 ### Requirement: Operator docs cover sideload, EAS, and self-host rebuild
-Repository documentation SHALL describe Android TV install via Downloader and via `adb install`, the stable `applicationId` `app.vkara.tv`, Expo/EAS prerequisites for maintainers and forks (`EXPO_TOKEN`, EAS Android credentials), and self-host rebuild with `VKARA_TV_URL=… bun run build:android-tv` plus optional `VKARA_ALLOW_CLEARTEXT=1` for LAN HTTP. Docs SHALL state that web deploys do not require a new `android-v*` tag, that tags MUST NOT collide with Docker `v*` or `tizen-v*`, and that maintainers are not required to run Android Studio or local Gradle for the happy path.
+Repository documentation SHALL list the stable `applicationId` `app.vkara.tv` and Expo/EAS prerequisites for maintainers and forks, including `EXPO_TOKEN` and EAS Android credentials. It SHALL state that web deploys do not require a new `android-v*` tag, that Android tags MUST NOT collide with Docker `v*` or `tizen-v*`, and that the standard build does not require Android Studio or local Gradle.
 
 #### Scenario: Self-host rebuild documented
 - **WHEN** an operator follows standalone/Android TV docs to point at their own frontend
 - **THEN** the docs instruct setting `VKARA_TV_URL` and rebuilding via `build:android-tv` without a second packaging repository
+- **AND** the docs explain how to set `VKARA_ALLOW_CLEARTEXT=1` for a LAN HTTP target
 
 #### Scenario: Sideload paths documented
 - **WHEN** an end user installs the official Release APK
