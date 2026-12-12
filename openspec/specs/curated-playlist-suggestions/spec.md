@@ -1,3 +1,8 @@
+# curated-playlist-suggestions Specification
+
+## Purpose
+Define when the browse page shows curated playlist suggestions and how users interact with them.
+
 ## Requirements
 
 ### Requirement: Curated suggestions on browse idle

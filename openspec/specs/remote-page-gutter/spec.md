@@ -1,3 +1,8 @@
+# remote-page-gutter Specification
+
+## Purpose
+Keep horizontal spacing consistent across the remote page, including on devices with side safe areas.
+
 ## Requirements
 
 ### Requirement: Single horizontal gutter token

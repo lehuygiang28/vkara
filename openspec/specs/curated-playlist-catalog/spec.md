@@ -1,3 +1,8 @@
+# curated-playlist-catalog Specification
+
+## Purpose
+Define how the app loads and validates the versioned catalog of curated YouTube playlists.
+
 ## Requirements
 
 ### Requirement: Catalog file defines nested playlists

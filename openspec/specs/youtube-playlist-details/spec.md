@@ -1,3 +1,8 @@
+# youtube-playlist-details Specification
+
+## Purpose
+Define how the API serves YouTube playlist metadata and videos, including caching and optional embed filtering.
+
 ## Requirements
 
 ### Requirement: Playlist endpoint returns metadata and videos
