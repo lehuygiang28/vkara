@@ -1,13 +1,14 @@
 import { EventEmitter } from 'node:events';
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
-import { ErrorCode, type ServerMessage } from '@vkara/room';
+import { ErrorCode, observePlayback, type ServerMessage } from '@vkara/room';
 import type { ClientMessage } from '@vkara/validators/ws/client-message';
 
-import { loadRoom, requireRoom } from '@/utils/room-store';
+import { loadRoom, requireRoom, writeRoom } from '@/utils/room-store';
 import { captureUnexpected } from '@/sentry';
 import { offlineRedis, song } from './runtime-fixtures';
 
 const origin = 'https://karaoke.example';
+const initialObservation = { playbackEpoch: 0, revision: 0 };
 
 vi.mock('@/redis', async () => ({ redis: (await import('./runtime-fixtures')).offlineRedis }));
 vi.mock('../../src/redis', async () => ({
@@ -242,7 +243,7 @@ it('mounts HTTP and WebSocket routes and correlates public protocol errors and a
         { type: 'ack', messageId: 'ping-1' },
         { type: 'pong' },
     ]);
-    expect(await client.command({ type: 'pause' }, 'pause-1')).toMatchObject([
+    expect(await client.command({ type: 'pause', observation: initialObservation }, 'pause-1')).toMatchObject([
         { type: 'errorWithCode', code: ErrorCode.NOT_IN_ROOM, requestId: 'pause-1' },
     ]);
     await client.disconnect();
@@ -305,7 +306,7 @@ it('redacts a transient storage failure on the wire and always removes a disconn
     const failure = new Error('fixture storage connection failed');
     const lookup = vi.spyOn(offlineRedis, 'hgetall').mockRejectedValue(failure);
     try {
-        expect(await client.command({ type: 'pause' })).toEqual([
+        expect(await client.command({ type: 'pause', observation: initialObservation })).toEqual([
             { type: 'error', message: 'An unexpected error occurred' },
         ]);
         expect(await client.command({ type: 'ping' })).toEqual([{ type: 'pong' }]);
@@ -436,10 +437,8 @@ it('broadcasts playback and preferences in order and ignores late updates for th
     const a = song('karaoke0001');
     const b = song('karaoke0002');
     await tv.command({ type: 'addVideo', video: a });
-    await Promise.all([
-        remote.command({ type: 'seek', time: 12 }),
-        remote.command({ type: 'pause' }),
-    ]);
+    await remote.command({ type: 'seek', time: 12, playbackEpoch: 1, commandId: `${crypto.randomUUID()}:1` });
+    await remote.command({ type: 'pause', observation: { playbackEpoch: 1, revision: 1 } });
     expect(tv.messages.slice(-3)).toEqual([
         { type: 'playbackSeeked', currentTime: 12, videoId: a.id, sender: yourId, command: expect.objectContaining({ kind: 'seek', currentTime: 12 }) },
         expect.objectContaining({ type: 'roomUpdate' }),
@@ -468,7 +467,7 @@ it('broadcasts playback and preferences in order and ignores late updates for th
     await remote.command({ type: 'playNow', video: b });
     await tv.command({ type: 'syncCaptionTracks', videoId: a.id, tracks });
     expect(
-        await tv.command({ type: 'syncPlaybackPosition', videoId: a.id, time: 60, force: true }),
+        await tv.command({ type: 'syncPlaybackPosition', videoId: a.id, time: 60, force: true, observation: { playbackEpoch: 1, revision: 1 } }),
     ).toEqual([]);
     expect(await requireRoom(room.id)).toMatchObject({
         playingNow: { id: b.id },
@@ -476,10 +475,10 @@ it('broadcasts playback and preferences in order and ignores late updates for th
         captionTracks: [],
     });
     expect(
-        await tv.command({ type: 'syncPlaybackPosition', videoId: b.id, time: 4, force: true }),
+        await tv.command({ type: 'syncPlaybackPosition', videoId: b.id, time: 4, force: true, observation: { playbackEpoch: 2, revision: 0 } }),
     ).toEqual([{ type: 'currentTimeChanged', currentTime: 4, videoId: b.id, observation: { playbackEpoch: 2, revision: 0 } }]);
     expect(tv.messages.at(-1)).toMatchObject({ type: 'currentTimeChanged', currentTime: 4, videoId: b.id });
-    messageOf(await remote.command({ type: 'replay' }), 'replay');
+    messageOf(await remote.command({ type: 'replay', playbackEpoch: 2 }), 'replay');
     expect(await requireRoom(room.id)).toMatchObject({ currentTime: 0, isPlaying: true });
 });
 
@@ -493,33 +492,36 @@ it('rejoins with only the latest explicit command and invalidates it on a track 
     const other = song('karaoke0002');
     await tv.command({ type: 'addVideo', video });
     const playbackEpoch = 1;
+    const prefix = crypto.randomUUID();
     await tv.disconnect();
-    for (const [time, commandId] of [[30, 'one'], [31, 'two'], [30, 'three']] as const) {
+    for (const [time, sequence] of [[30, 1], [31, 2], [30, 3]] as const) {
+        const commandId = `${prefix}:${sequence}`;
         const event = messageOf(await remote.command({ type: 'seek', time, commandId, playbackEpoch }), 'playbackSeeked');
         expect(event.command).toMatchObject({ commandId, currentTime: time });
     }
-    await remote.command({ type: 'syncPlaybackPosition', videoId: video.id, force: true, time: 56 });
+    await remote.command({ type: 'syncPlaybackPosition', videoId: video.id, force: true, time: 56, observation: { playbackEpoch, revision: 3 } });
     const returning = await connect();
     const joined = messageOf(await returning.command({ type: 'reJoinRoom', roomId: room.id, resume: { participantId: yourParticipantId, token: resumeToken } }), 'roomJoined');
     expect(joined.room).toMatchObject({
         currentTime: 56,
         playbackEpoch,
-        latestPlaybackCommand: { kind: 'seek', commandId: 'three', roomId: room.id, videoId: video.id, playbackEpoch, revision: 3, currentTime: 30 },
+        latestPlaybackCommand: { kind: 'seek', commandId: `${prefix}:3`, roomId: room.id, videoId: video.id, playbackEpoch, revision: 3, currentTime: 30 },
     });
     const start = remote.messages.length;
     const observation = { playbackEpoch, revision: 3 };
     await Promise.all([
-        remote.command({ type: 'replay', commandId: 'restart', playbackEpoch }),
+        remote.command({ type: 'replay', commandId: `${prefix}:4`, playbackEpoch }),
         remote.command({ type: 'syncPlaybackPosition', videoId: video.id, time: 57, force: true, observation }),
-        remote.command({ type: 'pause', observation }),
-        remote.command({ type: 'seek', time: 31, commandId: 'after-replay', playbackEpoch }),
+        remote.command({ type: 'pause', observation }, 'crossed-pause'),
+        remote.command({ type: 'seek', time: 31, commandId: `${prefix}:5`, playbackEpoch }),
         remote.command({ type: 'syncPlaybackPosition', videoId: video.id, time: 57, force: true, observation: { playbackEpoch, revision: 4 } }),
     ]);
     const events = remote.messages.slice(start);
-    expect(messageOf(events, 'replay').command).toMatchObject({ commandId: 'restart', playbackEpoch, revision: 4, currentTime: 0 });
+    expect(messageOf(events, 'replay').command).toMatchObject({ commandId: `${prefix}:4`, playbackEpoch, revision: 4, currentTime: 0 });
     const seek = messageOf(events, 'playbackSeeked').command;
-    expect(seek).toMatchObject({ commandId: 'after-replay', playbackEpoch, revision: 5, currentTime: 31 });
-    expect(events.filter(({ type }) => type !== 'roomUpdate').map(({ type }) => type)).toEqual(['replay', 'playbackSeeked']);
+    expect(seek).toMatchObject({ commandId: `${prefix}:5`, playbackEpoch, revision: 5, currentTime: 31 });
+    expect(events.filter(({ type }) => type !== 'roomUpdate').map(({ type }) => type)).toEqual(['replay', 'errorWithCode', 'playbackSeeked']);
+    expect(messageOf(events, 'errorWithCode')).toMatchObject({ code: ErrorCode.INVALID_MESSAGE, requestId: 'crossed-pause' });
     expect(await requireRoom(room.id)).toMatchObject({ currentTime: 31, isPlaying: true, latestPlaybackCommand: seek });
 
     const currentObservation = { playbackEpoch, revision: 5 };
@@ -531,8 +533,118 @@ it('rejoins with only the latest explicit command and invalidates it on a track 
     await remote.command({ type: 'playNow', video: other });
     await remote.command({ type: 'playNow', video });
     expect(await returning.command({ type: 'syncPlaybackPosition', videoId: video.id, time: 35, force: true, observation: currentObservation })).toEqual([]);
-    expect(messageOf(await remote.command({ type: 'seek', time: 31, commandId: 'old-track', playbackEpoch }), 'errorWithCode').code).toBe(ErrorCode.INVALID_MESSAGE);
+    expect(messageOf(await remote.command({ type: 'seek', time: 31, commandId: `${prefix}:6`, playbackEpoch }), 'errorWithCode').code).toBe(ErrorCode.INVALID_MESSAGE);
     expect(await requireRoom(room.id)).toMatchObject({ playbackEpoch: 3, latestPlaybackCommand: null, currentTime: 0 });
+});
+
+it.each(['seek', 'replay', 'play-now replay'] as const)('does not reapply %s after a newer command from another device', async (kind) => {
+    const tv = await connect();
+    const { room, yourParticipantId, resumeToken } = messageOf(
+        await tv.command({ type: 'createRoom', isTvClient: true }), 'roomJoined',
+    );
+    if (!yourParticipantId || !resumeToken) throw new Error('Missing resume credentials');
+    const remote = await connect();
+    await remote.command({ type: 'joinRoom', roomId: room.id });
+    await tv.command({ type: 'addVideo', video: song('karaoke0001') });
+    const playbackEpoch = 1;
+    const prefix = crypto.randomUUID();
+    const commandId = `${prefix}:2`;
+    const a: Command = kind === 'seek'
+        ? { type: 'seek', time: 12, playbackEpoch, commandId }
+        : { type: 'replay', playbackEpoch, ...(kind === 'replay' ? { commandId } : {}) };
+    const envelopeId = crypto.randomUUID();
+    await tv.command(a, envelopeId);
+    const b = messageOf(await remote.command({ type: 'seek', time: 35, playbackEpoch, commandId: `${crypto.randomUUID()}:1` }), 'playbackSeeked').command;
+    await remote.command({ type: 'pause', observation: { playbackEpoch, revision: 2 } });
+    await tv.disconnect();
+    const returning = await connect();
+    const joined = messageOf(await returning.command({ type: 'reJoinRoom', roomId: room.id, resume: { participantId: yourParticipantId, token: resumeToken } }), 'roomJoined');
+    expect(joined.room).not.toHaveProperty('playbackCommandLedger');
+    const before = await offlineRedis.get(`room:${room.id}`);
+    const remoteEvents = remote.messages.length;
+    expect(await returning.command(a, kind === 'play-now replay' ? envelopeId : undefined)).toEqual([]);
+    if (kind !== 'play-now replay') {
+        expect(await returning.command({ type: 'replay', playbackEpoch, commandId: `${prefix}:1` })).toEqual([]);
+    }
+    expect(remote.messages).toHaveLength(remoteEvents);
+    expect(await offlineRedis.get(`room:${room.id}`)).toBe(before);
+    expect(await requireRoom(room.id)).toMatchObject({ currentTime: 35, isPlaying: false, latestPlaybackCommand: b });
+});
+
+it('rejects untagged mutations after the same video becomes current again', async () => {
+    const client = await connect();
+    const { room } = messageOf(await client.command({ type: 'createRoom' }), 'roomJoined');
+    const video = song('karaoke0001');
+    await client.command({ type: 'playNow', video });
+    const previous = observePlayback(await requireRoom(room.id));
+    await client.command({ type: 'playNow', video: song('karaoke0002') });
+    await client.command({ type: 'playNow', video });
+    const before = await offlineRedis.get(`room:${room.id}`);
+    for (const payload of [
+        { type: 'pause' },
+        { type: 'syncPlaybackPosition', videoId: video.id, time: 42, force: true },
+        { type: 'syncTikTokPhotoIndex', videoId: video.id, index: 2, maxIndex: 4 },
+        { type: 'seek', time: 42, commandId: `${crypto.randomUUID()}:1` },
+        { type: 'replay' },
+    ]) {
+        await client.receive({ ...payload, id: 'late', timestamp: Date.now() });
+        expect(client.messages.at(-1)).toMatchObject({ type: 'errorWithCode', code: ErrorCode.INVALID_MESSAGE });
+    }
+    expect(await client.command({ type: 'pause', observation: previous }, 'stale-pause')).toMatchObject([
+        { type: 'errorWithCode', code: ErrorCode.INVALID_MESSAGE, requestId: 'stale-pause' },
+    ]);
+    expect(await client.command({ type: 'syncTikTokPhotoIndex', videoId: video.id, index: 2, maxIndex: 4, observation: previous })).toEqual([]);
+    expect(await offlineRedis.get(`room:${room.id}`)).toBe(before);
+});
+
+it('commits a command only once when two sockets of the same seat deliver it concurrently', async () => {
+    const first = await connect();
+    const { room, yourParticipantId, resumeToken } = messageOf(await first.command({ type: 'createRoom' }), 'roomJoined');
+    if (!yourParticipantId || !resumeToken) throw new Error('Missing resume credentials');
+    await first.command({ type: 'playNow', video: song('karaoke0001') });
+    const second = await connect();
+    await second.command({ type: 'reJoinRoom', roomId: room.id, resume: { participantId: yourParticipantId, token: resumeToken } });
+    const a = { type: 'seek', time: 18, playbackEpoch: 1, commandId: `${crypto.randomUUID()}:1` } satisfies Command;
+    const start = first.messages.length;
+    await Promise.all([first.command(a), second.command(a)]);
+    expect(first.messages.slice(start).filter(({ type }) => type === 'playbackSeeked')).toHaveLength(1);
+    expect(await requireRoom(room.id)).toMatchObject({ currentTime: 18, latestPlaybackCommand: { commandId: a.commandId, revision: 1 } });
+});
+
+it('does not evict high-water marks when an occurrence reaches its sender limit', async () => {
+    const client = await connect();
+    const { room } = messageOf(await client.command({ type: 'createRoom' }), 'roomJoined');
+    await client.command({ type: 'playNow', video: song('karaoke0001') });
+    const seek = { type: 'seek', time: 12, playbackEpoch: 1 } as const;
+    const first = crypto.randomUUID();
+    for (const prefix of [first, ...Array.from({ length: 255 }, () => crypto.randomUUID())]) {
+        messageOf(await client.command({ ...seek, commandId: `${prefix}:1` }), 'playbackSeeked');
+    }
+    expect(messageOf(await client.command({ ...seek, commandId: `${crypto.randomUUID()}:1` }), 'errorWithCode').code).toBe(ErrorCode.INVALID_MESSAGE);
+    expect(await client.command({ ...seek, commandId: `${first}:1` })).toEqual([]);
+    expect(messageOf(await client.command({ ...seek, commandId: `${first}:2` }), 'playbackSeeked').command?.revision).toBe(257);
+    expect(await requireRoom(room.id)).toMatchObject({ latestPlaybackCommand: { revision: 257 } });
+    await client.command({ type: 'playNow', video: song('karaoke0002') });
+    expect(messageOf(await client.command({ ...seek, playbackEpoch: 2, commandId: `${crypto.randomUUID()}:1` }), 'playbackSeeked').command?.revision).toBe(1);
+});
+
+it('invalidates a pre-ledger command before exposing a room snapshot', async () => {
+    const client = await connect();
+    const { room } = messageOf(await client.command({ type: 'createRoom' }), 'roomJoined');
+    const video = song('karaoke0001');
+    await client.command({ type: 'playNow', video });
+    const stored = await requireRoom(room.id);
+    const playbackEpoch = 1;
+    const commandId = `${crypto.randomUUID()}:1`;
+    delete stored.playbackCommandLedger;
+    stored.latestPlaybackCommand = { kind: 'seek', commandId, roomId: room.id, videoId: video.id, playbackEpoch, revision: 1, currentTime: 22 };
+    stored.currentTime = 40;
+    await writeRoom(room.id, stored);
+    expect(messageOf(await client.command({ type: 'seek', playbackEpoch, commandId, time: 22 }), 'errorWithCode').code).toBe(ErrorCode.INVALID_MESSAGE);
+    const monitor = await connect();
+    const joined = messageOf(await monitor.command({ type: 'joinRoom', roomId: room.id }), 'roomJoined');
+    expect(joined.room).toMatchObject({ playbackEpoch: 2, latestPlaybackCommand: null, currentTime: 40 });
+    expect(JSON.parse((await offlineRedis.get(`room:${room.id}`)) ?? '{}')).toMatchObject({ playbackEpoch: 2, latestPlaybackCommand: null });
 });
 
 it('deduplicates the batch, rearranges the queue and advances without archiving an unplayable song', async () => {
@@ -731,9 +843,10 @@ it('broadcasts photo navigation, ignores stale slide reports and resets the inde
         videoId: photo.id,
         index: 3,
         maxIndex: 3,
+        observation: { playbackEpoch: 1, revision: 0 },
     } satisfies Command;
     expect(await client.command(sync)).toEqual([
-        { type: 'tiktokPhotoIndexChanged', index: 3, maxIndex: 3, videoId: photo.id },
+        { type: 'tiktokPhotoIndexChanged', index: 3, maxIndex: 3, videoId: photo.id, observation: sync.observation },
     ]);
     expect(await client.command(sync)).toEqual([]);
     await client.command({ type: 'replay', playbackEpoch: 1 });

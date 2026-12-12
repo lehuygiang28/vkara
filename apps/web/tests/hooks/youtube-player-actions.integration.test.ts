@@ -84,14 +84,14 @@ afterEach(() => {
 });
 
 const gatedCommands = [
-    { action: () => actions.handlePlayVideoNow(song), message: { type: 'replay', playbackEpoch: 0 } },
+    { action: () => actions.handlePlayVideoNow(song), message: { type: 'replay', commandId: expect.any(String), playbackEpoch: 0 } },
     { action: () => actions.handlePlayNextVideo(), message: { type: 'nextVideo' } },
     {
         action: () => actions.handleRemoveVideoFromQueue(song),
         message: { type: 'removeVideoFromQueue', videoId: song.id },
     },
     { action: () => actions.handlePlayerPlay(), message: { type: 'play' } },
-    { action: () => actions.handlePlayerPause(), message: { type: 'pause' } },
+    { action: () => actions.handlePlayerPause(), message: { type: 'pause', observation: { playbackEpoch: 0, revision: 0 } } },
     { action: () => actions.handleReplayVideo(), message: { type: 'replay', commandId: expect.any(String), playbackEpoch: 0 } },
     { action: () => actions.handleSeekToSeconds(25), message: { type: 'seek', time: 25, commandId: expect.any(String), playbackEpoch: 0 } },
     {
@@ -228,7 +228,7 @@ it('pauses the active TikTok through the room and updates local playback state',
     act(() => useYouTubeStore.setState({ room: { ...room, playingNow: slides, isPlaying: true } }));
     await act(() => actions.handlePlayerPause());
     expect(useYouTubeStore.getState().room?.isPlaying).toBe(false);
-    expect(send).toHaveBeenCalledExactlyOnceWith({ type: 'pause' });
+    expect(send).toHaveBeenCalledExactlyOnceWith({ type: 'pause', observation: { playbackEpoch: 0, revision: 0 } });
 });
 
 it('applies seeks immediately but does not broadcast a superseded seek after reconnect', async () => {
@@ -261,7 +261,7 @@ it('sends the selected seek target even if a passive anchor arrives while waitin
 
     await act(async () => {
         useYouTubeStore.getState().handleServerMessage(
-            { type: 'currentTimeChanged', videoId: song.id, currentTime: 40 },
+            { type: 'currentTimeChanged', videoId: song.id, currentTime: 40, observation: { playbackEpoch: 0, revision: 0 } },
             String,
         );
         expect(useYouTubeStore.getState().room?.currentTime).toBe(25);
@@ -289,6 +289,45 @@ it('rewinds immediately offline and sends the replay once after rejoining the sa
     });
     expect(player.seekTo).toHaveBeenCalledTimes(1);
     expect(send).toHaveBeenCalledExactlyOnceWith({ type: 'replay', commandId: expect.any(String), playbackEpoch: 0 });
+});
+
+it('keeps an offline replay playing through a paused rejoin and sends it before the latest seek', async () => {
+    let reconnect!: (ready: boolean) => void;
+    const waiting = new Promise<boolean>((resolve) => { reconnect = resolve; });
+    ready.mockReturnValue(waiting);
+    vi.stubGlobal('YT', { PlayerState: { PLAYING: 1, PAUSED: 2 } });
+    const player = { seekTo: vi.fn(), setVolume: vi.fn(), playVideo: vi.fn(), pauseVideo: vi.fn(), getPlayerState: () => 2 };
+    useYouTubeStore.getState().setPlayer(player as unknown as YT.Player);
+    const replay = actions.handleReplayVideo();
+    const seek = actions.handleSeekToSeconds(25);
+    expect(send).not.toHaveBeenCalled();
+
+    await act(async () => {
+        useYouTubeStore.getState().handleServerMessage({ type: 'roomJoined', room: { ...room, isPlaying: false }, yourId: 'rejoined' }, String);
+        expect(useYouTubeStore.getState().room).toMatchObject({ currentTime: 25, isPlaying: true });
+        reconnect(true);
+        await Promise.all([replay, seek]);
+    });
+    expect(player.pauseVideo).not.toHaveBeenCalled();
+    expect(player.seekTo.mock.calls).toEqual([[0, true], [25, true]]);
+    expect(send.mock.calls.flat()).toEqual([
+        { type: 'replay', commandId: expect.any(String), playbackEpoch: 0 },
+        { type: 'seek', commandId: expect.any(String), playbackEpoch: 0, time: 25 },
+    ]);
+});
+
+it.each(['', 'sent-request'])('reconciles an unconfirmed send without resending it (%j)', async (result) => {
+    vi.useFakeTimers();
+    send.mockReturnValueOnce(result);
+    const forceReconnect = vi.fn();
+    useWebSocketStore.setState({ forceReconnect });
+    await act(() => actions.handleSeekToSeconds(25));
+    await act(() => vi.advanceTimersByTime(5000));
+    expect(forceReconnect).toHaveBeenCalledOnce();
+    expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title: 'toast.playbackCommandUnconfirmed' }));
+    act(() => useYouTubeStore.getState().handleServerMessage({ type: 'roomJoined', room, yourId: 'rejoined' }, String));
+    expect(useYouTubeStore.getState().room?.currentTime).toBe(12);
+    expect(send).toHaveBeenCalledOnce();
 });
 
 it('moves the local player only for the three optimistic seeks, never their delayed echoes', async () => {
@@ -370,7 +409,7 @@ it('replays the current selection but sends playNow for a different song', async
     const next = { ...song, id: 'two', title: 'Two' };
     await actions.handlePlayVideoNow(song);
     await actions.handlePlayVideoNow(next);
-    expect(send.mock.calls).toEqual([[{ type: 'replay', playbackEpoch: 0 }], [{ type: 'playNow', video: next }]]);
+    expect(send.mock.calls).toEqual([[{ type: 'replay', commandId: expect.any(String), playbackEpoch: 0 }], [{ type: 'playNow', video: next }]]);
 });
 
 it('requires a remote user to join before adding a song, then rejects a song already playing', async () => {

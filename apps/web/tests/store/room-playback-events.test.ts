@@ -13,6 +13,7 @@ import { beginVolumeGesture, endVolumeGesture, resetVolumeRemoteSyncForTests } f
 import { useRoomRejoinSecretStore } from '@/store/roomRejoinSecretStore';
 import { useRoomSettingsStore } from '@/store/roomSettingsStore';
 import { useYouTubeStore } from '@/store/youtubeStore';
+import { handleTikTokPlayerMessage, registerTikTokIframe, resetTikTokPlaybackState } from '@/lib/tiktok-playback-sync';
 
 const state = useYouTubeStore.getState;
 const room = normalizePersistedRoom({ id: 'living-room', lastActivity: 1 })!;
@@ -43,7 +44,7 @@ function setupRetainedPlayer() {
 }
 
 function sentLocalCommand() {
-    const id = markLocalPlaybackCommand();
+    const id = markLocalPlaybackCommand('seek', 30, true);
     markPlaybackCommandSent(id);
     return id;
 }
@@ -55,6 +56,8 @@ afterEach(() => {
     useRoomRejoinSecretStore.getState().resetForTests();
     resetPlaybackSyncForTests();
     resetVolumeRemoteSyncForTests();
+    registerTikTokIframe(null);
+    resetTikTokPlaybackState();
 });
 
 it.each([36, 28])('updates the room anchor without seeking a TV playing at %is', (liveTime) => {
@@ -62,7 +65,7 @@ it.each([36, 28])('updates the room anchor without seeking a TV playing at %is',
     state().setRoom(active);
     const player = { getPlayerState: () => 1, getCurrentTime: () => liveTime, seekTo: vi.fn() };
     state().setPlayer(player as unknown as YT.Player);
-    receive({ type: 'currentTimeChanged', videoId: song.id, currentTime: 33 });
+    receive({ type: 'currentTimeChanged', videoId: song.id, currentTime: 33, observation: { playbackEpoch: 0, revision: 0 } });
     expect(player.seekTo).not.toHaveBeenCalled();
     expect(state().room?.currentTime).toBe(33);
 });
@@ -80,7 +83,7 @@ it('ignores duplicate, backward, and untagged or mismatched passive anchors with
     receive({ type: 'currentTimeChanged', videoId: null, currentTime: 46 });
     expect(state().room).toBe(original);
 
-    receive({ type: 'currentTimeChanged', videoId: song.id, currentTime: 38 });
+    receive({ type: 'currentTimeChanged', videoId: song.id, currentTime: 38, observation: { playbackEpoch: 0, revision: 0 } });
     expect(state().room?.currentTime).toBe(38);
     expect(player.getCurrentTime).not.toHaveBeenCalled();
     expect(player.seekTo).not.toHaveBeenCalled();
@@ -97,7 +100,7 @@ it.each([{ from: 0, to: 95 }, { from: 90, to: 1 }, { from: 1, to: 0 }])(
 
         receive({ type: 'playbackSeeked', videoId: 'old-track', currentTime: 3, sender: 'remote' });
         expect(player.seekTo).not.toHaveBeenCalled();
-        receive({ type: 'playbackSeeked', videoId: song.id, currentTime: to, sender: 'remote' });
+        echo(seek('remote', 1, to, 0));
         expect(player.seekTo).toHaveBeenCalledExactlyOnceWith(to, true);
         expect(state().room?.currentTime).toBe(to);
     },
@@ -130,13 +133,12 @@ it('does not drop remote seeks while a local seek is pending', () => {
     expect(shouldSuppressPlaybackBroadcast()).toBe(false);
 });
 
-it.each([true, false])('releases a lost local echo on rejoin without seeking again (snapshot has echo: %s)', (hasEcho) => {
+it.each([true, false])('reconciles a lost local echo on rejoin (snapshot confirms: %s)', (hasEcho) => {
     const { player, active } = setupRetainedPlayer();
     const command = seek(sentLocalCommand(), 1, 30);
     receive({ type: 'roomJoined', room: { ...active, currentTime: 45, latestPlaybackCommand: hasEcho ? command : null }, yourId: 'tv-new' });
     expect(shouldSuppressPlaybackBroadcast()).toBe(false);
-    echo(command);
-    expect(player.seekTo).not.toHaveBeenCalled();
+    expect(player.seekTo.mock.calls).toEqual(hasEcho ? [] : [[45, true]]);
 });
 
 it('recovers just the latest missed explicit seek on rejoin and not a stale passive position', () => {
@@ -173,17 +175,47 @@ it('does not rewind an optimistic replay when its room snapshot arrives before t
     expect(shouldSuppressPlaybackBroadcast()).toBe(false);
 });
 
-it('applies replay play intent without rewinding a newer optimistic seek', () => {
+it('applies a newer remote replay before a delayed local seek echo, after the replay snapshot', () => {
     const { active } = setupRetainedPlayer();
     const player = { seekTo: vi.fn(), playVideo: vi.fn(), getPlayerState: () => 2 };
     state().setRoom({ ...active, isPlaying: false });
     state().setPlayer(player as unknown as YT.Player);
     const localSeek = sentLocalCommand();
-    receive({ type: 'replay', command: { ...seek('older-replay', 1, 0), kind: 'replay' } });
-    expect(state().room).toMatchObject({ isPlaying: true, currentTime: 30 });
+    const replay = { ...seek('later-replay', 2, 0), kind: 'replay' } as const;
+    receive({ type: 'roomUpdate', room: { ...active, latestPlaybackCommand: replay, currentTime: 0 } });
+    receive({ type: 'replay', command: replay });
+    expect(state().room).toMatchObject({ isPlaying: true, currentTime: 0 });
     expect(player.playVideo).toHaveBeenCalledTimes(1);
-    echo(seek(localSeek, 2, 30));
-    expect(player.seekTo).not.toHaveBeenCalled();
+    echo(seek(localSeek, 1, 30));
+    expect(player.seekTo).toHaveBeenCalledExactlyOnceWith(0, true);
+    expect(shouldSuppressPlaybackBroadcast()).toBe(false);
+});
+
+it('recovers a missed replay at zero once the player is ready', () => {
+    const { active, player } = setupRetainedPlayer();
+    state().setPlayer(null);
+    const latest = { ...seek('missed', 2, 0), kind: 'replay' } as const;
+    const snapshot = { ...active, currentTime: 12, latestPlaybackCommand: latest };
+    receive({ type: 'roomJoined', room: snapshot, yourId: 'tv-new' });
+    expect(state().playbackCommandSeen).toBeNull();
+    state().setPlayer(player as unknown as YT.Player);
+    expect(state().recoverPlaybackCommand()).toBe(true);
+    expect(state().recoverPlaybackCommand()).toBe(false);
+    receive({ type: 'roomJoined', room: snapshot, yourId: 'tv-newer' });
+    expect(player.seekTo).toHaveBeenCalledExactlyOnceWith(0, true);
+});
+
+it('resets a retained TikTok carousel when recovering a missed replay', () => {
+    const photo = { ...song, type: 'photo' as const, url: 'https://www.tiktok.com/@artist/photo/1234567890123456789' };
+    const postMessage = vi.fn();
+    registerTikTokIframe({ contentWindow: { postMessage } } as unknown as HTMLIFrameElement);
+    handleTikTokPlayerMessage({ type: 'onPlayerReady', 'x-tiktok-player': true });
+    handleTikTokPlayerMessage({ type: 'onImageChange', value: 3, 'x-tiktok-player': true });
+    const active = { ...room, playingNow: photo, playbackEpoch: 1, tiktokPhotoIndex: 3 };
+    state().setRoom(active);
+    const latest = { ...seek('missed', 2, 0), kind: 'replay' } as const;
+    receive({ type: 'roomJoined', room: { ...active, latestPlaybackCommand: latest, tiktokPhotoIndex: 0 }, yourId: 'tv-new' });
+    expect(postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: 'navigateTo', value: 0 }), '*');
 });
 
 it('accepts idle and active snapshots in sequence and ignores a late snapshot after leaving', () => {
@@ -267,6 +299,8 @@ it('replay rewinds the embed and resumes the paused room clock', () => {
     state().setRoom({ ...room, playingNow: song, currentTime: 32, isPlaying: false });
     state().setPlayer(player as unknown as YT.Player);
     receive({ type: 'replay' });
+    expect(player.seekTo).not.toHaveBeenCalled();
+    receive({ type: 'replay', command: { ...seek('replay', 1, 0, 0), kind: 'replay' } });
     expect(player.seekTo).toHaveBeenCalledWith(0, true);
     expect(player.playVideo).toHaveBeenCalledOnce();
     expect(state().room).toMatchObject({ currentTime: 0, playingNow: song, isPlaying: true });

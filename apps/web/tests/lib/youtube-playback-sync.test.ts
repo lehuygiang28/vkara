@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
+    acceptsYoutubePosition,
     applyPreferredPlaybackQuality,
     applyRoomPlaybackToPlayer,
     applySeekToPlayer,
@@ -143,7 +144,7 @@ describe('shouldSuppressPlaybackBroadcast', () => {
     });
 
     it('stays suppressed while a user seek is pending', () => {
-        const id = markLocalPlaybackCommand();
+        const id = markLocalPlaybackCommand('seek', 0, true);
         markPlaybackCommandSent(id);
         expect(shouldSuppressPlaybackBroadcast()).toBe(true);
         expect(receivePlaybackCommand(id)).toBe('acknowledged');
@@ -157,9 +158,9 @@ describe('receivePlaybackCommand', () => {
     });
 
     it('applies an intervening remote seek and the subsequent local echo in server order', () => {
-        const first = markLocalPlaybackCommand();
+        const first = markLocalPlaybackCommand('seek', 0, true);
         markPlaybackCommandSent(first);
-        const last = markLocalPlaybackCommand();
+        const last = markLocalPlaybackCommand('seek', 0, true);
         markPlaybackCommandSent(last);
         expect(receivePlaybackCommand(first)).toBe('superseded');
         expect(receivePlaybackCommand('remote')).toBe('apply');
@@ -167,6 +168,20 @@ describe('receivePlaybackCommand', () => {
         expect(receivePlaybackCommand(last)).toBe('apply');
         expect(shouldSuppressPlaybackBroadcast()).toBe(false);
     });
+});
+
+it('does not suppress position samples forever if an iframe never reports the target', () => {
+    vi.useFakeTimers();
+    try {
+        const player = { getCurrentTime: () => 60, seekTo: vi.fn() } as unknown as YT.Player;
+        applySeekToPlayer(player, 10);
+        expect(acceptsYoutubePosition(player, 60)).toBe(false);
+        vi.advanceTimersByTime(5000);
+        expect(acceptsYoutubePosition(player, 65)).toBe(true);
+    } finally {
+        resetPlaybackSyncForTests();
+        vi.useRealTimers();
+    }
 });
 
 describe('youtube player state helpers', () => {

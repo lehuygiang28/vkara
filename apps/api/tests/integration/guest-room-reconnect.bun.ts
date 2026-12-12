@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import type { ElysiaWS } from 'elysia/ws';
 import { ErrorCode, type ServerMessage } from '@vkara/room';
+import { song } from './runtime-fixtures';
 
 test('TV room reconnect, first remote, lock, leave and host handoff over real sockets', async () => {
     if (process.env.REDIS_HOST !== '127.0.0.1' || !process.env.REDIS_PORT) {
@@ -143,6 +144,28 @@ test('TV room reconnect, first remote, lock, leave and host handoff over real so
             'roomJoined',
         );
         expect(siblingJoined.yourParticipantId).toBe(resume.participantId);
+
+        const video = {
+            ...song('photo000001'),
+            source: 'tiktok',
+            type: 'photo',
+            url: 'https://www.tiktok.com/@karaoke/photo/12345',
+        };
+        await tv.request({ type: 'playNow', video }, 'roomUpdate');
+        const playbackEpoch = 1;
+        const a = { type: 'replay', playbackEpoch, commandId: `${crypto.randomUUID()}:1` };
+        await reconnected.request(a, 'replay');
+        const b = await tv.request({ type: 'seek', time: 12, playbackEpoch, commandId: `${crypto.randomUUID()}:1` }, 'playbackSeeked');
+        const pause = await reconnected.request(
+            { type: 'pause', observation: { playbackEpoch, revision: 1 } }, 'errorWithCode',
+        );
+        expect(pause).toMatchObject({ code: ErrorCode.INVALID_MESSAGE, requestId: expect.any(String) });
+        const start = sibling.messages.length;
+        sibling.ws.send(JSON.stringify({ ...a, id: crypto.randomUUID(), timestamp: Date.now() }));
+        await sibling.request({ type: 'ping' }, 'pong');
+        expect(sibling.messages.slice(start)).toEqual([{ type: 'pong' }]);
+        expect(await loadRoom(roomId)).toMatchObject({ currentTime: 12, isPlaying: true, latestPlaybackCommand: b.command });
+
         await reconnected.request({ type: 'leaveRoom' }, 'leftRoom');
         const siblingDenied = await sibling.request({ type: 'closeRoom' }, 'errorWithCode');
         expect(siblingDenied.code).toBe(ErrorCode.NOT_IN_ROOM);

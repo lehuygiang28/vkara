@@ -100,7 +100,8 @@ export function matchesPlaybackObservation(
     observation: PlaybackObservation | undefined,
 ): boolean {
     const current = observePlayback(room);
-    return !observation || (observation.playbackEpoch === current.playbackEpoch && observation.revision === current.revision);
+    return observation !== undefined &&
+        observation.playbackEpoch === current.playbackEpoch && observation.revision === current.revision;
 }
 
 export type MessageBase = Pick<ClientMessage, 'id' | 'timestamp'>;

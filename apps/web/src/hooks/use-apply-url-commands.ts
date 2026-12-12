@@ -165,7 +165,11 @@ export function useApplyUrlCommands(): void {
             if (document.play) {
                 const video = await hydrateVideoById(document.play);
                 if (video) {
-                    sendIfFresh({ type: 'playNow', video });
+                    const room = useYouTubeStore.getState().room;
+                    // A same-video Play Now is an explicit replay; do not queue it for redelivery.
+                    sendIfFresh(document.next !== '1' && room?.playingNow?.id === video.id
+                        ? { type: 'replay', playbackEpoch: room.playbackEpoch ?? 0 }
+                        : { type: 'playNow', video });
                 }
             }
         })();

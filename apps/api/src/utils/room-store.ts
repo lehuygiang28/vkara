@@ -3,12 +3,17 @@ import { isValidRoomId } from '@vkara/room';
 import { ErrorCode, normalizePersistedRoom, RoomError, type Room } from '@vkara/room';
 import type { StoredRoom } from '@/modules/room/guest-resume';
 
-function normalizeRoomCaptionFields(room: Room): void {
+function normalizeStoredRoom(room: StoredRoom): void {
     const normalized = normalizePersistedRoom(room);
     if (!normalized) {
         return;
     }
     Object.assign(room, normalized);
+    // A pre-ledger command cannot be proven current or safely deduplicated.
+    if (room.latestPlaybackCommand && !room.playbackCommandLedger) {
+        room.playbackEpoch = (room.playbackEpoch ?? 0) + 1;
+        room.latestPlaybackCommand = null;
+    }
 }
 
 import { redis } from '@/redis';
@@ -46,7 +51,7 @@ export async function loadRoom(roomId: string): Promise<StoredRoom | null> {
 
     try {
         const room = JSON.parse(roomData) as StoredRoom;
-        normalizeRoomCaptionFields(room);
+        normalizeStoredRoom(room);
         return room;
     } catch {
         throw new RoomError(ErrorCode.INTERNAL_ERROR, 'Failed to parse room data');
@@ -75,10 +80,11 @@ export async function writeRoom(roomId: string, room: StoredRoom): Promise<void>
  * Optimistic read-modify-write via Redis WATCH/MULTI.
  * Safe across concurrent WebSocket handlers and API instances.
  * The mutator must stay synchronous — run async I/O (e.g. embeddable checks) before calling this.
+ * Returning false skips the write and all transaction side effects.
  */
 export async function mutateRoom(
     roomId: string,
-    mutator: (room: StoredRoom, invite?: string | null) => void,
+    mutator: (room: StoredRoom, invite?: string | null) => void | false,
     options?: {
         isRejoin?: boolean;
         remove?: boolean;
@@ -128,7 +134,7 @@ export async function mutateRoom(
                     throw new RoomError(ErrorCode.INTERNAL_ERROR, 'Failed to parse room data');
                 }
 
-                normalizeRoomCaptionFields(room);
+                normalizeStoredRoom(room);
                 const actor = roomMutationAuthority.getStore();
                 if (
                     actor &&
@@ -145,8 +151,11 @@ export async function mutateRoom(
                 const invite = options?.inviteKey
                     ? await transaction.get(options.inviteKey)
                     : undefined;
-                mutator(room, invite);
-                normalizeRoomCaptionFields(room);
+                if (mutator(room, invite) === false) {
+                    await transaction.unwatch();
+                    return room;
+                }
+                normalizeStoredRoom(room);
                 room.lastActivity = Date.now();
 
                 const batch = transaction.multi();

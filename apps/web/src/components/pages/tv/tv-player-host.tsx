@@ -5,7 +5,7 @@ import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 
 import { type CaptionTrack, DEFAULT_CAPTION_LANGUAGE } from '@vkara/youtube';
-import { needsPlaybackSeekCorrection } from '@vkara/room';
+import { needsPlaybackSeekCorrection, observePlayback } from '@vkara/room';
 import { isTikTokPhotoPost, isVideoLive } from '@vkara/tiktok';
 import { useCurrentLocale } from '@/locales/client';
 import { useCountdownStore } from '@/store/countdownTimersStore';
@@ -268,7 +268,7 @@ function TvPlayerHostInner({ onOpenSettingsAction }: TvPlayerHostProps) {
             }
 
             const serverTime = currentRoom?.currentTime ?? 0;
-            if (
+            if (!useYouTubeStore.getState().recoverPlaybackCommand() &&
                 currentRoom?.playingNow &&
                 serverTime > 0 &&
                 needsPlaybackSeekCorrection(event.target.getCurrentTime(), serverTime)
@@ -300,7 +300,7 @@ function TvPlayerHostInner({ onOpenSettingsAction }: TvPlayerHostProps) {
                 if (isYoutubePlaybackIntentState(playerState)) {
                     const playing = playerState === YT.PlayerState.PLAYING;
                     if (serverPlaying !== playing) {
-                        ensureConnectedAndSend({ type: playing ? 'play' : 'pause' });
+                        ensureConnectedAndSend(playing ? { type: 'play' } : { type: 'pause', observation: observePlayback(currentRoom) });
                     }
                     setIsPlaying(playing);
                 } else if (isPlayerActuallyPlaying(event.target) !== serverPlaying) {
@@ -308,7 +308,7 @@ function TvPlayerHostInner({ onOpenSettingsAction }: TvPlayerHostProps) {
                     if (playing) {
                         ensureConnectedAndSend({ type: 'play' });
                     } else {
-                        ensureConnectedAndSend({ type: 'pause' });
+                        ensureConnectedAndSend({ type: 'pause', observation: observePlayback(currentRoom) });
                     }
                     setIsPlaying(playing);
                 }

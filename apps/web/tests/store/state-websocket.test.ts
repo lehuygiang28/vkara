@@ -206,7 +206,7 @@ it('drops unacknowledged commands after three retries and does not replay a clea
     expect(socket.sent.slice(2)).toEqual([command, command, command, command]);
     expect(ws().isMessagePending(play)).toBe(false);
 
-    ws().sendMessage({ type: 'pause' });
+    ws().sendMessage({ type: 'pause', observation: { playbackEpoch: 0, revision: 0 } });
     const pause = socket.requestId('pause');
     expect(ws().isMessagePending(pause)).toBe(true);
     ws().clearRoomScopedMessages();

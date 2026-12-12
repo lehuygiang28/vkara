@@ -47,6 +47,10 @@ export function promoteConnectedRemoteHostIfNone(
 }
 
 export interface StoredRoom extends Room {
+    playbackCommandLedger?: {
+        senders: Record<string, { participantId: string; sequence: number }>;
+        legacyReplayIds: string[];
+    };
     guestSession?: {
         instanceId: string;
         tvBootstrapAvailable: boolean;

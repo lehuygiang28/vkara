@@ -105,7 +105,7 @@ it('retries the same unacknowledged command three times and retires only the mat
     socket.pong();
     admit(socket);
     const acknowledged = send({ type: 'play' });
-    const unacknowledged = send({ type: 'pause' });
+    const unacknowledged = send({ type: 'pause', observation: { playbackEpoch: 0, revision: 0 } });
     socket.receive({ type: 'ack', messageId: acknowledged });
     expect(ws().isMessagePending(acknowledged)).toBe(false);
     expect(ws().getPendingMessages()).toMatchObject([{ id: unacknowledged, type: 'pause' }]);
@@ -146,7 +146,7 @@ it('clears stale commands on reconnect and ignores malformed input without inter
     const [first] = sockets;
     first.open();
     admit(first);
-    const pending = send({ type: 'pause' });
+    const pending = send({ type: 'pause', observation: { playbackEpoch: 0, revision: 0 } });
     expect(ws().isMessagePending(pending)).toBe(true);
     first.onerror?.();
     vi.advanceTimersByTime(400);
@@ -203,7 +203,7 @@ it('cancels a retry scheduled by a write failure when the user disconnects', () 
     socket.open();
     admit(socket);
     socket.failSend = true;
-    ws().sendMessage({ type: 'pause' });
+    ws().sendMessage({ type: 'pause', observation: { playbackEpoch: 0, revision: 0 } });
     expect(ws().connectionStatus).toBe('CONNECTING');
     ws().disconnect();
     vi.advanceTimersByTime(30_000);

@@ -5,8 +5,9 @@ import { useCallback, useEffect, useRef } from 'react';
 import { useYouTubeStore } from '@/store/youtubeStore';
 import { useEffectiveLayoutMode } from '@/hooks/use-viewport-layout';
 import { ensureConnectedAndSend } from '@/lib/ensure-ws-send';
-import { readPlaybackPositionSeconds } from '@/lib/active-playback';
-import { shouldSuppressPlaybackBroadcast } from '@/lib/youtube-playback-sync';
+import { isTikTokPlayback, readPlaybackPositionSeconds } from '@/lib/active-playback';
+import { acceptsYoutubePosition, shouldSuppressPlaybackBroadcast } from '@/lib/youtube-playback-sync';
+import { acceptsTikTokPosition } from '@/lib/tiktok-playback-sync';
 import {
     acceptSyncPlaybackPositionTime,
     observePlayback,
@@ -49,7 +50,9 @@ export function usePlaybackPositionSync(): void {
                 roomIsPlaying: room.isPlaying,
                 roomCurrentTime: serverTime,
             });
-            if (seconds === null) return;
+            if (seconds === null || !(isTikTokPlayback({ video: room.playingNow })
+                ? acceptsTikTokPosition()
+                : acceptsYoutubePosition(player, seconds))) return;
             const accepted = acceptSyncPlaybackPositionTime(serverTime, seconds);
             if (accepted === null) {
                 return;

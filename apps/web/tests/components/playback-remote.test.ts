@@ -21,7 +21,7 @@ import { useCabinetStore } from '@/store/cabinetStore';
 import { useWebSocketStore } from '@/store/websocketStore';
 import { useYouTubeStore } from '@/store/youtubeStore';
 
-const send = vi.fn<(message: RawClientMessage) => void>();
+const send = vi.fn<(message: RawClientMessage) => string>();
 const ready = async () => true;
 vi.mock('@/providers/websocket-provider', () => ({
     useWebSocket: () => ({ ensureConnectedAndSend: send }),
@@ -168,7 +168,7 @@ it('plays, pauses, clamps skip-back to zero, replays, and enables Next only with
     await click(button('next'));
     expect(send.mock.calls.flat()).toEqual([
         { type: 'play' },
-        { type: 'pause' },
+        { type: 'pause', observation: { playbackEpoch: 0, revision: 0 } },
         { type: 'seek', time: 0, commandId: expect.any(String), playbackEpoch: 0 },
         { type: 'seek', time: 10, commandId: expect.any(String), playbackEpoch: 0 },
         { type: 'replay', commandId: expect.any(String), playbackEpoch: 0 },
@@ -207,7 +207,7 @@ it('disables transport in the bar before joining and switches from Pause to Play
     setRoom({ isPlaying: true });
     await click(button('pause'));
     expect(button('play').disabled).toBe(false);
-    expect(send).toHaveBeenCalledExactlyOnceWith({ type: 'pause' });
+    expect(send).toHaveBeenCalledExactlyOnceWith({ type: 'pause', observation: { playbackEpoch: 0, revision: 0 } });
 });
 
 it.each(['bar', 'panel'] as const)(

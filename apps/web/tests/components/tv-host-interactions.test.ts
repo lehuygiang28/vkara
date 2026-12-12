@@ -24,7 +24,8 @@ import { NEXT_VIDEO_COUNTDOWN_SECONDS, useCountdownStore } from '@/store/countdo
 import { useWebSocketStore } from '@/store/websocketStore';
 import { useYouTubeStore } from '@/store/youtubeStore';
 
-const send = vi.fn<(message: RawClientMessage) => void>();
+const send = vi.fn<(message: RawClientMessage) => string>();
+const pause = { type: 'pause', observation: { playbackEpoch: 0, revision: 0 } };
 const changeLocale = vi.fn();
 const socket = { connectionStatus: 'OPEN', ensureConnectedAndSend: send };
 let embed: YouTubeProps;
@@ -381,7 +382,7 @@ it('drives playback and the queue with the remote, then auto-hides the player co
     expect(send).toHaveBeenLastCalledWith({ type: 'play' });
     await remote(10252);
     expect(player.pauseVideo).toHaveBeenCalled();
-    expect(send).toHaveBeenLastCalledWith({ type: 'pause' });
+    expect(send).toHaveBeenLastCalledWith(pause);
     await remote(417);
     expect(player.seekTo).toHaveBeenLastCalledWith(42, true);
     expect(send).toHaveBeenLastCalledWith({ type: 'seek', time: 42, commandId: expect.any(String), playbackEpoch: 0 });
@@ -413,7 +414,7 @@ it('only moves the mounted TV player for explicit websocket seeks', async () => 
 
     act(() =>
         useWebSocketStore.setState({
-            lastMessage: { type: 'currentTimeChanged', videoId: current.id, currentTime: 40 },
+            lastMessage: { type: 'currentTimeChanged', videoId: current.id, currentTime: 40, observation: { playbackEpoch: 0, revision: 0 } },
         }),
     );
     expect(useYouTubeStore.getState().room?.currentTime).toBe(40);
@@ -427,6 +428,7 @@ it('only moves the mounted TV player for explicit websocket seeks', async () => 
                 videoId: current.id,
                 currentTime: 1,
                 sender: 'phone',
+                command: { kind: 'seek', commandId: 'phone-seek', roomId: '1234', videoId: current.id, playbackEpoch: 0, revision: 1, currentTime: 1 },
             },
         }),
     );
@@ -542,7 +544,7 @@ it('does not echo room playback commands but sends an independent player pause',
     expect(player.playVideo).toHaveBeenCalled();
 
     player.updateState(YT.PlayerState.PAUSED);
-    expect(send).not.toHaveBeenCalledWith({ type: 'pause' });
+    expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'pause' }));
     player.updateState(YT.PlayerState.PLAYING);
     expect(send).toHaveBeenCalledWith({
         type: 'syncCaptionTracks',
@@ -552,7 +554,7 @@ it('does not echo room playback commands but sends an independent player pause',
     expect(send).not.toHaveBeenCalledWith({ type: 'play' });
 
     player.updateState(YT.PlayerState.PAUSED);
-    expect(send).toHaveBeenLastCalledWith({ type: 'pause' });
+    expect(send).toHaveBeenLastCalledWith(pause);
     expect(useYouTubeStore.getState().room?.isPlaying).toBe(false);
 });
 
@@ -651,11 +653,11 @@ it('reports independent buffering, play and end changes when no room seek is pen
     player.updateState(YT.PlayerState.PLAYING);
     expect(send).toHaveBeenCalledWith({ type: 'play' });
     player.updateState(YT.PlayerState.PAUSED);
-    expect(send).toHaveBeenLastCalledWith({ type: 'pause' });
+    expect(send).toHaveBeenLastCalledWith(pause);
     player.updateState(YT.PlayerState.BUFFERING);
     expect(send).toHaveBeenLastCalledWith({ type: 'play' });
     player.updateState(YT.PlayerState.ENDED);
-    expect(send).toHaveBeenLastCalledWith({ type: 'pause' });
+    expect(send).toHaveBeenLastCalledWith(pause);
     player.updateState(YT.PlayerState.PLAYING);
     expect(send.mock.calls.filter(([msg]) => msg.type === 'play')).toHaveLength(2);
     expect(useCountdownStore.getState().shouldShowTimer).toBe(false);
@@ -691,11 +693,11 @@ it('honors distinct media keys while settings are open and exits only at the roo
     expect(player.playVideo).toHaveBeenCalled();
     expect(send).toHaveBeenLastCalledWith({ type: 'play' });
     await remote(19);
-    expect(send).toHaveBeenLastCalledWith({ type: 'pause' });
+    expect(send).toHaveBeenLastCalledWith(pause);
     await remote(10252);
     expect(send).toHaveBeenLastCalledWith({ type: 'play' });
     await remote(413);
-    expect(send).toHaveBeenLastCalledWith({ type: 'pause' });
+    expect(send).toHaveBeenLastCalledWith(pause);
     await remote(10232);
     expect(send).toHaveBeenLastCalledWith({ type: 'replay', commandId: expect.any(String), playbackEpoch: 0 });
     expect(settingsOpen()).toBe(true);

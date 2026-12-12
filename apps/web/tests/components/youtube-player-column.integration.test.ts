@@ -143,7 +143,7 @@ it('broadcasts play and pause only when the iframe differs from the room', () =>
     expect(useYouTubeStore.getState().room?.isPlaying).toBe(false);
     expect(send.mock.calls.flat().filter((msg) => ['play', 'pause'].includes(msg.type))).toEqual([
         { type: 'play' },
-        { type: 'pause' },
+        { type: 'pause', observation: { playbackEpoch: 0, revision: 0 } },
     ]);
 });
 
@@ -217,7 +217,7 @@ it('treats buffering as active but never advances a live stream on an iframe end
     player.change(YT.PlayerState.BUFFERING);
     expect(send).toHaveBeenLastCalledWith({ type: 'play' });
     player.change(YT.PlayerState.ENDED);
-    expect(send).toHaveBeenLastCalledWith({ type: 'pause' });
+    expect(send).toHaveBeenLastCalledWith({ type: 'pause', observation: { playbackEpoch: 0, revision: 0 } });
     expect(useCountdownStore.getState().shouldShowTimer).toBe(false);
     expect(document.body.textContent).not.toContain(next.title);
 });

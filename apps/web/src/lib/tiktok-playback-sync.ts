@@ -1,3 +1,5 @@
+import { createSeekSettlement } from '@/lib/seek-settlement';
+
 const PLAYER_OPTS = [
     'controls=0',
     'progress_bar=0',
@@ -32,6 +34,8 @@ type TikTokPlayerMessage = {
 let iframe: HTMLIFrameElement | null = null;
 let ready = false;
 let currentTimeSec = 0;
+let lastEmbedTime: number | undefined;
+const seekSettlement = createSeekSettlement();
 let currentTimeSyncedAtMs: number | null = null;
 let durationSec = 0;
 let muted = false;
@@ -72,6 +76,8 @@ function clearPausePlayingChangeTimer(): void {
 }
 
 function applyCurrentTimeUpdate(incoming: number): void {
+    lastEmbedTime = incoming;
+    if (!seekSettlement.accepts(incoming)) return;
     if (embedPlayerState === 1) {
         const projected = getTikTokSeekBaseSeconds(true);
         if (incoming + STALE_CURRENT_TIME_TOLERANCE_SEC < projected) {
@@ -83,6 +89,10 @@ function applyCurrentTimeUpdate(incoming: number): void {
     }
     currentTimeSec = incoming;
     currentTimeSyncedAtMs = Date.now();
+}
+
+export function acceptsTikTokPosition(): boolean {
+    return seekSettlement.accepts(lastEmbedTime ?? Number.NaN);
 }
 
 /** Defer room pause sync so onCurrentTime can arrive after onStateChange paused. */
@@ -158,9 +168,7 @@ function flushPending(): void {
     if (pending.seekSeconds !== undefined) {
         const seconds = pending.seekSeconds;
         delete pending.seekSeconds;
-        post('seekTo', seconds);
-        currentTimeSec = seconds;
-        currentTimeSyncedAtMs = Date.now();
+        applySeekToTikTok(seconds);
     }
 
     if (pending.navigateIndex !== undefined) {
@@ -284,13 +292,13 @@ export function applyRoomPlaybackToTikTok(playing: boolean): void {
 }
 
 export function applySeekToTikTok(seconds: number): void {
-    clearPausePlayingChangeTimer();
     pauseSnapshotSec = null;
     const clamped = Math.max(0, Math.round(seconds * 10) / 10);
     if (!ready) {
         pending.seekSeconds = clamped;
         return;
     }
+    seekSettlement.start(clamped, lastEmbedTime ?? currentTimeSec);
     post('seekTo', clamped);
     currentTimeSec = clamped;
     currentTimeSyncedAtMs = Date.now();
@@ -372,6 +380,8 @@ export function handleTikTokPlayerMessage(data: TikTokPlayerMessage): void {
 }
 
 export function resetTikTokPlaybackState(): void {
+    seekSettlement.clear();
+    lastEmbedTime = undefined;
     ready = false;
     currentTimeSec = 0;
     currentTimeSyncedAtMs = null;

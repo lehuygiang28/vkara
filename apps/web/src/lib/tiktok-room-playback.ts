@@ -1,6 +1,7 @@
 import { observePlayback, type RawClientMessage } from '@vkara/room';
 
 import {
+    acceptsTikTokPosition,
     applyRoomPlaybackToTikTok,
     captureTikTokPausePosition,
     getTikTokEmbedIsPaused,
@@ -69,7 +70,8 @@ export function broadcastTikTokPauseToRoom({
     ) {
         return anchorSeconds ?? room?.currentTime ?? 0;
     }
-    const seconds = anchorSeconds ?? captureTikTokPausePosition();
+    const acceptsPosition = acceptsTikTokPosition();
+    const seconds = acceptsPosition ? (anchorSeconds ?? captureTikTokPausePosition()) : room.currentTime;
 
     if (resumeWhenVisible) {
         markBackgroundResume(videoId);
@@ -88,7 +90,7 @@ export function broadcastTikTokPauseToRoom({
               }
             : null,
     }));
-    ensureConnectedAndSend({
+    if (acceptsPosition) ensureConnectedAndSend({
         type: 'syncPlaybackPosition',
         time: seconds,
         videoId,
@@ -97,6 +99,38 @@ export function broadcastTikTokPauseToRoom({
     });
     ensureConnectedAndSend({ type: 'pause', observation });
     return seconds;
+}
+
+/** Wait for the seek echo before publishing a settled iframe pause with the new revision. */
+export function reconcileTikTokEmbedPause(options: Parameters<typeof broadcastTikTokPauseToRoom>[0]): () => void {
+    const initial = useYouTubeStore.getState().room;
+    if (initial?.playingNow?.id !== options.videoId) return () => {};
+    let active = true;
+    const reconcile = () => {
+        if (!active) return true;
+        const { room, playbackCommandSeen } = useYouTubeStore.getState();
+        if (room?.id !== initial.id || room?.creatorId !== initial.creatorId ||
+            room?.playbackEpoch !== initial.playbackEpoch || room?.playingNow?.id !== options.videoId) return true;
+        if (hasPendingPlaybackCommand() || (room.latestPlaybackCommand &&
+            room.latestPlaybackCommand.commandId !== playbackCommandSeen?.commandId)) return false;
+        active = false;
+        if (room.latestPlaybackCommand?.kind !== 'replay' ||
+            room.latestPlaybackCommand.commandId === initial.latestPlaybackCommand?.commandId) {
+            broadcastTikTokPauseToRoom(options);
+        }
+        return true;
+    };
+    if (reconcile()) return () => {};
+    const unsubscribe = useYouTubeStore.subscribe(() => {
+        if (!getTikTokEmbedIsPaused() || reconcile()) cancel();
+    });
+    const timeout = setTimeout(() => cancel(), 15_000);
+    function cancel() {
+        active = false;
+        clearTimeout(timeout);
+        unsubscribe();
+    }
+    return cancel;
 }
 
 /** Remote (or host) requested play while the TV tab is hidden — TikTok cannot start. */

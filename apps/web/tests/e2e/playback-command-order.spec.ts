@@ -89,8 +89,8 @@ test('keeps a seek ahead of the replay echo on the remote', async ({ page }) => 
             videoId: video.id, time: 55, force: true, observation: { playbackEpoch: 0, revision: 1 },
         }));
         host.send(JSON.stringify({
-            id: 'legacy-anchor', timestamp: Date.now(), type: 'syncPlaybackPosition',
-            videoId: video.id, time: 25, force: true,
+            id: 'current-anchor', timestamp: Date.now(), type: 'syncPlaybackPosition',
+            videoId: video.id, time: 25, force: true, observation: { playbackEpoch: 0, revision: 2 },
         }));
         await expect(scrubber).toHaveAttribute('aria-valuenow', /^2[5-9]$/);
     } finally {

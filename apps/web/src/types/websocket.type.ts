@@ -2,7 +2,7 @@ import type { ConnectionStatus, RawClientMessage, ServerMessage } from '@vkara/r
 import type { ClientMessage } from '@vkara/validators/ws/client-message';
 
 export interface WebSocketState {
-    sendMessage: (message: RawClientMessage) => void;
+    sendMessage: (message: RawClientMessage) => string;
     /**
      * Prefer `useWebSocketStore` for message fan-in.
      * Not exposed on React context — avoids re-rendering every consumer per inbound message.

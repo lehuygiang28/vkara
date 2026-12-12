@@ -40,6 +40,7 @@ import {
     setAutoPlayCandidateInRoom,
 } from '@/modules/room/room-commands';
 import {
+    acceptPlaybackRequest,
     lastPlaybackBroadcastByRoom,
     recordPlaybackCommand,
     replayCurrentTrack,
@@ -1003,23 +1004,42 @@ export function createRoomService({ wsConnections, sendToClient }: RoomServiceDe
         await addVideosToRoom(roomId, videos);
     }
 
-    async function replay(
+    async function applyPlaybackRequest(
         ws: ElysiaWS,
-        message: Extract<ClientMessage, { type: 'replay' }>,
+        message: Extract<ClientMessage, { type: 'seek' | 'replay' }>,
     ): Promise<void> {
         const roomId = await validateClientInRoom(ws);
+        const participantId = roomMutationAuthority.getStore()?.participantId ?? ws.id;
+        let applied = false;
 
         const room = await mutateRoom(roomId, (room) => {
-            requirePlaybackEpoch(room, message.playbackEpoch);
-            if (!room.playingNow) {
-                throw new RoomError(ErrorCode.INVALID_MESSAGE, 'No video is currently playing');
+            applied = acceptPlaybackRequest(room, message, participantId);
+            if (!applied) return false;
+            if (message.type === 'replay') {
+                replayCurrentTrack(room, message.commandId);
+            } else {
+                room.currentTime = message.time;
+                recordPlaybackCommand(room, 'seek', message.time, message.commandId);
             }
-            replayCurrentTrack(room, message.commandId);
-            lastPlaybackBroadcastByRoom.delete(roomId);
         });
 
-        broadcastRoomState(roomId, room);
-        publishToRoom(roomId, { type: 'replay', command: room.latestPlaybackCommand ?? undefined });
+        const command = room.latestPlaybackCommand;
+        if (!applied || !command) return;
+        if (message.type === 'replay') {
+            lastPlaybackBroadcastByRoom.delete(roomId);
+            broadcastRoomState(roomId, room);
+            publishToRoom(roomId, { type: 'replay', command });
+            return;
+        }
+
+        lastPlaybackBroadcastByRoom.set(roomId, { at: Date.now(), seconds: command.currentTime });
+        publishToRoom(roomId, {
+            type: 'playbackSeeked',
+            currentTime: command.currentTime,
+            videoId: command.videoId,
+            sender: ws.id,
+            command,
+        });
     }
 
     async function playVideoNow(ws: ElysiaWS, video: YouTubeVideo) {
@@ -1149,48 +1169,16 @@ export function createRoomService({ wsConnections, sendToClient }: RoomServiceDe
         publishToRoom(roomId, { type: 'play' });
     }
 
-    async function pause(ws: ElysiaWS, observation: PlaybackObservation | undefined) {
+    async function pause(ws: ElysiaWS, observation: PlaybackObservation) {
         const roomId = await validateClientInRoom(ws);
-        let accepted = false;
         const room = await mutateRoom(roomId, (room) => {
-            accepted = matchesPlaybackObservation(room, observation);
-            if (!accepted) return;
+            if (!matchesPlaybackObservation(room, observation)) {
+                throw new RoomError(ErrorCode.INVALID_MESSAGE, 'Playback changed before pause');
+            }
             room.isPlaying = false;
         });
-        if (!accepted) return;
         broadcastRoomState(roomId, room);
         publishToRoom(roomId, { type: 'pause' });
-    }
-
-    function requirePlaybackEpoch(room: Room, playbackEpoch: number | undefined): void {
-        if (playbackEpoch !== undefined && playbackEpoch !== (room.playbackEpoch ?? 0)) {
-            throw new RoomError(ErrorCode.INVALID_MESSAGE, 'Playback occurrence changed');
-        }
-    }
-
-    async function seek(ws: ElysiaWS, message: Extract<ClientMessage, { type: 'seek' }>) {
-        const roomId = await validateClientInRoom(ws);
-        const { time, commandId, playbackEpoch } = message;
-
-        const room = await mutateRoom(roomId, (room) => {
-            requirePlaybackEpoch(room, playbackEpoch);
-            if (
-                commandId && room.latestPlaybackCommand?.kind === 'seek' &&
-                room.latestPlaybackCommand.commandId === commandId
-            ) return;
-            room.currentTime = time;
-            recordPlaybackCommand(room, 'seek', time, commandId);
-        });
-
-        const currentTime = room.latestPlaybackCommand?.currentTime ?? time;
-        lastPlaybackBroadcastByRoom.set(roomId, { at: Date.now(), seconds: currentTime });
-        publishToRoom(roomId, {
-            type: 'playbackSeeked',
-            currentTime,
-            videoId: room.playingNow?.id ?? null,
-            sender: ws.id,
-            ...(room.latestPlaybackCommand ? { command: room.latestPlaybackCommand } : {}),
-        });
     }
 
     async function tiktokNavigatePhoto(ws: ElysiaWS, index: number, videoId: string) {
@@ -1235,12 +1223,12 @@ export function createRoomService({ wsConnections, sendToClient }: RoomServiceDe
 
         const room = await mutateRoom(roomId, (room) => {
             accepted = false;
-            if (room.playingNow?.id !== videoId || !matchesPlaybackObservation(room, observation)) return;
+            if (room.playingNow?.id !== videoId || !matchesPlaybackObservation(room, observation)) return false;
             if (
                 room.tiktokPhotoIndex === targetIndex &&
                 room.tiktokPhotoMaxIndex === targetMaxIndex
             ) {
-                return;
+                return false;
             }
             room.tiktokPhotoIndex = targetIndex;
             room.tiktokPhotoMaxIndex = getTikTokPhotoMaxIndex({
@@ -1259,7 +1247,7 @@ export function createRoomService({ wsConnections, sendToClient }: RoomServiceDe
                 roomMaxIndex: room.tiktokPhotoMaxIndex,
             }),
             videoId,
-            ...(observation ? { observation } : {}),
+            observation,
         });
     }
 
@@ -1274,14 +1262,13 @@ export function createRoomService({ wsConnections, sendToClient }: RoomServiceDe
         const room = await mutateRoom(roomId, (room) => {
             if (room.playingNow?.id !== videoId || !matchesPlaybackObservation(room, observation)) {
                 acceptedTime = null;
-                return;
+                return false;
             }
 
             previousTime = room.currentTime;
             acceptedTime = acceptSyncPlaybackPositionTime(room.currentTime, time);
-            if (acceptedTime !== null) {
-                room.currentTime = acceptedTime;
-            }
+            if (acceptedTime === null) return false;
+            room.currentTime = acceptedTime;
         });
 
         if (acceptedTime === null) {
@@ -1621,7 +1608,7 @@ export function createRoomService({ wsConnections, sendToClient }: RoomServiceDe
                 await syncCaptionTracks(ws, message.videoId, message.tracks);
                 break;
             case 'replay':
-                await replay(ws, message);
+                await applyPlaybackRequest(ws, message);
                 break;
             case 'play':
                 await play(ws);
@@ -1633,7 +1620,7 @@ export function createRoomService({ wsConnections, sendToClient }: RoomServiceDe
                 if (!Number.isFinite(message.time) || message.time < 0) {
                     throw new RoomError(ErrorCode.INVALID_MESSAGE, 'Invalid time value');
                 }
-                await seek(ws, message);
+                await applyPlaybackRequest(ws, message);
                 break;
             case 'tiktokNavigatePhoto':
                 if (typeof message.index !== 'number' || typeof message.videoId !== 'string') {

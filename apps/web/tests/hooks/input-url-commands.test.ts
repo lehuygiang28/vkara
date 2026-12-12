@@ -175,6 +175,16 @@ it('does not retry a failed queue lookup or replay it when the same session beco
     expect(search).toHaveBeenCalledTimes(2);
 });
 
+it('sends one epoch-scoped replay when a Play Now link selects the active video', async () => {
+    params = new URLSearchParams('roomId=4821&name=Guest&play=song&once=replay123');
+    await act(() => {
+        useYouTubeStore.setState({ room: normalizePersistedRoom({ id: '4821', playingNow: song, playbackEpoch: 8 }) });
+        useWebSocketStore.setState({ roomSessionEpoch: 2 });
+        root.render(createElement(Probe));
+    });
+    expect(send).toHaveBeenCalledExactlyOnceWith({ type: 'replay', playbackEpoch: 8 });
+});
+
 it('avoids searching for a blank video ID and forwards the caller abort signal for a valid ID', async () => {
     const { signal } = new AbortController();
     await expect(hydrateVideoById('  ', signal)).resolves.toBeNull();

@@ -57,6 +57,7 @@ export default {
     'toast.videoNotEmbeddableDescription': 'This video cannot be embedded on other sites',
     'toast.sessionNotReady': 'Connecting to room',
     'toast.sessionNotReadyDescription': 'Please wait a moment and try again',
+    'toast.playbackCommandUnconfirmed': 'Playback change not confirmed. Reconnecting to check the room.',
     'toast.captionsNoTracks': 'No subtitles available',
     'toast.captionsNoTracksDescription': 'This video has no caption tracks to show',
     'toast.invalidQRCode': 'Invalid QR Code',

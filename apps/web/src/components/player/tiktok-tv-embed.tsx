@@ -28,14 +28,14 @@ type TikTokTvEmbedProps = {
     startSeconds?: number;
     volume?: number;
     className?: string;
-    onReadyAction?: () => void;
+    onReadyAction?: () => boolean;
     onEndedAction?: () => void;
     onPlayerErrorAction?: () => void;
     onPlayingChangeAction?: (detail: {
         playing: boolean;
         /** Captured when embed reports pause (TikTok auto-pauses on tab hide). */
         pausedWhileHidden?: boolean;
-    }) => void;
+    }) => void | (() => void);
 };
 
 export function TikTokTvEmbed({
@@ -87,6 +87,7 @@ export function TikTokTvEmbed({
             endedRef.current = true;
             onEndedRef.current?.();
         });
+        let cancelPauseReconciliation: (() => void) | undefined;
 
         const onMessage = (event: MessageEvent) => {
             const data = event.data as {
@@ -110,16 +111,18 @@ export function TikTokTvEmbed({
                 applyTikTokVolume(volumeRef.current);
 
                 const seekTarget = startSecondsRef.current;
-                if (seekTarget > 0 && needsPlaybackSeekCorrection(0, seekTarget)) {
+                if (!onReadyRef.current?.() &&
+                    seekTarget > 0 && needsPlaybackSeekCorrection(0, seekTarget)) {
                     markServerPlaybackCommand();
                     applySeekToTikTok(seekTarget);
                 }
 
                 applyRoomPlaybackToTikTok(autoplayRef.current && !isPlayerPageHidden());
-                onReadyRef.current?.();
             }
 
             if (data.type === 'onStateChange') {
+                cancelPauseReconciliation?.();
+                cancelPauseReconciliation = undefined;
                 if (data.value === 1) {
                     onPlayingChangeRef.current?.({ playing: true });
                 }
@@ -129,7 +132,7 @@ export function TikTokTvEmbed({
                         if (getTikTokEmbedIsPlaying()) {
                             return;
                         }
-                        onPlayingChangeRef.current?.({ playing: false, pausedWhileHidden });
+                        cancelPauseReconciliation = onPlayingChangeRef.current?.({ playing: false, pausedWhileHidden }) || undefined;
                     });
                 }
             }
@@ -141,6 +144,7 @@ export function TikTokTvEmbed({
 
         window.addEventListener('message', onMessage);
         return () => {
+            cancelPauseReconciliation?.();
             window.removeEventListener('message', onMessage);
             setTikTokPlaybackEndHandler(null);
             registerTikTokIframe(null);

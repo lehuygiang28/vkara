@@ -384,11 +384,13 @@ class WebSocketManager {
         if (this.socket?.readyState === WebSocket.OPEN) {
             try {
                 this.socket.send(JSON.stringify(message));
+                return true;
             } catch (error) {
                 console.error('Error sending message:', error);
                 this.scheduleReconnect();
             }
         }
+        return false;
     };
 
     private sendAdmission(message: ClientMessage) {
@@ -519,6 +521,10 @@ class WebSocketManager {
             if (this.socket?.readyState === WebSocket.OPEN) this.sendAdmission(message);
             else if (this.pendingAdmission) this.pendingAdmission.unsent = message;
             return message.id;
+        }
+
+        if (message.type === 'seek' || message.type === 'replay') {
+            return this.sendMessageToServer(message) ? message.id : '';
         }
 
         if (message.requiresAck) {

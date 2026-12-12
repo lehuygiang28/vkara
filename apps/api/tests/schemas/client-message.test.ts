@@ -24,6 +24,20 @@ function check(payload: unknown): boolean {
 }
 
 describe('wsClientMessageSchema', () => {
+    it('requires canonical safe-integer command sequences and a playback epoch', () => {
+        const prefix = '239b7e2a-df16-4f43-9b3f-28c1cd30c97f';
+        const seek = { ...base, type: 'seek', playbackEpoch: 1, time: 5 };
+        for (const suffix of ['0', '-1', '01', '1.1', '1e2', '9007199254740992', '1\n']) {
+            expect(check({ ...seek, commandId: `${prefix}:${suffix}` })).toBe(false);
+        }
+        expect(check({ ...seek, commandId: `${prefix}:${Number.MAX_SAFE_INTEGER}` })).toBe(true);
+        expect(check({ ...seek, commandId: 'opaque' })).toBe(false);
+        expect(check({ ...seek, commandId: `${prefix}:1`, playbackEpoch: undefined })).toBe(false);
+        expect(check(seek)).toBe(false);
+        expect(check({ ...base, type: 'replay', playbackEpoch: 1 })).toBe(true);
+        expect(check({ ...base, id: '', type: 'replay', playbackEpoch: 1 })).toBe(false);
+    });
+
     it('accepts minimal valid control messages', () => {
         expect(check({ ...base, type: 'ping' })).toBe(true);
         expect(check({ ...base, type: 'nextVideo' })).toBe(true);
@@ -145,6 +159,7 @@ describe('wsClientMessageSchema', () => {
             check({
                 ...base,
                 type: 'syncTikTokPhotoIndex',
+                observation: { playbackEpoch: 1, revision: 2 },
                 index: 1,
                 maxIndex: 3,
                 videoId: '7123456789012345678',
