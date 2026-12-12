@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { normalizePersistedRoom } from '@vkara/room';
+import { ErrorCode, normalizePersistedRoom, type PlaybackCommand } from '@vkara/room';
 import type { YouTubeVideo } from '@vkara/youtube';
 import React, { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -7,6 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { PlaybackScrubber } from '@/components/pages/youtube/PlaybackScrubber';
 import { usePlayerAction, type PlayerAction } from '@/hooks/use-player-action';
+import { handleTikTokPlayerMessage, registerTikTokIframe, resetTikTokPlaybackStateForTests } from '@/lib/tiktok-playback-sync';
 import { resetPlaybackSyncForTests } from '@/lib/youtube-playback-sync';
 import { useWebSocketStore } from '@/store/websocketStore';
 import { useYouTubeStore } from '@/store/youtubeStore';
@@ -79,6 +80,7 @@ afterEach(() => {
     useYouTubeStore.setState(useYouTubeStore.getInitialState());
     useWebSocketStore.setState(useWebSocketStore.getInitialState());
     resetPlaybackSyncForTests();
+    resetTikTokPlaybackStateForTests();
     vi.useRealTimers();
     vi.unstubAllGlobals();
 });
@@ -91,7 +93,7 @@ const gatedCommands = [
         message: { type: 'removeVideoFromQueue', videoId: song.id },
     },
     { action: () => actions.handlePlayerPlay(), message: { type: 'play' } },
-    { action: () => actions.handlePlayerPause(), message: { type: 'pause', observation: { playbackEpoch: 0, revision: 0 } } },
+    { action: () => actions.handlePlayerPause(), message: { type: 'pause', observation: { playbackEpoch: 0, revision: 0 }, requiresAck: false } },
     { action: () => actions.handleReplayVideo(), message: { type: 'replay', commandId: expect.any(String), playbackEpoch: 0 } },
     { action: () => actions.handleSeekToSeconds(25), message: { type: 'seek', time: 25, commandId: expect.any(String), playbackEpoch: 0 } },
     {
@@ -224,11 +226,49 @@ it('does not wait for a later update when room creation supplies a room immediat
     ]);
 });
 
-it('pauses the active TikTok through the room and updates local playback state', async () => {
+it('pauses the active TikTok only after the server broadcasts pause', async () => {
+    const iframe = document.createElement('iframe');
+    const postMessage = vi.fn();
+    Object.defineProperty(iframe, 'contentWindow', { value: { postMessage } });
+    registerTikTokIframe(iframe);
+    handleTikTokPlayerMessage({ type: 'onPlayerReady', 'x-tiktok-player': true });
     act(() => useYouTubeStore.setState({ room: { ...room, playingNow: slides, isPlaying: true } }));
+
     await act(() => actions.handlePlayerPause());
+    expect(useYouTubeStore.getState().room?.isPlaying).toBe(true);
+    expect(postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'pause' }), '*');
+    expect(send).toHaveBeenCalledExactlyOnceWith({ type: 'pause', observation: { playbackEpoch: 0, revision: 0 }, requiresAck: false });
+
+    act(() => useYouTubeStore.getState().handleServerMessage({ type: 'pause' }, String));
     expect(useYouTubeStore.getState().room?.isPlaying).toBe(false);
-    expect(send).toHaveBeenCalledExactlyOnceWith({ type: 'pause', observation: { playbackEpoch: 0, revision: 0 } });
+    expect(postMessage).toHaveBeenCalledWith({ type: 'pause', 'x-tiktok-player': true }, '*');
+});
+
+it('keeps the room and player playing when a newer seek makes an explicit pause stale', async () => {
+    const player = { getPlayerState: () => 1, pauseVideo: vi.fn(), seekTo: vi.fn() };
+    vi.stubGlobal('YT', { PlayerState: { PLAYING: 1, PAUSED: 2 } });
+    act(() => useYouTubeStore.setState({ room: { ...room, isPlaying: true, playbackEpoch: 1 } }));
+    useYouTubeStore.getState().setPlayer(player as unknown as YT.Player);
+    send.mockReturnValueOnce('pause-request');
+
+    await act(() => actions.handlePlayerPause());
+
+    const seek: PlaybackCommand = {
+        kind: 'seek', commandId: 'remote:1', roomId: room.id, videoId: song.id,
+        playbackEpoch: 1, revision: 1, currentTime: 35,
+    };
+    const receive = useYouTubeStore.getState().handleServerMessage;
+    act(() => {
+        receive({ type: 'playbackSeeked', currentTime: 35, videoId: song.id, sender: 'remote', command: seek }, String);
+        receive({ type: 'errorWithCode', code: ErrorCode.INVALID_MESSAGE, requestId: 'pause-request', message: 'Playback changed before pause' }, String);
+    });
+
+    expect(useYouTubeStore.getState().room).toMatchObject({ isPlaying: true, currentTime: 35, latestPlaybackCommand: seek });
+    expect(player.seekTo).toHaveBeenCalledExactlyOnceWith(35, true);
+    expect(player.pauseVideo).not.toHaveBeenCalled();
+    expect(send).toHaveBeenCalledExactlyOnceWith({
+        type: 'pause', observation: { playbackEpoch: 1, revision: 0 }, requiresAck: false,
+    });
 });
 
 it('applies seeks immediately but does not broadcast a superseded seek after reconnect', async () => {

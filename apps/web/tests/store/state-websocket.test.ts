@@ -317,8 +317,8 @@ it('abandons commands from a failed socket and keeps its retry from surviving di
     socket.receive({ type: 'roomJoined', room, requestId: socket.requestId('joinRoom'), yourId: 'socket' });
 
     vi.spyOn(socket, 'send').mockImplementationOnce(() => { throw new Error('cannot send'); });
-    ws().sendMessage({ type: 'play' });
-    expect(ws().getPendingMessages()).toEqual([expect.objectContaining({ type: 'play' })]);
+    expect(ws().sendMessage({ type: 'play' })).toBe('');
+    expect(ws().getPendingMessages()).toEqual([]);
     expect(ws().connectionStatus).toBe('CONNECTING');
     ws().forceReconnect();
     const replacement = TestSocket.latest();

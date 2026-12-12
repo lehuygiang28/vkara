@@ -170,14 +170,17 @@ describe('receivePlaybackCommand', () => {
     });
 });
 
-it('does not suppress position samples forever if an iframe never reports the target', () => {
+it('keeps stale samples blocked until the player settles or the seek is superseded', () => {
     vi.useFakeTimers();
     try {
         const player = { getCurrentTime: () => 60, seekTo: vi.fn() } as unknown as YT.Player;
         applySeekToPlayer(player, 10);
         expect(acceptsYoutubePosition(player, 60)).toBe(false);
         vi.advanceTimersByTime(5000);
-        expect(acceptsYoutubePosition(player, 65)).toBe(true);
+        expect(acceptsYoutubePosition(player, 65)).toBe(false);
+        applySeekToPlayer(player, 70);
+        expect(acceptsYoutubePosition(player, 70)).toBe(true);
+        expect(acceptsYoutubePosition(player, 75)).toBe(true);
     } finally {
         resetPlaybackSyncForTests();
         vi.useRealTimers();

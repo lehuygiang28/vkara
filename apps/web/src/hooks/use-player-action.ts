@@ -233,19 +233,17 @@ export const usePlayerAction = (): PlayerAction => {
 
     const handlePlayerPause = useCallback(async () => {
         if (!(await ensureRoomReady())) return;
-        const { room, player, setIsPlaying } = useYouTubeStore.getState();
+        const { room } = useYouTubeStore.getState();
         if (!room) return;
-        markServerPlaybackCommand();
-        if (isTikTokPlayback({ video: room?.playingNow })) {
+        if (isTikTokPlayback({ video: room.playingNow })) {
             clearTikTokBackgroundResumeIntent();
         }
-        applyPlaybackIntent({
-            video: room?.playingNow,
-            youtubePlayer: player,
-            isPlaying: false,
+        // A newer seek can invalidate this observation. Wait for the server broadcast.
+        ensureConnectedAndSend({
+            type: 'pause',
+            observation: observePlayback(room),
+            requiresAck: false,
         });
-        setIsPlaying(false);
-        ensureConnectedAndSend({ type: 'pause', observation: observePlayback(room) });
     }, [ensureRoomReady, ensureConnectedAndSend]);
 
     const clampSeekSeconds = useCallback((seconds: number): number | null => {

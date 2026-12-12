@@ -26,6 +26,7 @@ import { useYouTubeStore } from '@/store/youtubeStore';
 
 const send = vi.fn<(message: RawClientMessage) => string>();
 const pause = { type: 'pause', observation: { playbackEpoch: 0, revision: 0 } };
+const explicitPause = { ...pause, requiresAck: false };
 const changeLocale = vi.fn();
 const socket = { connectionStatus: 'OPEN', ensureConnectedAndSend: send };
 let embed: YouTubeProps;
@@ -381,8 +382,10 @@ it('drives playback and the queue with the remote, then auto-hides the player co
     expect(player.playVideo).toHaveBeenCalled();
     expect(send).toHaveBeenLastCalledWith({ type: 'play' });
     await remote(10252);
-    expect(player.pauseVideo).toHaveBeenCalled();
-    expect(send).toHaveBeenLastCalledWith(pause);
+    expect(send).toHaveBeenLastCalledWith(explicitPause);
+    expect(player.pauseVideo).not.toHaveBeenCalled();
+    act(() => useWebSocketStore.setState({ lastMessage: { type: 'pause' } }));
+    expect(player.pauseVideo).toHaveBeenCalledOnce();
     await remote(417);
     expect(player.seekTo).toHaveBeenLastCalledWith(42, true);
     expect(send).toHaveBeenLastCalledWith({ type: 'seek', time: 42, commandId: expect.any(String), playbackEpoch: 0 });
@@ -693,11 +696,12 @@ it('honors distinct media keys while settings are open and exits only at the roo
     expect(player.playVideo).toHaveBeenCalled();
     expect(send).toHaveBeenLastCalledWith({ type: 'play' });
     await remote(19);
-    expect(send).toHaveBeenLastCalledWith(pause);
+    expect(send).toHaveBeenLastCalledWith(explicitPause);
+    act(() => useWebSocketStore.setState({ lastMessage: { type: 'pause' } }));
     await remote(10252);
     expect(send).toHaveBeenLastCalledWith({ type: 'play' });
     await remote(413);
-    expect(send).toHaveBeenLastCalledWith(pause);
+    expect(send).toHaveBeenLastCalledWith(explicitPause);
     await remote(10232);
     expect(send).toHaveBeenLastCalledWith({ type: 'replay', commandId: expect.any(String), playbackEpoch: 0 });
     expect(settingsOpen()).toBe(true);

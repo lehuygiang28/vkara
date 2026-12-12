@@ -1,5 +1,3 @@
-const SEEK_SETTLE_MS = 4000;
-
 export function createSeekSettlement() {
     let seek: { target: number; previous: number; at: number } | undefined;
 
@@ -12,11 +10,15 @@ export function createSeekSettlement() {
         },
         accepts(sample: number) {
             if (!seek) return true;
-            const elapsed = Date.now() - seek.at;
+            const elapsed = Math.max(0, Date.now() - seek.at);
             // Allow keyframe rounding and progress toward the target, but not old samples.
             const targetDistance = Math.abs(sample - seek.target);
-            if (elapsed < SEEK_SETTLE_MS && (!Number.isFinite(sample) ||
-                targetDistance > 2 + elapsed / 1000 || targetDistance > Math.abs(sample - seek.previous))) {
+            const movedTowardTarget = seek.target === seek.previous ||
+                (seek.target < seek.previous ? sample < seek.previous : sample > seek.previous);
+            if (!Number.isFinite(sample) ||
+                targetDistance > 2 + elapsed / 1000 ||
+                (targetDistance > 2 && (!movedTowardTarget ||
+                    targetDistance > Math.abs(sample - seek.previous)))) {
                 return false;
             }
             seek = undefined;

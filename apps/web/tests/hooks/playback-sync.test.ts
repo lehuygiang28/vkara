@@ -238,6 +238,11 @@ it.each(['local', 'remote'])('rejects an old YouTube sample after a backward %s 
     send.mockClear();
     mountSync();
     expect(send).not.toHaveBeenCalled();
+    act(() => vi.advanceTimersByTime(15_000));
+    expect(send).not.toHaveBeenCalled();
+    seconds = 65;
+    act(() => vi.advanceTimersByTime(15_000));
+    expect(send).not.toHaveBeenCalled();
     seconds = 12;
     act(() => vi.advanceTimersByTime(400));
     act(() => useWebSocketStore.setState({ roomSessionEpoch: 1 }));

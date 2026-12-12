@@ -212,6 +212,38 @@ it('cancels a retry scheduled by a write failure when the user disconnects', () 
     expect(sockets).toHaveLength(1);
 });
 
+it('retires a still-OPEN socket after a command write throws and never retries that command after newer control', () => {
+    start({ messageTimeout: 500 });
+    const [first] = sockets;
+    first.open();
+    first.pong();
+    admit(first);
+    send({ type: 'play' }); // Unacknowledged on the retiring connection.
+
+    first.failSend = true;
+    send({ type: 'pause', observation: { playbackEpoch: 0, revision: 0 } });
+    first.failSend = false;
+    const whileRecovering = send({ type: 'play' });
+    vi.advanceTimersByTime(1000); // Past both the reconnect delay and the first ACK retry check.
+    expect(first.sent.map(({ type }) => type)).toEqual(['ping', 'createRoom', 'play']);
+    expect(first.readyState).toBe(Socket.CLOSED);
+    expect(whileRecovering).toBe('');
+    expect(ws().getPendingMessages()).toEqual([]);
+    expect(sockets).toHaveLength(2);
+
+    const second = sockets[1];
+    second.open();
+    second.pong();
+    expect(send({ type: 'play' })).toBe('');
+    const requestId = send({ type: 'reJoinRoom', roomId: room.id });
+    second.receive({ type: 'roomJoined', requestId, room, yourId: 'replacement' });
+    const newer = send({ type: 'play' });
+    expect(newer).not.toBe('');
+    second.receive({ type: 'ack', messageId: newer });
+    vi.advanceTimersByTime(2000);
+    expect(second.sent.map(({ type }) => type)).toEqual(['ping', 'reJoinRoom', 'play']);
+});
+
 it('drops queued room commands on recovery without interfering with heartbeats', () => {
     start({ messageTimeout: 500, heartbeatTimeout: 1000 });
     const [socket] = sockets;
@@ -273,6 +305,79 @@ it('carries an unsent admission across a failed handshake without duplicating it
     expect(sockets).toHaveLength(2);
     expect(ws().lastMessage).toMatchObject({ type: 'roomJoined', requestId });
 });
+
+it.each(['createRoom', 'joinRoom', 'reJoinRoom'] as const)(
+    'resends the same %s admission on a new socket when its first write throws',
+    (type) => {
+        start({ messageTimeout: 1500 });
+        const [first] = sockets;
+        if (type !== 'joinRoom') first.open();
+        if (type === 'reJoinRoom') saveRoomResume(room.id, proof);
+        const write = vi.spyOn(first, 'send').mockImplementationOnce(() => {
+            throw new Error('transport write failed');
+        });
+        const requestId =
+            type === 'reJoinRoom'
+                ? send({ type, roomId: room.id })
+                : type === 'joinRoom'
+                  ? send({ type, roomId: room.id, password: 'room-password' })
+                  : send({ type });
+        if (type === 'joinRoom') first.open(); // First write happens during the open flush.
+        expect(requestId).not.toBe('');
+        expect(first.sent.filter((message) => message.type === type)).toEqual([]);
+        expect(ws().getPendingMessages()).toEqual([]);
+
+        // A subsequent close event must not discard the frame whose write threw.
+        first.onclose?.();
+        vi.advanceTimersByTime(400);
+        const second = sockets[1];
+        expect(second).toBeDefined();
+        if (type === 'reJoinRoom') {
+            expect(readRoomResume(room.id)).toEqual(proof);
+            saveRoomResume(room.id, { ...proof, token: 'different-proof' });
+        }
+        second.open();
+        second.pong();
+        expect(second.sent.filter((message) => message.type === type)).toEqual([
+            JSON.parse(write.mock.calls[0][0]),
+        ]);
+        expect(ws().getPendingMessages()).toEqual([]);
+        second.receive({
+            type: 'roomJoined',
+            requestId,
+            room,
+            yourId: 'replacement',
+            yourParticipantId: proof.participantId,
+            resumeToken: 'confirmed-proof',
+        });
+        expect(readRoomResume(room.id)).toEqual({ ...proof, token: 'confirmed-proof' });
+        expect(ws().lastMessage).toMatchObject({ type: 'roomJoined', requestId });
+        expect(ws().lastMessage).not.toHaveProperty('resumeToken');
+        vi.advanceTimersByTime(1500);
+        expect(sockets).toHaveLength(2);
+    },
+);
+
+it.each(['close', 'timeout'] as const)(
+    'does not resend a successfully written admission with unknown outcome after %s',
+    (failure) => {
+        start({ messageTimeout: 500 });
+        const [first] = sockets;
+        const requestId = send({ type: 'createRoom' });
+        first.open();
+        expect(first.sent.filter(({ type }) => type === 'createRoom')).toMatchObject([
+            { id: requestId },
+        ]);
+        if (failure === 'close') first.close();
+        vi.advanceTimersByTime(failure === 'close' ? 400 : 500);
+        const second = sockets[1];
+        second.open();
+        expect(second.sent.map(({ type }) => type)).toEqual(['ping']);
+        expect(ws().lastMessage).toBeNull();
+        expect(readRoomResume(room.id)).toBeUndefined();
+        expect(send({ type: 'createRoom' })).not.toBe('');
+    },
+);
 
 it.each(['timeout', 'error'])(
     'reconciles a leave after %s and retains the owner resume proof',
