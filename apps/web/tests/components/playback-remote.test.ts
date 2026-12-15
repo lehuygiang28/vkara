@@ -21,7 +21,7 @@ import { useCabinetStore } from '@/store/cabinetStore';
 import { useWebSocketStore } from '@/store/websocketStore';
 import { useYouTubeStore } from '@/store/youtubeStore';
 
-const send = vi.fn<(message: RawClientMessage) => void>();
+const send = vi.fn<(message: RawClientMessage) => string>();
 const ready = async () => true;
 vi.mock('@/providers/websocket-provider', () => ({
     useWebSocket: () => ({ ensureConnectedAndSend: send }),
@@ -158,6 +158,7 @@ it('plays, pauses, clamps skip-back to zero, replays, and enables Next only with
 
     await click(button('play'));
     await click(button('pause'));
+    act(() => useYouTubeStore.getState().handleServerMessage({ type: 'pause' }, String));
     await click(button('skipBack10'));
     await click(button('skipForward10'));
     await click(button('replay'));
@@ -168,10 +169,10 @@ it('plays, pauses, clamps skip-back to zero, replays, and enables Next only with
     await click(button('next'));
     expect(send.mock.calls.flat()).toEqual([
         { type: 'play' },
-        { type: 'pause' },
-        { type: 'seek', time: 0 },
-        { type: 'seek', time: 10 },
-        { type: 'replay' },
+        { type: 'pause', observation: { playbackEpoch: 0, revision: 0 }, requiresAck: false },
+        { type: 'seek', time: 0, commandId: expect.any(String), playbackEpoch: 0 },
+        { type: 'seek', time: 10, commandId: expect.any(String), playbackEpoch: 0 },
+        { type: 'replay', commandId: expect.any(String), playbackEpoch: 0 },
         { type: 'nextVideo' },
     ]);
 });
@@ -194,7 +195,7 @@ it('disables idle transport and restores the previous nonzero volume after mutin
     ]);
 });
 
-it('disables transport in the bar before joining and switches from Pause to Play', async () => {
+it('disables transport before joining and switches from Pause to Play on the room broadcast', async () => {
     act(() => useYouTubeStore.setState({ room: null, volume: 0 }));
     await render(h(PlayerControls));
     for (const label of ['play', 'replay', 'next', 'captionsMenu']) {
@@ -206,8 +207,10 @@ it('disables transport in the bar before joining and switches from Pause to Play
 
     setRoom({ isPlaying: true });
     await click(button('pause'));
+    expect(button('pause').disabled).toBe(false);
+    expect(send).toHaveBeenCalledExactlyOnceWith({ type: 'pause', observation: { playbackEpoch: 0, revision: 0 }, requiresAck: false });
+    act(() => useYouTubeStore.getState().handleServerMessage({ type: 'pause' }, String));
     expect(button('play').disabled).toBe(false);
-    expect(send).toHaveBeenCalledExactlyOnceWith({ type: 'pause' });
 });
 
 it.each(['bar', 'panel'] as const)(
@@ -308,7 +311,7 @@ it('previews a scrub during a drag, sends one seek on release, and follows room 
 
     await pointer('pointerup', 90);
     expect(progress()?.getAttribute('aria-valuetext')).toBe('0:45');
-    expect(send.mock.calls.flat()).toEqual([{ type: 'seek', time: 45 }]);
+    expect(send.mock.calls.flat()).toEqual([{ type: 'seek', time: 45, commandId: expect.any(String), playbackEpoch: 0 }]);
 
     setRoom({ currentTime: 3 });
     expect(progress()?.getAttribute('aria-valuetext')).toBe('0:03');

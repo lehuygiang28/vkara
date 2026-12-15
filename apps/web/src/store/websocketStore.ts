@@ -17,12 +17,14 @@ import {
 import { getDeviceLabel } from '@/lib/device-label';
 import { useRoomRejoinSecretStore } from '@/store/roomRejoinSecretStore';
 
+type AdmissionMessage = Extract<ClientMessage, { type: 'createRoom' | 'joinRoom' | 'reJoinRoom' }>;
+
 class WebSocketManager {
     private static instance: WebSocketManager | null = null;
     private socket: WebSocket | null = null;
     private activeRoom: { id: string; credential?: RoomResume } | undefined;
     private pendingAdmission:
-        | { id: string; roomId?: string; credential?: RoomResume; unsent?: ClientMessage }
+        | { id: string; roomId?: string; credential?: RoomResume; unsent?: AdmissionMessage }
         | undefined;
     private pendingLeave: string | undefined;
     private leaveTimeout: ReturnType<typeof setTimeout> | undefined;
@@ -136,37 +138,35 @@ class WebSocketManager {
     };
 
     private handleOpen = () => {
+        const socket = this.socket;
         this.reconnectAttempts = 0;
         this.retryDelay = this.initialRetryDelay;
         this.reconnecting = false;
         this.intentionalClose = false;
         this.lastConnectionTime = Date.now();
-        this.clearPendingMessages();
         useWebSocketStore.setState((state) => ({
             connectionStatus: 'OPEN',
             connectionEpoch: state.connectionEpoch + 1,
             roomSessionEpoch: -1,
         }));
-        const admission = this.pendingAdmission;
-        if (admission?.unsent) {
-            const message = admission.unsent;
-            delete admission.unsent;
-            this.sendAdmission(message);
+        if (this.pendingAdmission?.unsent) {
+            this.sendAdmission();
         } else if (this.pendingLeave && this.activeRoom?.credential) {
             this.sendMessage<'reJoinRoom'>({ type: 'reJoinRoom', roomId: this.activeRoom.id });
         }
-        this.startHeartbeat();
+        if (this.socket === socket) this.startHeartbeat();
     };
 
     private handleClose = () => {
-        this.setStatus('CLOSED');
         this.cleanupSocket();
+        this.setStatus('CLOSED');
         if (!this.intentionalClose) {
             this.scheduleReconnect();
         }
     };
 
     private cleanupSocket = () => {
+        this.clearPendingMessages();
         if (!this.pendingAdmission?.unsent) this.pendingAdmission = undefined;
         clearTimeout(this.leaveTimeout);
         clearTimeout(this.admissionTimeout);
@@ -374,31 +374,36 @@ class WebSocketManager {
         if (this.heartbeatInterval) {
             clearInterval(this.heartbeatInterval);
         }
-        this.sendHeartbeat();
         this.heartbeatInterval = setInterval(() => {
             this.sendHeartbeat();
         }, this.heartbeatIntervalMs);
+        this.sendHeartbeat();
     };
 
     private sendMessageToServer = (message: ClientMessage) => {
         if (this.socket?.readyState === WebSocket.OPEN) {
             try {
                 this.socket.send(JSON.stringify(message));
+                return true;
             } catch (error) {
                 console.error('Error sending message:', error);
-                this.scheduleReconnect();
+                this.handleClose();
             }
         }
+        return false;
     };
 
-    private sendAdmission(message: ClientMessage) {
-        this.sendMessageToServer(message);
+    private sendAdmission() {
+        const admission = this.pendingAdmission;
+        if (!admission?.unsent || !this.sendMessageToServer(admission.unsent)) return;
+        // An admission that reached the transport must not be replayed without an outcome.
+        delete admission.unsent;
         clearTimeout(this.admissionTimeout);
         this.admissionTimeout = setTimeout(this.forceReconnect, this.messageTimeout);
     }
 
     private sendLeave(message: Extract<ClientMessage, { type: 'leaveRoom' }>) {
-        this.sendMessageToServer(message);
+        if (!this.sendMessageToServer(message)) return;
         clearTimeout(this.leaveTimeout);
         this.leaveTimeout = setTimeout(this.forceReconnect, this.messageTimeout);
     }
@@ -409,7 +414,8 @@ class WebSocketManager {
         const message = {
             id: uuid(),
             timestamp: Date.now(),
-            requiresAck: true,
+            // Retrying a seek or replay can rewind a newer operator command.
+            requiresAck: messageData.type !== 'seek' && messageData.type !== 'replay',
             ...messageData,
         } as ClientMessage;
         const admission =
@@ -432,14 +438,19 @@ class WebSocketManager {
                 (window.location.protocol === 'https:' && !this.url.startsWith('wss:'))
             )
                 return '';
-            this.pendingAdmission = { id: message.id, roomId: message.roomId, credential };
-            this.sendAdmission({
-                type: 'reJoinRoom',
+            this.pendingAdmission = {
                 id: message.id,
-                timestamp: message.timestamp,
                 roomId: message.roomId,
-                resume: { participantId: credential.participantId, token: credential.token },
-            });
+                credential,
+                unsent: {
+                    type: 'reJoinRoom',
+                    id: message.id,
+                    timestamp: message.timestamp,
+                    roomId: message.roomId,
+                    resume: { participantId: credential.participantId, token: credential.token },
+                },
+            };
+            this.sendAdmission();
             return message.id;
         }
         if (
@@ -462,13 +473,6 @@ class WebSocketManager {
                 }
                 return this.sendMessage<'reJoinRoom'>({ type: 'reJoinRoom', roomId: message.roomId });
             }
-        }
-        if (message.type === 'joinRoom' || message.type === 'createRoom') {
-            if (this.activeRoom) return '';
-            this.pendingAdmission = {
-                id: message.id,
-                roomId: message.type === 'joinRoom' ? message.roomId : undefined,
-            };
         }
         if (message.type === 'leaveRoom') {
             if (!this.activeRoom) return '';
@@ -495,18 +499,17 @@ class WebSocketManager {
         )
             return '';
 
-        // Attach a friendly device label on session messages when the caller omitted one.
-        if (
-            (message.type === 'createRoom' || message.type === 'joinRoom') &&
-            !message.displayName
-        ) {
-            message.displayName = getDeviceLabel({
-                isTvClient: message.isTvClient === true,
-            });
-        }
-
         if (message.type === 'createRoom' || message.type === 'joinRoom') {
+            if (this.activeRoom) return '';
+            message.displayName ||= getDeviceLabel({ isTvClient: message.isTvClient === true });
+            this.pendingAdmission = {
+                id: message.id,
+                roomId: message.type === 'joinRoom' ? message.roomId : undefined,
+                unsent: message,
+            };
             useRoomRejoinSecretStore.getState().stashPendingPassword(message.password);
+            this.sendAdmission();
+            return message.id;
         }
 
         if (message.type === 'ping') {
@@ -514,22 +517,13 @@ class WebSocketManager {
             return message.id;
         }
 
-        if (message.type === 'joinRoom' || message.type === 'createRoom') {
-            if (this.socket?.readyState === WebSocket.OPEN) this.sendAdmission(message);
-            else if (this.pendingAdmission) this.pendingAdmission.unsent = message;
-            return message.id;
-        }
-
-        this.messageQueue.set(message.id, {
-            message,
-            timestamp: Date.now(),
-            retries: 0,
-        });
-
-        if (this.socket?.readyState === WebSocket.OPEN) {
-            this.sendMessageToServer(message);
-        } else if (this.socket?.readyState !== WebSocket.CONNECTING) {
-            this.connect();
+        if (!this.sendMessageToServer(message)) return '';
+        if (message.requiresAck) {
+            this.messageQueue.set(message.id, {
+                message,
+                timestamp: Date.now(),
+                retries: 0,
+            });
         }
 
         return message.id;

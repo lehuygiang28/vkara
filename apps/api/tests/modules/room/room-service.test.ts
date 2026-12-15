@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ElysiaWS } from 'elysia/ws';
-import { ErrorCode, isValidRoomId, RoomError, type ServerMessage } from '@vkara/room';
+import { ErrorCode, isValidRoomId, observePlayback, RoomError, type ServerMessage } from '@vkara/room';
 import type { ClientMessage } from '@vkara/validators/ws/client-message';
 import type { StoredRoom } from '@/modules/room/guest-resume';
 import { requireRoom, type mutateRoom } from '@/utils/room-store';
@@ -50,7 +50,7 @@ vi.mock('@/utils/room-store', async (original) => ({
             throw new RoomError(
                 options?.isRejoin ? ErrorCode.REJOIN_ROOM_NOT_FOUND : ErrorCode.ROOM_NOT_FOUND,
             );
-        change(room, options?.inviteKey ? tokens.get(options.inviteKey) : undefined);
+        if (change(room, options?.inviteKey ? tokens.get(options.inviteKey) : undefined) === false) return room;
         if (options?.inviteKey) tokens.delete(options.inviteKey);
         if (options?.remove) rooms.delete(id);
         else rooms.set(id, room);
@@ -628,15 +628,17 @@ it('edits the upcoming queue without interrupting playback, and archives only fi
 it('ignores late player updates for the previous video and replays from zero', async () => {
     const { host, room, id } = await setup();
     await host.act({ type: 'playNow', video: song('active') });
-    await host.act({ type: 'pause' });
+    await host.act({ type: 'pause', observation: observePlayback(room()) });
     expect(room().isPlaying).toBe(false);
-    await host.act({ type: 'seek', time: 24 });
+    await host.act({ type: 'seek', time: 24, playbackEpoch: 1, commandId: `${crypto.randomUUID()}:1` });
     expect(publish).toHaveBeenLastCalledWith(id, {
-        type: 'currentTimeChanged',
+        type: 'playbackSeeked',
         currentTime: 24,
         videoId: 'active',
+        sender: host.ws.id,
+        command: expect.objectContaining({ kind: 'seek', currentTime: 24, videoId: 'active' }),
     });
-    await host.act({ type: 'syncPlaybackPosition', time: 45, force: true, videoId: 'old' });
+    await host.act({ type: 'syncPlaybackPosition', time: 45, force: true, videoId: 'old', observation: observePlayback(room()) });
     expect(room().currentTime).toBe(24);
     const tracks = [{ languageCode: 'en', displayName: 'English' }];
     await host.act({ type: 'syncCaptionTracks', videoId: 'active', tracks });
@@ -646,7 +648,7 @@ it('ignores late player updates for the previous video and replays from zero', a
     await host.act({ type: 'setCaptionsEnabled', enabled: true });
     await host.act({ type: 'setVolume', volume: 130 });
     await host.act({ type: 'setShowQRInPlayer', show: false });
-    await host.act({ type: 'replay' });
+    await host.act({ type: 'replay', playbackEpoch: 1 });
     expect(room()).toMatchObject({
         playingNow: { id: 'active' },
         currentTime: 0,
@@ -656,7 +658,7 @@ it('ignores late player updates for the previous video and replays from zero', a
         showQRInPlayer: false,
         volume: 100,
     });
-    expect(publish).toHaveBeenLastCalledWith(id, { type: 'replay' });
+    expect(publish).toHaveBeenLastCalledWith(id, { type: 'replay', command: expect.objectContaining({ kind: 'replay', currentTime: 0 }) });
 });
 
 it('imports playable playlist entries, starts once and skips entries already in the room', async () => {
@@ -705,7 +707,7 @@ it('synchronizes photo navigation only for the current video and within its repo
     const { host, room, id } = await setup();
     const videoId = 'tiktok:gallery';
     await host.act({ type: 'playNow', video: song(videoId) });
-    const sync = { type: 'syncTikTokPhotoIndex', videoId, index: 1, maxIndex: 4 } as const;
+    const sync = { type: 'syncTikTokPhotoIndex', videoId, index: 1, maxIndex: 4, observation: observePlayback(room()) } as const;
     await host.act(sync);
     expect(room()).toMatchObject({ tiktokPhotoIndex: 1, tiktokPhotoMaxIndex: 4 });
     publish.mockClear();
@@ -836,7 +838,7 @@ it('transfers a legacy primary slot to a live co-host when the primary is demote
 
 it('starts a prioritized song and advances to the suggested song when autoplay is enabled', async () => {
     const { host, id, room } = await setup();
-    await expect(host.act({ type: 'replay' })).rejects.toMatchObject({
+    await expect(host.act({ type: 'replay', playbackEpoch: 0 })).rejects.toMatchObject({
         code: ErrorCode.INVALID_MESSAGE,
     });
     await host.act({ type: 'addVideoAndMoveToTop', video: song('one') });
@@ -845,11 +847,12 @@ it('starts a prioritized song and advances to the suggested song when autoplay i
     await host.act({ type: 'setAutoPlayNext', enabled: true });
     await host.act({ type: 'setAutoPlayCandidate', video: song('two'), forVideoId: 'one' });
     await host.act({ type: 'play' });
-    await host.act({ type: 'syncPlaybackPosition', videoId: 'one', time: 12, force: true });
+    await host.act({ type: 'syncPlaybackPosition', videoId: 'one', time: 12, force: true, observation: observePlayback(room()) });
     expect(publish).toHaveBeenLastCalledWith(id, {
         type: 'currentTimeChanged',
         currentTime: 12,
         videoId: 'one',
+        observation: { playbackEpoch: 1, revision: 0 },
     });
     await host.act({ type: 'nextVideo' });
     expect(room().playingNow?.id).toBe('two');
@@ -1661,20 +1664,17 @@ it('keeps the queue intact when a requested song or playable import is unavailab
 });
 
 it('persists accepted playback time without broadcasting redundant updates', async () => {
-    const { host, room, id } = await setup();
-    await host.act({ type: 'seek', time: 0 });
-    expect(publish).toHaveBeenLastCalledWith(id, {
-        type: 'currentTimeChanged',
-        currentTime: 0,
-        videoId: null,
-    });
+    const { host, room } = await setup();
+    const commandId = `${crypto.randomUUID()}:1`;
+    await expect(host.act({ type: 'seek', time: 0, playbackEpoch: 0, commandId }))
+        .rejects.toMatchObject({ code: ErrorCode.INVALID_MESSAGE });
     await expect(
         host.act({ type: 'tiktokNavigatePhoto', videoId: 'missing', index: 1 }),
     ).rejects.toMatchObject({ code: ErrorCode.INVALID_MESSAGE });
     await host.act({ type: 'playNow', video: song('current') });
-    await host.act({ type: 'seek', time: 10 });
+    await host.act({ type: 'seek', time: 10, playbackEpoch: 1, commandId });
     publish.mockClear();
-    await host.act({ type: 'syncPlaybackPosition', videoId: 'current', time: 11.1 });
+    await host.act({ type: 'syncPlaybackPosition', videoId: 'current', time: 11.1, observation: observePlayback(room()) });
     expect(room().currentTime).toBe(11);
     expect(publish).not.toHaveBeenCalled();
     await host.act({

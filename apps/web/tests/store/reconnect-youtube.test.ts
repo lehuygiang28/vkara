@@ -218,7 +218,7 @@ it('keeps the new song timeline when stale playback events arrive after admissio
     receive({ type: 'currentTimeChanged', videoId: 'old-song', currentTime: 120 }, true);
     receive({ type: 'tiktokPhotoIndexChanged', videoId: 'old-song', index: 4, maxIndex: 5 }, true);
     expect(youtube().room).toMatchObject({ currentTime: 42, tiktokPhotoIndex: 0 });
-    receive({ type: 'currentTimeChanged', videoId: track.id, currentTime: 50 }, true);
+    receive({ type: 'currentTimeChanged', videoId: track.id, currentTime: 50, observation: { playbackEpoch: 0, revision: 0 } }, true);
     receive({ type: 'tiktokPhotoIndexChanged', videoId: track.id, index: 1, maxIndex: 5 }, true);
     receive({ type: 'pause' }, true);
     expect(youtube().room).toMatchObject({

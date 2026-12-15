@@ -1,3 +1,5 @@
+import { createSeekSettlement } from '@/lib/seek-settlement';
+
 const PLAYER_OPTS = [
     'controls=0',
     'progress_bar=0',
@@ -30,9 +32,12 @@ type TikTokPlayerMessage = {
 };
 
 let iframe: HTMLIFrameElement | null = null;
+let playerIdentity = 0;
 let ready = false;
 let currentTimeSec = 0;
-let currentTimeSyncedAtMs = 0;
+let lastEmbedTime: number | undefined;
+const seekSettlement = createSeekSettlement();
+let currentTimeSyncedAtMs: number | null = null;
 let durationSec = 0;
 let muted = false;
 /** Last volume the host asked for (TikTok only supports mute/unmute, not 0–100). */
@@ -42,6 +47,7 @@ let playbackEndNotified = false;
 let onPlaybackEndHandler: (() => void) | null = null;
 let photoImageIndex = 0;
 let photoMaxImageIndex = 0;
+let photoResetIndex: number | undefined;
 let onPhotoImageChangeHandler: ((index: number) => void) | null = null;
 
 type PendingCommands = {
@@ -72,6 +78,8 @@ function clearPausePlayingChangeTimer(): void {
 }
 
 function applyCurrentTimeUpdate(incoming: number): void {
+    lastEmbedTime = incoming;
+    if (!seekSettlement.accepts(incoming)) return;
     if (embedPlayerState === 1) {
         const projected = getTikTokSeekBaseSeconds(true);
         if (incoming + STALE_CURRENT_TIME_TOLERANCE_SEC < projected) {
@@ -83,6 +91,10 @@ function applyCurrentTimeUpdate(incoming: number): void {
     }
     currentTimeSec = incoming;
     currentTimeSyncedAtMs = Date.now();
+}
+
+export function acceptsTikTokPosition(): boolean {
+    return seekSettlement.accepts(lastEmbedTime ?? Number.NaN);
 }
 
 /** Defer room pause sync so onCurrentTime can arrive after onStateChange paused. */
@@ -158,9 +170,7 @@ function flushPending(): void {
     if (pending.seekSeconds !== undefined) {
         const seconds = pending.seekSeconds;
         delete pending.seekSeconds;
-        post('seekTo', seconds);
-        currentTimeSec = seconds;
-        currentTimeSyncedAtMs = Date.now();
+        applySeekToTikTok(seconds);
     }
 
     if (pending.navigateIndex !== undefined) {
@@ -182,10 +192,15 @@ function flushPending(): void {
 }
 
 export function registerTikTokIframe(element: HTMLIFrameElement | null): void {
+    if (iframe !== element) playerIdentity++;
     iframe = element;
     if (!element) {
         ready = false;
     }
+}
+
+export function getTikTokPlayerIdentity(): number {
+    return playerIdentity;
 }
 
 export function setTikTokEmbedPostType(photo: boolean): void {
@@ -211,11 +226,22 @@ export function getTikTokPhotoMaxImageIndex(): number {
 /** Image carousel: host → player `navigateTo` (TikTok Embed Player docs). */
 export function navigateTikTokPhotoTo(index: number): void {
     const target = Math.max(0, Math.floor(index));
+    if (photoResetIndex !== undefined) photoResetIndex = target;
     if (!ready) {
         pending.navigateIndex = target;
         return;
     }
     post('navigateTo', target);
+}
+
+export function resetTikTokPhotoAfterReplay(index = 0): void {
+    if (photoImageIndex === index && photoResetIndex === undefined) return;
+    photoResetIndex = index;
+    navigateTikTokPhotoTo(index);
+}
+
+export function isTikTokPhotoResetPending(): boolean {
+    return photoResetIndex !== undefined;
 }
 
 export function navigateTikTokPhotoByDelta(delta: -1 | 1): void {
@@ -250,7 +276,7 @@ export function getTikTokDuration(): number {
 
 /** Playback position for seek +/- and room sync (extrapolates while playing). */
 export function getTikTokSeekBaseSeconds(isPlaying: boolean): number {
-    if (!isPlaying) {
+    if (!isPlaying || currentTimeSyncedAtMs === null) {
         return Math.max(0, Math.floor(currentTimeSec));
     }
     const elapsedSec = Math.max(0, (Date.now() - currentTimeSyncedAtMs) / 1000);
@@ -284,11 +310,13 @@ export function applyRoomPlaybackToTikTok(playing: boolean): void {
 }
 
 export function applySeekToTikTok(seconds: number): void {
+    pauseSnapshotSec = null;
     const clamped = Math.max(0, Math.round(seconds * 10) / 10);
     if (!ready) {
         pending.seekSeconds = clamped;
         return;
     }
+    seekSettlement.start(clamped, lastEmbedTime ?? currentTimeSec);
     post('seekTo', clamped);
     currentTimeSec = clamped;
     currentTimeSyncedAtMs = Date.now();
@@ -335,6 +363,10 @@ export function handleTikTokPlayerMessage(data: TikTokPlayerMessage): void {
             if (!Number.isFinite(index) || index < 0) {
                 break;
             }
+            if (photoResetIndex !== undefined) {
+                if (index !== photoResetIndex) break;
+                photoResetIndex = undefined;
+            }
             photoImageIndex = index;
             photoMaxImageIndex = Math.max(photoMaxImageIndex, index);
             onPhotoImageChangeHandler?.(index);
@@ -370,14 +402,18 @@ export function handleTikTokPlayerMessage(data: TikTokPlayerMessage): void {
 }
 
 export function resetTikTokPlaybackState(): void {
+    playerIdentity++;
+    seekSettlement.clear();
+    lastEmbedTime = undefined;
     ready = false;
     currentTimeSec = 0;
-    currentTimeSyncedAtMs = 0;
+    currentTimeSyncedAtMs = null;
     durationSec = 0;
     muted = false;
     playbackEndNotified = false;
     photoImageIndex = 0;
     photoMaxImageIndex = 0;
+    photoResetIndex = undefined;
     pending = {};
     embedPlayerState = -1;
     pauseSnapshotSec = null;

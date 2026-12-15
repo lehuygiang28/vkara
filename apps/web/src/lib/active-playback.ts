@@ -63,14 +63,13 @@ export function applyPlaybackSeek({
     video,
     youtubePlayer,
     seconds,
-}: ActivePlaybackContext & { seconds: number }): void {
+}: ActivePlaybackContext & { seconds: number }): boolean {
     if (isTikTokPlayback({ video })) {
+        if (!isTikTokPlayerReady()) return false;
         applySeekToTikTok(seconds);
-        return;
+        return true;
     }
-    if (isYoutubePlayerUsable(youtubePlayer)) {
-        applySeekToPlayer(youtubePlayer, seconds);
-    }
+    return isYoutubePlayerUsable(youtubePlayer) && applySeekToPlayer(youtubePlayer, seconds);
 }
 
 /** Seek base for relative seek and sync; null when the active embed cannot report time yet. */

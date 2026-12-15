@@ -14,7 +14,8 @@ import {
     advanceInFlightByRoom,
     lastPlaybackBroadcastByRoom,
     markCaptionTracksPending,
-    resetTikTokPhotoIndex,
+    replayCurrentTrack,
+    resetPlaybackOccurrence,
 } from '@/modules/room/room-playback-state';
 import { resolveNextEmbeddableFromQueue } from '@/modules/youtube/resolve-embeddable-queue';
 import {
@@ -52,7 +53,7 @@ export async function addVideoToRoom(roomId: string, video: YouTubeVideo): Promi
                 room.playingNow = video;
                 room.isPlaying = true;
                 room.currentTime = 0;
-                resetTikTokPhotoIndex(room);
+                resetPlaybackOccurrence(room);
                 markCaptionTracksPending(room, video.id);
                 lastPlaybackBroadcastByRoom.delete(roomId);
             } else {
@@ -118,7 +119,7 @@ export async function addVideosToRoom(roomId: string, videos: YouTubeVideo[]): P
             room.playingNow = first;
             room.isPlaying = true;
             room.currentTime = 0;
-            resetTikTokPhotoIndex(room);
+            resetPlaybackOccurrence(room);
             markCaptionTracksPending(room, first.id);
             lastPlaybackBroadcastByRoom.delete(roomId);
             room.videoQueue = rest;
@@ -141,11 +142,9 @@ export async function playVideoNowInRoom(roomId: string, video: YouTubeVideo): P
 
     let restartedSameVideo = false;
     const room = await mutateRoom(roomId, (room) => {
-        if (room.playingNow?.id === video.id) {
-            restartedSameVideo = true;
-            room.isPlaying = true;
-            room.currentTime = 0;
-            resetTikTokPhotoIndex(room);
+        restartedSameVideo = room.playingNow?.id === video.id;
+        if (restartedSameVideo) {
+            replayCurrentTrack(room);
             lastPlaybackBroadcastByRoom.delete(roomId);
             return;
         }
@@ -163,7 +162,7 @@ export async function playVideoNowInRoom(roomId: string, video: YouTubeVideo): P
         room.playingNow = video;
         room.isPlaying = true;
         room.currentTime = 0;
-        resetTikTokPhotoIndex(room);
+        resetPlaybackOccurrence(room);
         markCaptionTracksPending(room, video.id);
         lastPlaybackBroadcastByRoom.delete(roomId);
         reconcileAutoPlay(room);
@@ -171,7 +170,7 @@ export async function playVideoNowInRoom(roomId: string, video: YouTubeVideo): P
 
     broadcastRoomState(roomId, room);
     if (restartedSameVideo) {
-        publishToRoom(roomId, { type: 'replay' });
+        publishToRoom(roomId, { type: 'replay', command: room.latestPlaybackCommand ?? undefined });
     }
     return room;
 }
@@ -273,13 +272,13 @@ export async function nextVideoInRoom(
                 room.playingNow = next;
                 room.isPlaying = true;
                 room.currentTime = 0;
-                resetTikTokPhotoIndex(room);
+                resetPlaybackOccurrence(room);
                 markCaptionTracksPending(room, next.id);
             } else {
                 room.playingNow = null;
                 room.isPlaying = false;
                 room.currentTime = 0;
-                resetTikTokPhotoIndex(room);
+                resetPlaybackOccurrence(room);
                 markCaptionTracksPending(room, null);
             }
 

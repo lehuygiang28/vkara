@@ -84,11 +84,13 @@ export function cleanUpRoomField(
         clients: roomClients,
         password: _password,
         guestSession: _guestSession,
+        playbackCommandLedger: _playbackCommandLedger,
         ...cleanedRoom
     } = room;
     void roomClients;
     void _password;
     void _guestSession;
+    void _playbackCommandLedger;
     return {
         ...cleanedRoom,
         hasPassword: Boolean(room.password),

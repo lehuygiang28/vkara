@@ -1,11 +1,13 @@
 import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
 import { type YouTubeVideo } from '@vkara/youtube';
+import { isTikTokPhotoPost } from '@vkara/tiktok';
 import {
     ErrorCode,
     normalizePersistedRoom,
-    needsPlaybackSeekCorrection,
-    isRedundantPlaybackTimeStoreUpdate,
+    isPlaybackPositionForActiveVideo,
+    matchesPlaybackObservation,
+    type PlaybackCommand,
     type Room,
     type ServerMessage,
 } from '@vkara/room';
@@ -14,6 +16,8 @@ import { useCuratedStore } from '@/store/curatedStore';
 import { toast } from '@/hooks/use-toast';
 import type { useScopedI18n } from '@/locales/client';
 import { cancelPendingQueueAdd, confirmPendingQueueAdd } from '@/lib/queue-action-feedback';
+import { getTikTokEmbedIsPaused, navigateTikTokPhotoTo, resetTikTokPhotoAfterReplay } from '@/lib/tiktok-playback-sync';
+import { hasPendingTikTokEmbedPause } from '@/lib/tiktok-room-playback';
 import {
     applyPlaybackIntent,
     applyPlaybackSeek,
@@ -23,13 +27,16 @@ import {
     syncTikTokPhotoIndex,
 } from '@/lib/active-playback';
 import {
+    acknowledgeStalePlaybackCommand,
+    cancelDeferredPlaybackCommand,
     clearPlaybackBroadcastSuppression,
-    isYoutubePlayerUsable,
+    finishPlaybackRejoin,
+    getDeferredPlaybackCommand,
+    hasPendingPlaybackCommand,
     markServerPlaybackCommand,
     markPlaybackTrackChange,
-    shouldApplyRemoteCurrentTime,
+    receivePlaybackCommand,
 } from '@/lib/youtube-playback-sync';
-import { getTikTokSeekBaseSeconds } from '@/lib/tiktok-playback-sync';
 import { shouldApplyRemoteVolumeChange } from '@/lib/remote-gesture-sync';
 import { useRoomSettingsStore } from '@/store/roomSettingsStore';
 import { useRoomRejoinSecretStore } from '@/store/roomRejoinSecretStore';
@@ -71,6 +78,7 @@ interface YouTubeState {
     volume: number;
     currentTab: string;
     room: Omit<Room, 'clients'> | null;
+    playbackCommandSeen: PlaybackCommand | null;
     isLoading: boolean;
     error: string | null;
     layoutMode: YouTubeStoreLayoutMode;
@@ -82,6 +90,7 @@ interface YouTubeState {
 
     setWsId: (wsId: string | null) => void;
     setPlayer: (player: YT.Player | null) => void;
+    recoverPlaybackCommand: () => boolean;
     setVolume: (volume: number) => void;
     setCurrentTab: (currentTab: string) => void;
     setRoom: (room: Omit<Room, 'clients'> | null) => void;
@@ -104,15 +113,51 @@ interface YouTubeState {
     ) => void;
 }
 
+function isCommandForRoom(command: PlaybackCommand, room: NonNullable<YouTubeState['room']>): boolean {
+    return (
+        command.roomId === room.id &&
+        command.videoId === room.playingNow?.id &&
+        typeof command.commandId === 'string' &&
+        command.commandId.length > 0 &&
+        Number.isSafeInteger(command.playbackEpoch) &&
+        command.playbackEpoch >= 0 &&
+        Number.isSafeInteger(command.revision) &&
+        command.revision > 0 &&
+        Number.isFinite(command.currentTime) &&
+        (command.kind === 'seek'
+            ? command.currentTime >= 0
+            : command.kind === 'replay' && command.currentTime === 0)
+    );
+}
+
+function hasSeenCommand(seen: PlaybackCommand | null, command: PlaybackCommand): boolean {
+    return (
+        seen?.roomId === command.roomId &&
+        (seen.playbackEpoch > command.playbackEpoch ||
+            (seen.playbackEpoch === command.playbackEpoch && seen.revision >= command.revision))
+    );
+}
+
+function applyCommandSeek(state: YouTubeState, room: NonNullable<YouTubeState['room']>, command: PlaybackCommand) {
+    markServerPlaybackCommand();
+    const applied = applyPlaybackSeek({ video: room.playingNow, youtubePlayer: state.player, seconds: command.currentTime });
+    if (applied && command.kind === 'replay' && isTikTokPhotoPost({ video: room.playingNow })) {
+        resetTikTokPhotoAfterReplay(room.tiktokPhotoIndex ?? 0);
+    }
+    clearPlaybackBroadcastSuppression();
+    return applied;
+}
+
 export const useYouTubeStore = create(
     persist<YouTubeState>(
-        (set) => ({
+        (set, get) => ({
             wsId: null,
             participantId: null,
             player: null,
             volume: 100,
             currentTab: 'search',
             room: null,
+            playbackCommandSeen: null,
             isLoading: false,
             error: null,
             layoutMode: 'remote',
@@ -122,6 +167,16 @@ export const useYouTubeStore = create(
 
             setWsId: (wsId) => set({ wsId }),
             setPlayer: (player) => set({ player }),
+            recoverPlaybackCommand: () => {
+                const state = get();
+                const { room } = state;
+                const latest = room?.latestPlaybackCommand;
+                if (!room || !latest || !isCommandForRoom(latest, room) ||
+                    latest.playbackEpoch !== room.playbackEpoch || hasSeenCommand(state.playbackCommandSeen, latest) ||
+                    hasPendingPlaybackCommand() || !applyCommandSeek(state, room, latest)) return false;
+                set({ playbackCommandSeen: latest });
+                return true;
+            },
             setVolume: (volume) => set({ volume }),
             setCurrentTab: (currentTab) => {
                 set({ currentTab });
@@ -129,11 +184,13 @@ export const useYouTubeStore = create(
                 curated.setImportPlaylistPanelOpen(false);
                 curated.closeCuratedPreview({ restoreReturnTo: false });
             },
-            setRoom: (room) =>
+            setRoom: (room) => {
+                if (!room) markPlaybackTrackChange();
                 set({
                     room: room ? normalizePersistedRoom(room) : null,
-                    ...(room ? {} : { player: null }),
-                }),
+                    ...(room ? {} : { player: null, playbackCommandSeen: null }),
+                });
+            },
             setIsLoading: (isLoading) => set({ isLoading }),
             setError: (error) => set({ error }),
             setLayoutMode: (layoutMode, source = 'user') => {
@@ -153,7 +210,10 @@ export const useYouTubeStore = create(
                     }
                     return { layoutMode: suggested };
                 }),
-            enterTvLobby: () => set({ room: null, player: null, tvSuppressAutoCreate: true }),
+            enterTvLobby: () => {
+                markPlaybackTrackChange();
+                set({ room: null, player: null, playbackCommandSeen: null, tvSuppressAutoCreate: true });
+            },
 
             addVideo: (video) =>
                 set((state) => ({
@@ -227,16 +287,73 @@ export const useYouTubeStore = create(
                         useRoomSettingsStore.getState().resetJoinFormState();
                         setTvLobbyBanner(null);
                         set((state) => {
+                            const sameRoom = state.room?.id === joinedRoom?.id &&
+                                state.room?.creatorId === joinedRoom?.creatorId;
+                            const retainedVideo = sameRoom && joinedRoom?.playingNow &&
+                                state.room?.playingNow?.id === joinedRoom.playingNow.id;
+                            const sameOccurrence = retainedVideo &&
+                                (state.room?.playbackEpoch ?? 0) === (joinedRoom?.playbackEpoch ?? 0);
+                            const participantId = message.yourParticipantId ?? null;
+                            if (!sameOccurrence) markPlaybackTrackChange();
+                            else if (state.participantId !== participantId) cancelDeferredPlaybackCommand();
+                            const latest = joinedRoom?.latestPlaybackCommand;
+                            let playbackCommandSeen = sameRoom ? state.playbackCommandSeen : null;
+                            let room = joinedRoom;
+                            if (joinedRoom && retainedVideo && !sameOccurrence) {
+                                markServerPlaybackCommand();
+                                applyPlaybackSeek({ video: joinedRoom.playingNow, youtubePlayer: state.player, seconds: joinedRoom.currentTime });
+                                if (isTikTokPhotoPost({ video: joinedRoom.playingNow })) {
+                                    navigateTikTokPhotoTo(joinedRoom.tiktokPhotoIndex ?? 0);
+                                }
+                                clearPlaybackBroadcastSuppression();
+                            }
+                            if (
+                                joinedRoom && latest && isCommandForRoom(latest, joinedRoom) &&
+                                latest.playbackEpoch === joinedRoom.playbackEpoch &&
+                                !hasSeenCommand(playbackCommandSeen, latest)
+                            ) {
+                                if (!sameOccurrence) {
+                                    playbackCommandSeen = latest;
+                                } else {
+                                    const result = receivePlaybackCommand(latest.commandId, { rejoining: true, kind: latest.kind });
+                                    if (result === 'acknowledged' ||
+                                        (result === 'apply' && applyCommandSeek(state, joinedRoom, latest))) {
+                                        playbackCommandSeen = latest;
+                                    }
+                                    if (result === 'apply') room = { ...joinedRoom, currentTime: latest.currentTime };
+                                }
+                            }
+                            const deferred = getDeferredPlaybackCommand();
+                            if (room && deferred) {
+                                room = {
+                                    ...room,
+                                    currentTime: deferred.seconds,
+                                    isPlaying: room.isPlaying || deferred.kind === 'replay' || Boolean(deferred.priorReplayId),
+                                };
+                            }
+                            const unconfirmed = finishPlaybackRejoin();
+                            if (unconfirmed?.appliedLocally && room && (!latest || hasSeenCommand(state.playbackCommandSeen, latest))) {
+                                // The snapshot does not confirm the optimistic position. Restore it locally, never resend.
+                                markServerPlaybackCommand();
+                                applyPlaybackSeek({ video: room.playingNow, youtubePlayer: state.player, seconds: room.currentTime });
+                                clearPlaybackBroadcastSuppression();
+                            }
+                            if (unconfirmed?.appliedReplayId && unconfirmed.appliedReplayId !== latest?.commandId &&
+                                room && isTikTokPhotoPost({ video: room.playingNow })) {
+                                // The optimistic navigation can still be in flight, even if the reported slide matches.
+                                navigateTikTokPhotoTo(room.tiktokPhotoIndex ?? 0);
+                            }
                             bootstrapActivePlayback({
-                                video: joinedRoom?.playingNow,
-                                youtubePlayer: state?.player ?? null,
+                                video: room?.playingNow,
+                                youtubePlayer: state.player,
                                 roomVolume,
-                                roomIsPlaying: joinedRoom?.isPlaying ?? false,
+                                roomIsPlaying: Boolean(room?.isPlaying && !hasPendingTikTokEmbedPause(room)),
                             });
                             return {
-                                room: joinedRoom,
+                                room,
+                                playbackCommandSeen,
                                 wsId: message.yourId,
-                                participantId: message.yourParticipantId ?? null,
+                                participantId,
                                 volume: roomVolume,
                             };
                         });
@@ -248,18 +365,37 @@ export const useYouTubeStore = create(
                             if (!state.room || !updatedRoom || state.room.id !== updatedRoom.id) {
                                 return state;
                             }
+                            if ((updatedRoom.playbackEpoch ?? 0) < (state.room.playbackEpoch ?? 0)) {
+                                return state;
+                            }
                             const prevPlayingId = state.room?.playingNow?.id ?? null;
                             const nextPlayingId = updatedRoom?.playingNow?.id ?? null;
-                            const prevPlaying = state.room?.isPlaying;
-                            const nextPlaying = updatedRoom?.isPlaying;
-                            if (prevPlayingId !== nextPlayingId) {
+                            const prevPlaying = state.room.isPlaying;
+                            const sameOccurrence = prevPlayingId === nextPlayingId &&
+                                (state.room.playbackEpoch ?? 0) === (updatedRoom.playbackEpoch ?? 0);
+                            if (!sameOccurrence) {
                                 markPlaybackTrackChange();
+                            } else {
+                                const previous = state.room.latestPlaybackCommand;
+                                if (previous && previous.revision > (updatedRoom.latestPlaybackCommand?.revision ?? 0)) {
+                                    updatedRoom.latestPlaybackCommand = previous;
+                                    updatedRoom.currentTime = state.room.currentTime;
+                                    updatedRoom.isPlaying = prevPlaying;
+                                    updatedRoom.tiktokPhotoIndex = state.room.tiktokPhotoIndex;
+                                    updatedRoom.tiktokPhotoMaxIndex = state.room.tiktokPhotoMaxIndex;
+                                } else if (hasPendingPlaybackCommand()) {
+                                    updatedRoom.currentTime = state.room.currentTime;
+                                }
+                                const deferred = getDeferredPlaybackCommand();
+                                if (deferred?.kind === 'replay' || deferred?.priorReplayId) updatedRoom.isPlaying = true;
                             }
+                            const nextPlaying = updatedRoom.isPlaying;
                             const updatedPlaying = updatedRoom?.playingNow;
                             if (
                                 updatedPlaying &&
                                 prevPlayingId === nextPlayingId &&
-                                prevPlaying !== nextPlaying
+                                 prevPlaying !== nextPlaying &&
+                                 !(nextPlaying && hasPendingTikTokEmbedPause(updatedRoom))
                             ) {
                                 applyPlaybackIntent({
                                     video: updatedPlaying,
@@ -272,12 +408,14 @@ export const useYouTubeStore = create(
                         });
                         break;
                     case 'leftRoom':
+                        markPlaybackTrackChange();
                         set((state) => {
                             if (state.room?.id) {
                                 useRoomRejoinSecretStore.getState().forgetPassword(state.room.id);
                             }
                             return {
                                 room: null,
+                                playbackCommandSeen: null,
                                 participantId: null,
                                 player: null,
                                 tvSuppressAutoCreate:
@@ -286,12 +424,14 @@ export const useYouTubeStore = create(
                         });
                         break;
                     case 'roomClosed':
+                        markPlaybackTrackChange();
                         set((state) => {
                             if (state.room?.id) {
                                 useRoomRejoinSecretStore.getState().forgetPassword(state.room.id);
                             }
                             return {
                                 room: null,
+                                playbackCommandSeen: null,
                                 participantId: null,
                                 player: null,
                                 tvSuppressAutoCreate:
@@ -308,12 +448,14 @@ export const useYouTubeStore = create(
                         }
                         break;
                     case 'kicked':
+                        markPlaybackTrackChange();
                         set((state) => {
                             if (state.room?.id) {
                                 useRoomRejoinSecretStore.getState().forgetPassword(state.room.id);
                             }
                             return {
                                 room: null,
+                                playbackCommandSeen: null,
                                 participantId: null,
                                 player: null,
                                 tvSuppressAutoCreate:
@@ -340,77 +482,67 @@ export const useYouTubeStore = create(
                         );
                         break;
                     case 'currentTimeChanged':
-                        {
-                            set((state) => {
-                                const roomTime = state.room?.currentTime ?? 0;
-                                const activeVideoId = state.room?.playingNow?.id ?? null;
-                                const context = {
-                                    videoId: message.videoId,
-                                    activeVideoId,
-                                };
-                                if (
-                                    !shouldApplyRemoteCurrentTime(
-                                        message.currentTime,
-                                        roomTime,
-                                        context,
-                                    )
-                                ) {
-                                    if (
-                                        context.videoId != null &&
-                                        activeVideoId != null &&
-                                        context.videoId !== activeVideoId
-                                    ) {
-                                        clearPlaybackBroadcastSuppression();
-                                    }
-                                    return state;
-                                }
+                        set((state) => {
+                            const { room } = state;
+                            if (
+                                 !room ||
+                                 hasPendingPlaybackCommand() ||
+                                 !matchesPlaybackObservation(room, message.observation) ||
+                                !isPlaybackPositionForActiveVideo(
+                                    room.playingNow?.id,
+                                    message.videoId,
+                                ) ||
+                                !Number.isFinite(message.currentTime) ||
+                                message.currentTime <= room.currentTime
+                            ) {
+                                return state;
+                            }
+                            return { room: { ...room, currentTime: message.currentTime } };
+                        });
+                        break;
+                    case 'playbackSeeked':
+                    case 'replay':
+                        set((state) => {
+                            const { room } = state;
+                            if (!room?.playingNow) return state;
+                            const { command } = message;
+                            const isReplay = message.type === 'replay';
+                            if (!command || command.kind !== (isReplay ? 'replay' : 'seek') ||
+                                !isCommandForRoom(command, room) || command.playbackEpoch !== (room.playbackEpoch ?? 0)) return state;
+                            if (
+                                (room.latestPlaybackCommand?.playbackEpoch === command.playbackEpoch &&
+                                    room.latestPlaybackCommand.revision > command.revision) ||
+                                hasSeenCommand(state.playbackCommandSeen, command)
+                            ) {
+                                return acknowledgeStalePlaybackCommand(command.commandId) ? { room } : state;
+                            }
 
-                                const playing = state.room?.playingNow;
-                                let needsSeek = false;
-                                if (playing) {
-                                    const seekBase = isTikTokPlayback({ video: playing })
-                                        ? getTikTokSeekBaseSeconds(state.room?.isPlaying ?? false)
-                                        : isYoutubePlayerUsable(state.player)
-                                          ? state.player.getCurrentTime()
-                                          : roomTime;
-                                    needsSeek =
-                                        needsPlaybackSeekCorrection(
-                                            seekBase,
-                                            message.currentTime,
-                                        ) &&
-                                        (isTikTokPlayback({ video: playing }) ||
-                                            Boolean(state.player));
-                                    if (needsSeek) {
-                                        markServerPlaybackCommand();
-                                        applyPlaybackSeek({
-                                            video: playing,
-                                            youtubePlayer: state.player,
-                                            seconds: message.currentTime,
-                                        });
-                                    }
+                            const result = receivePlaybackCommand(command.commandId, { kind: command.kind });
+                            const nextRoom = {
+                                ...room,
+                                latestPlaybackCommand: command,
+                                ...(isReplay ? { isPlaying: true, tiktokPhotoIndex: 0 } : {}),
+                                currentTime: result === 'superseded' ? room.currentTime : command.currentTime,
+                            };
+                            const applied = result === 'acknowledged' ||
+                                (result === 'apply' && applyCommandSeek(state, nextRoom, command));
+                            if (isReplay) {
+                                const iframeNeedsReplayResume = result === 'apply' &&
+                                    isTikTokPlayback({ video: room.playingNow }) && getTikTokEmbedIsPaused();
+                                if ((!room.isPlaying || iframeNeedsReplayResume) && !hasPendingTikTokEmbedPause(nextRoom)) {
+                                    applyPlaybackIntent({
+                                        video: room.playingNow,
+                                        youtubePlayer: state.player,
+                                        isPlaying: true,
+                                    });
                                 }
-
-                                if (
-                                    isTvLayout &&
-                                    isRedundantPlaybackTimeStoreUpdate(
-                                        roomTime,
-                                        message.currentTime,
-                                        needsSeek,
-                                    )
-                                ) {
-                                    clearPlaybackBroadcastSuppression();
-                                    return state;
-                                }
-
                                 clearPlaybackBroadcastSuppression();
-                                return {
-                                    ...state,
-                                    room: state.room
-                                        ? { ...state.room, currentTime: message.currentTime }
-                                        : null,
-                                };
-                            });
-                        }
+                            }
+                            return {
+                                playbackCommandSeen: applied ? command : state.playbackCommandSeen,
+                                room: nextRoom,
+                            };
+                        });
                         break;
                     case 'volumeChanged':
                         {
@@ -425,29 +557,6 @@ export const useYouTubeStore = create(
                                     volume,
                                 });
                                 return { ...state, volume };
-                            });
-                        }
-                        break;
-                    case 'replay':
-                        {
-                            clearPlaybackBroadcastSuppression();
-                            set((state) => {
-                                markServerPlaybackCommand();
-                                applyPlaybackSeek({
-                                    video: state.room?.playingNow,
-                                    youtubePlayer: state.player,
-                                    seconds: 0,
-                                });
-                                return {
-                                    ...state,
-                                    room: state.room
-                                        ? {
-                                              ...state.room,
-                                              isPlaying: true,
-                                              currentTime: 0,
-                                          }
-                                        : null,
-                                };
                             });
                         }
                         break;
@@ -486,11 +595,12 @@ export const useYouTubeStore = create(
                     case 'tiktokPhotoIndexChanged':
                         {
                             set((state) => {
-                                const activeVideoId = state.room?.playingNow?.id ?? null;
-                                if (
-                                    message.videoId != null &&
-                                    activeVideoId != null &&
-                                    message.videoId !== activeVideoId
+                                 const { room } = state;
+                                 const activeVideoId = room?.playingNow?.id ?? null;
+                                 if (
+                                     !room ||
+                                     (message.observation && (hasPendingPlaybackCommand() || !matchesPlaybackObservation(room, message.observation))) ||
+                                     (message.videoId != null && message.videoId !== activeVideoId)
                                 ) {
                                     return state;
                                 }

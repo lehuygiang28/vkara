@@ -7,7 +7,7 @@ import type { RawClientMessage } from '@vkara/room';
 import type { YouTubeVideo } from '@vkara/youtube';
 import { isTikTokPlayback } from '@/lib/active-playback';
 import { cn } from '@/lib/utils';
-import { broadcastTikTokPauseToRoom, isPlayerPageHidden } from '@/lib/tiktok-room-playback';
+import { reconcileTikTokEmbedPause, isPlayerPageHidden } from '@/lib/tiktok-room-playback';
 import { markServerPlaybackCommand } from '@/lib/youtube-playback-sync';
 import { useYouTubeStore } from '@/store/youtubeStore';
 import type { YouTubeStoreLayoutMode } from '@/store/youtubeStore';
@@ -106,6 +106,7 @@ function PlayerEmbedSurface({
                     isPhotoPost={isPhotoPost}
                     startSeconds={currentTime}
                     volume={volume}
+                    onReadyAction={useYouTubeStore.getState().recoverPlaybackCommand}
                     className={cn(
                         'absolute inset-0',
                         lockIframePointer && 'pointer-events-none [&_iframe]:pointer-events-none',
@@ -121,12 +122,11 @@ function PlayerEmbedSurface({
                                 return;
                             }
 
-                            broadcastTikTokPauseToRoom({
+                            return reconcileTikTokEmbedPause({
                                 videoId: playingNowId,
                                 ensureConnectedAndSend,
                                 resumeWhenVisible: pausedWhileHidden === true,
                             });
-                            return;
                         }
 
                         if (isPlayerPageHidden()) {

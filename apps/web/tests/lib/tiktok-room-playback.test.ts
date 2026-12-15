@@ -132,8 +132,9 @@ describe('rejectTikTokPlayWhileHidden', () => {
             time: 30,
             videoId: 'vid-1',
             force: true,
+            observation: { playbackEpoch: 0, revision: 0 },
         });
-        expect(send).toHaveBeenNthCalledWith(2, { type: 'pause' });
+        expect(send).toHaveBeenNthCalledWith(2, { type: 'pause', observation: { playbackEpoch: 0, revision: 0 } });
         expect(getTikTokBackgroundResumeVideoIdForTests()).toBe('vid-1');
     });
 });
@@ -259,7 +260,7 @@ describe('resumeTikTokAfterBackgroundIfNeeded', () => {
         expect(send).not.toHaveBeenCalled();
     });
 
-    it('resumes play when the tab is visible and background pause was remembered', () => {
+    it('resumes the same iframe without seeking to a stale room anchor', () => {
         vi.useFakeTimers();
         vi.stubGlobal('document', { visibilityState: 'visible' });
         vi.stubGlobal('window', { setTimeout: vi.fn((fn: () => void) => fn()) });
@@ -269,6 +270,11 @@ describe('resumeTikTokAfterBackgroundIfNeeded', () => {
         } as unknown as HTMLIFrameElement);
         handleTikTokPlayerMessage({ type: 'onPlayerReady', 'x-tiktok-player': true });
         handleTikTokPlayerMessage({ type: 'onStateChange', value: 2, 'x-tiktok-player': true });
+        handleTikTokPlayerMessage({
+            type: 'onCurrentTime',
+            value: { currentTime: 14 },
+            'x-tiktok-player': true,
+        });
 
         const send = vi.fn();
         useYouTubeStore.setState({
@@ -303,9 +309,9 @@ describe('resumeTikTokAfterBackgroundIfNeeded', () => {
         expect(getTikTokBackgroundResumeVideoIdForTests()).toBeNull();
         expect(useYouTubeStore.getState().room?.isPlaying).toBe(true);
         expect(send).toHaveBeenCalledWith({ type: 'play' });
-        expect(postMessage).toHaveBeenCalledWith(
-            { type: 'seekTo', value: 10, 'x-tiktok-player': true },
-            '*',
+        expect(postMessage).not.toHaveBeenCalledWith(
+            expect.objectContaining({ type: 'seekTo' }),
+            expect.anything(),
         );
         expect(postMessage).toHaveBeenCalledWith({ type: 'play', 'x-tiktok-player': true }, '*');
     });

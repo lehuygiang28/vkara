@@ -1,3 +1,6 @@
+import { v4 as uuid } from 'uuid';
+import { createSeekSettlement } from '@/lib/seek-settlement';
+
 /** >1080p (1440p/4K when available); YouTube may downgrade based on bandwidth. */
 export const PREFERRED_PLAYBACK_QUALITY: YT.SuggestedVideoQuality = 'highres';
 
@@ -58,28 +61,28 @@ export function isYoutubePlaybackIntentState(state: number): boolean {
     return state === YT.PlayerState.PLAYING || state === YT.PlayerState.PAUSED;
 }
 
-const STALE_PLAYBACK_FORWARD_JUMP_SEC = 5;
-const STALE_TRACK_TIMELINE_SEC = 60;
-const SEEK_TARGET_MATCH_TOLERANCE_SEC = 1;
-
-type PendingUserSeek = {
-    target: number;
-    from: number;
+type PendingCommand = {
+    id: string;
+    kind: 'seek' | 'replay';
+    seconds: number;
+    appliedLocally: boolean;
+    status: 'waiting-session' | 'sent' | 'cancelled';
+    priorReplayId?: string;
+    appliedReplayId?: string;
 };
-
-let seekGeneration = 0;
-let pendingUserSeek: PendingUserSeek | null = null;
+let pendingCommand: PendingCommand | null = null;
+let localCommandParticipant: string | null = null;
+let localCommandPrefix: string | undefined;
+let localCommandSequence = 0;
 let suppressPlaybackBroadcast = false;
+let settlingPlayer: YT.Player | null = null;
+const seekSettlement = createSeekSettlement();
 
-function clearPendingUserSeek(): void {
-    pendingUserSeek = null;
+export function acceptsYoutubePosition(player: YT.Player | null, seconds: number): boolean {
+    return player !== settlingPlayer || seekSettlement.accepts(seconds);
 }
 
-export function hasPendingUserSeek(): boolean {
-    return pendingUserSeek !== null;
-}
-
-/** Block TV position sync while a local play/pause/seek has not been acknowledged yet. */
+/** Suppress position reports during player updates driven by a playback command. */
 export function markServerPlaybackCommand(): void {
     suppressPlaybackBroadcast = true;
 }
@@ -88,120 +91,118 @@ export function clearPlaybackBroadcastSuppression(): void {
     suppressPlaybackBroadcast = false;
 }
 
+export function hasPendingPlaybackCommand(): boolean {
+    return pendingCommand !== null;
+}
+
+export function getPendingAppliedReplayId(): string | undefined {
+    return pendingCommand?.status === 'cancelled' ? undefined : pendingCommand?.appliedReplayId;
+}
+
+export function isPlaybackCommandAwaitingEcho(id: string): boolean {
+    return pendingCommand?.id === id && pendingCommand.status === 'sent';
+}
+
 export function shouldSuppressPlaybackBroadcast(): boolean {
-    return suppressPlaybackBroadcast || pendingUserSeek !== null;
+    return suppressPlaybackBroadcast || hasPendingPlaybackCommand();
 }
 
-function matchesPendingSeekTarget(remoteSeconds: number): boolean {
-    if (pendingUserSeek === null) {
-        return false;
+export function receivePlaybackCommand(
+    commandId: string,
+    { rejoining = false, kind }: { rejoining?: boolean; kind?: PendingCommand['kind'] } = {},
+): 'apply' | 'acknowledged' | 'superseded' {
+    if (pendingCommand?.id === commandId) {
+        const { appliedLocally } = pendingCommand;
+        pendingCommand = null;
+        return appliedLocally ? 'acknowledged' : 'apply';
     }
-    return Math.abs(remoteSeconds - pendingUserSeek.target) <= SEEK_TARGET_MATCH_TOLERANCE_SEC;
+    const isEarlierLocalEcho = pendingCommand?.status === 'sent' && localCommandPrefix &&
+        pendingCommand.id.startsWith(localCommandPrefix) && commandId.startsWith(localCommandPrefix) &&
+        Number(commandId.slice(localCommandPrefix.length)) < Number(pendingCommand.id.slice(localCommandPrefix.length));
+    if (pendingCommand?.status === 'waiting-session' ||
+        (!rejoining && isEarlierLocalEcho)) {
+        return 'superseded';
+    }
+    if (pendingCommand) {
+        pendingCommand.appliedLocally = false;
+        if (kind === 'replay') pendingCommand.appliedReplayId = undefined;
+    }
+    return 'apply';
 }
 
-/** User-initiated seek/replay: track expected target/from without time windows. */
-export function markUserSeekTarget(seconds: number, fromSeconds: number): number {
-    seekGeneration += 1;
-    suppressPlaybackBroadcast = true;
-    pendingUserSeek = {
-        target: Math.max(0, Math.floor(seconds)),
-        from: Math.max(0, Math.floor(fromSeconds)),
-    };
-    return seekGeneration;
-}
-
-/** After next/playNow/playNow server update: block stale timeline until the new track anchors. */
-export function markPlaybackTrackChange(): void {
-    clearPendingUserSeek();
-    markServerPlaybackCommand();
-}
-
-export type RemoteCurrentTimeContext = {
-    videoId?: string | null;
-    activeVideoId?: string | null;
-};
-
-export function getCurrentSeekGeneration(): number {
-    return seekGeneration;
-}
-
-/** Whether a remote `currentTimeChanged` should update room state. */
-export function shouldApplyRemoteCurrentTime(
-    remoteTime: number,
-    roomTime: number,
-    context?: RemoteCurrentTimeContext,
-): boolean {
-    const remote = Math.max(0, Math.floor(remoteTime));
-    const room = Math.max(0, Math.floor(roomTime));
-
-    if (
-        context?.videoId != null &&
-        context.activeVideoId != null &&
-        context.videoId !== context.activeVideoId
-    ) {
-        return false;
-    }
-
-    if (pendingUserSeek !== null) {
-        if (matchesPendingSeekTarget(remote)) {
-            clearPendingUserSeek();
-            clearPlaybackBroadcastSuppression();
-            return true;
-        }
-
-        if (remote === pendingUserSeek.from) {
-            return false;
-        }
-
-        if (
-            remote > pendingUserSeek.from &&
-            remote <= pendingUserSeek.target + SEEK_TARGET_MATCH_TOLERANCE_SEC
-        ) {
-            return true;
-        }
-
-        if (remote < room && remote > pendingUserSeek.from) {
-            return true;
-        }
-
-        return false;
-    }
-
-    // Stale TV position from the previous track after next/playNow reset room time to 0.
-    if (room <= SEEK_TARGET_MATCH_TOLERANCE_SEC && remote >= STALE_TRACK_TIMELINE_SEC) {
-        return false;
-    }
-
-    const isForActiveVideo =
-        context?.videoId != null &&
-        context?.activeVideoId != null &&
-        context.videoId === context.activeVideoId;
-
-    // Suppression blocks stale timeline echoes without a videoId tag. Anchors and seeks for the
-    // active track must still apply immediately after auto-next.
-    if (
-        !isForActiveVideo &&
-        shouldSuppressPlaybackBroadcast() &&
-        remote > room + STALE_PLAYBACK_FORWARD_JUMP_SEC
-    ) {
-        return false;
-    }
-
+export function acknowledgeStalePlaybackCommand(commandId: string): boolean {
+    if (pendingCommand?.id !== commandId) return false;
+    pendingCommand = null;
     return true;
 }
 
-/** Seek the embed immediately when this client initiated the seek. */
-export function applySeekToPlayer(player: YT.Player, targetSeconds: number): void {
-    if (!isYoutubePlayerUsable(player)) {
-        return;
+export function nextPlaybackCommandId(participantId: string | null): string {
+    if (localCommandParticipant !== participantId) {
+        localCommandParticipant = participantId;
+        localCommandPrefix = undefined;
+        localCommandSequence = 0;
     }
-    player.seekTo(Math.max(0, Math.floor(targetSeconds)), true);
+    localCommandPrefix ??= `${uuid()}:`;
+    return `${localCommandPrefix}${++localCommandSequence}`;
+}
+
+export function markLocalPlaybackCommand(kind: PendingCommand['kind'], seconds: number, appliedLocally: boolean, participantId: string | null = null): string {
+    const id = nextPlaybackCommandId(participantId);
+    const priorReplayId = kind === 'seek' && pendingCommand?.status === 'waiting-session'
+        ? (pendingCommand.kind === 'replay' ? pendingCommand.id : pendingCommand.priorReplayId)
+        : undefined;
+    const appliedReplayId = kind === 'replay' && appliedLocally ? id : pendingCommand?.appliedReplayId;
+    pendingCommand = { id, kind, seconds, appliedLocally, status: 'waiting-session', priorReplayId, appliedReplayId };
+    return id;
+}
+
+export function getDeferredPlaybackCommand() {
+    return pendingCommand?.status === 'waiting-session' ? pendingCommand : null;
+}
+
+export function markPlaybackCommandSent(id: string): PendingCommand | null {
+    if (pendingCommand?.id !== id || pendingCommand.status !== 'waiting-session') return null;
+    pendingCommand.status = 'sent';
+    return pendingCommand;
+}
+
+export function cancelDeferredPlaybackCommand(id = pendingCommand?.id): void {
+    if (pendingCommand?.status !== 'waiting-session' || pendingCommand.id !== id) return;
+    if (pendingCommand.appliedLocally || pendingCommand.appliedReplayId) pendingCommand.status = 'cancelled';
+    else pendingCommand = null;
+}
+
+export function finishPlaybackRejoin(): Pick<PendingCommand, 'appliedLocally' | 'appliedReplayId'> | null {
+    if (!pendingCommand || pendingCommand.status === 'waiting-session') return null;
+    const reconciled = pendingCommand;
+    pendingCommand = null;
+    return reconciled;
+}
+
+export function markPlaybackTrackChange(): void {
+    pendingCommand = null;
+    settlingPlayer = null;
+    seekSettlement.clear();
+    clearPlaybackBroadcastSuppression();
+}
+
+/** Seek the embed immediately when this client initiated the seek. */
+export function applySeekToPlayer(player: YT.Player, targetSeconds: number): boolean {
+    if (!isYoutubePlayerUsable(player)) {
+        return false;
+    }
+    const target = Math.max(0, Math.floor(targetSeconds));
+    settlingPlayer = player;
+    seekSettlement.start(target, player.getCurrentTime?.() ?? target);
+    player.seekTo(target, true);
+    return true;
 }
 
 export function resetPlaybackSyncForTests(): void {
-    seekGeneration = 0;
-    clearPendingUserSeek();
-    clearPlaybackBroadcastSuppression();
+    markPlaybackTrackChange();
+    localCommandParticipant = null;
+    localCommandPrefix = undefined;
+    localCommandSequence = 0;
 }
 
 /**
@@ -213,7 +214,9 @@ export function loadTrackOnPlayer(player: YT.Player, videoId: string, shouldPlay
     if (!isYoutubePlayerUsable(player)) {
         return;
     }
-    markPlaybackTrackChange();
+    settlingPlayer = null;
+    seekSettlement.clear();
+    markServerPlaybackCommand();
     if (shouldPlay) {
         player.loadVideoById(videoId);
         return;

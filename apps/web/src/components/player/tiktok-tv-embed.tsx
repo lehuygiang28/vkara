@@ -15,10 +15,11 @@ import {
     setTikTokEmbedPostType,
     setTikTokPlaybackEndHandler,
 } from '@/lib/tiktok-playback-sync';
-import { isPlayerPageHidden } from '@/lib/tiktok-room-playback';
+import { hasPendingTikTokEmbedPause, isPlayerPageHidden } from '@/lib/tiktok-room-playback';
 import { needsPlaybackSeekCorrection } from '@vkara/room';
 import { markServerPlaybackCommand } from '@/lib/youtube-playback-sync';
 import { cn } from '@/lib/utils';
+import { useYouTubeStore } from '@/store/youtubeStore';
 
 type TikTokTvEmbedProps = {
     videoId: string;
@@ -28,14 +29,14 @@ type TikTokTvEmbedProps = {
     startSeconds?: number;
     volume?: number;
     className?: string;
-    onReadyAction?: () => void;
+    onReadyAction?: () => boolean;
     onEndedAction?: () => void;
     onPlayerErrorAction?: () => void;
     onPlayingChangeAction?: (detail: {
         playing: boolean;
         /** Captured when embed reports pause (TikTok auto-pauses on tab hide). */
         pausedWhileHidden?: boolean;
-    }) => void;
+    }) => void | (() => void);
 };
 
 export function TikTokTvEmbed({
@@ -87,8 +88,10 @@ export function TikTokTvEmbed({
             endedRef.current = true;
             onEndedRef.current?.();
         });
+        let cancelPauseReconciliation: (() => void) | undefined;
 
         const onMessage = (event: MessageEvent) => {
+            if (!event.source || event.source !== iframeRef.current?.contentWindow) return;
             const data = event.data as {
                 type?: string;
                 value?: unknown;
@@ -110,16 +113,21 @@ export function TikTokTvEmbed({
                 applyTikTokVolume(volumeRef.current);
 
                 const seekTarget = startSecondsRef.current;
-                if (seekTarget > 0 && needsPlaybackSeekCorrection(0, seekTarget)) {
+                if (!onReadyRef.current?.() &&
+                    seekTarget > 0 && needsPlaybackSeekCorrection(0, seekTarget)) {
                     markServerPlaybackCommand();
                     applySeekToTikTok(seekTarget);
                 }
 
-                applyRoomPlaybackToTikTok(autoplayRef.current && !isPlayerPageHidden());
-                onReadyRef.current?.();
+                applyRoomPlaybackToTikTok(autoplayRef.current && !isPlayerPageHidden() &&
+                    !hasPendingTikTokEmbedPause(useYouTubeStore.getState().room));
             }
 
             if (data.type === 'onStateChange') {
+                if (data.value === 0 || data.value === 1) {
+                    cancelPauseReconciliation?.();
+                    cancelPauseReconciliation = undefined;
+                }
                 if (data.value === 1) {
                     onPlayingChangeRef.current?.({ playing: true });
                 }
@@ -129,7 +137,8 @@ export function TikTokTvEmbed({
                         if (getTikTokEmbedIsPlaying()) {
                             return;
                         }
-                        onPlayingChangeRef.current?.({ playing: false, pausedWhileHidden });
+                        cancelPauseReconciliation?.();
+                        cancelPauseReconciliation = onPlayingChangeRef.current?.({ playing: false, pausedWhileHidden }) || undefined;
                     });
                 }
             }
@@ -141,6 +150,7 @@ export function TikTokTvEmbed({
 
         window.addEventListener('message', onMessage);
         return () => {
+            cancelPauseReconciliation?.();
             window.removeEventListener('message', onMessage);
             setTikTokPlaybackEndHandler(null);
             registerTikTokIframe(null);
@@ -149,7 +159,7 @@ export function TikTokTvEmbed({
     }, [videoId, isPhotoPost, closedCaption]);
 
     useEffect(() => {
-        if (autoplay && isPlayerPageHidden()) {
+        if (autoplay && (isPlayerPageHidden() || hasPendingTikTokEmbedPause(useYouTubeStore.getState().room))) {
             return;
         }
         applyRoomPlaybackToTikTok(autoplay);

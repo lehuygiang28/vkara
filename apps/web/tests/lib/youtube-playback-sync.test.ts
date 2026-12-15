@@ -1,21 +1,22 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
+    acceptsYoutubePosition,
     applyPreferredPlaybackQuality,
     applyRoomPlaybackToPlayer,
     applySeekToPlayer,
     isYoutubePlayerUsable,
     loadTrackOnPlayer,
     clearPlaybackBroadcastSuppression,
-    hasPendingUserSeek,
     isPlayerActuallyPlaying,
     isYoutubeActivelyPlaying,
     isYoutubeExplicitlyPaused,
     isYoutubePlaybackIntentState,
     markServerPlaybackCommand,
-    markUserSeekTarget,
+    markLocalPlaybackCommand,
+    markPlaybackCommandSent,
+    receivePlaybackCommand,
     resetPlaybackSyncForTests,
-    shouldApplyRemoteCurrentTime,
     shouldSuppressPlaybackBroadcast,
 } from '@/lib/youtube-playback-sync';
 
@@ -143,81 +144,47 @@ describe('shouldSuppressPlaybackBroadcast', () => {
     });
 
     it('stays suppressed while a user seek is pending', () => {
-        markUserSeekTarget(0, 42);
-        expect(hasPendingUserSeek()).toBe(true);
+        const id = markLocalPlaybackCommand('seek', 0, true);
+        markPlaybackCommandSent(id);
         expect(shouldSuppressPlaybackBroadcast()).toBe(true);
-        expect(shouldApplyRemoteCurrentTime(0, 0)).toBe(true);
-        expect(hasPendingUserSeek()).toBe(false);
+        expect(receivePlaybackCommand(id)).toBe('acknowledged');
         expect(shouldSuppressPlaybackBroadcast()).toBe(false);
     });
 });
 
-describe('shouldApplyRemoteCurrentTime', () => {
+describe('receivePlaybackCommand', () => {
     beforeEach(() => {
         resetPlaybackSyncForTests();
     });
 
-    it('rejects stale positions until the expected seek target arrives', () => {
-        markUserSeekTarget(110, 100);
-        expect(shouldApplyRemoteCurrentTime(100, 110)).toBe(false);
-        expect(shouldApplyRemoteCurrentTime(110, 110)).toBe(true);
-        expect(shouldApplyRemoteCurrentTime(100, 110)).toBe(true);
+    it('applies an intervening remote seek and the subsequent local echo in server order', () => {
+        const first = markLocalPlaybackCommand('seek', 0, true);
+        markPlaybackCommandSent(first);
+        const last = markLocalPlaybackCommand('seek', 0, true);
+        markPlaybackCommandSent(last);
+        expect(receivePlaybackCommand(first)).toBe('superseded');
+        expect(receivePlaybackCommand('remote')).toBe('apply');
+        expect(shouldSuppressPlaybackBroadcast()).toBe(true);
+        expect(receivePlaybackCommand(last)).toBe('apply');
+        expect(shouldSuppressPlaybackBroadcast()).toBe(false);
     });
+});
 
-    it('rejects a second-seek stale echo at the previous confirmed position', () => {
-        markUserSeekTarget(120, 110);
-        expect(shouldApplyRemoteCurrentTime(110, 120)).toBe(false);
-    });
-
-    it('resyncs remote UI when TV keeps playing from the seek origin', () => {
-        markUserSeekTarget(120, 110);
-        expect(shouldApplyRemoteCurrentTime(112, 120)).toBe(true);
-    });
-
-    it('accepts a correction below the displayed time without acknowledging the seek target', () => {
-        markUserSeekTarget(120, 110);
-        expect(shouldApplyRemoteCurrentTime(125, 130)).toBe(true);
-        expect(hasPendingUserSeek()).toBe(true);
-        expect(shouldApplyRemoteCurrentTime(145, 125)).toBe(false);
-        expect(shouldApplyRemoteCurrentTime(121, 125)).toBe(true);
-        expect(hasPendingUserSeek()).toBe(false);
-    });
-
-    it('still blocks large forward jumps while broadcast suppression is active', () => {
-        markServerPlaybackCommand();
-        expect(shouldApplyRemoteCurrentTime(120, 100)).toBe(false);
-        expect(shouldApplyRemoteCurrentTime(104, 100)).toBe(true);
-    });
-
-    it('accepts active-track seeks while broadcast suppression is active', () => {
-        markServerPlaybackCommand();
-        expect(
-            shouldApplyRemoteCurrentTime(45, 0, {
-                videoId: 'new-track',
-                activeVideoId: 'new-track',
-            }),
-        ).toBe(true);
-    });
-
-    it('rejects stale timeline after track change when room time was reset', () => {
-        expect(shouldApplyRemoteCurrentTime(142, 0)).toBe(false);
-        expect(shouldApplyRemoteCurrentTime(6, 0)).toBe(true);
-    });
-
-    it('rejects currentTimeChanged for a different playingNow video', () => {
-        expect(
-            shouldApplyRemoteCurrentTime(90, 0, {
-                videoId: 'old-video',
-                activeVideoId: 'new-video',
-            }),
-        ).toBe(false);
-        expect(
-            shouldApplyRemoteCurrentTime(12, 10, {
-                videoId: 'same-video',
-                activeVideoId: 'same-video',
-            }),
-        ).toBe(true);
-    });
+it('keeps stale samples blocked until the player settles or the seek is superseded', () => {
+    vi.useFakeTimers();
+    try {
+        const player = { getCurrentTime: () => 60, seekTo: vi.fn() } as unknown as YT.Player;
+        applySeekToPlayer(player, 10);
+        expect(acceptsYoutubePosition(player, 60)).toBe(false);
+        vi.advanceTimersByTime(5000);
+        expect(acceptsYoutubePosition(player, 65)).toBe(false);
+        applySeekToPlayer(player, 70);
+        expect(acceptsYoutubePosition(player, 70)).toBe(true);
+        expect(acceptsYoutubePosition(player, 75)).toBe(true);
+    } finally {
+        resetPlaybackSyncForTests();
+        vi.useRealTimers();
+    }
 });
 
 describe('youtube player state helpers', () => {

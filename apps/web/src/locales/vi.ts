@@ -56,6 +56,7 @@ export default {
     'toast.videoNotEmbeddableDescription': 'Video này không cho phép nhúng trên trang khác',
     'toast.sessionNotReady': 'Đang kết nối phòng',
     'toast.sessionNotReadyDescription': 'Vui lòng đợi một chút rồi thử lại',
+    'toast.playbackCommandUnconfirmed': 'Chưa xác nhận thay đổi phát. Đang kết nối lại để kiểm tra phòng.',
     'toast.captionsNoTracks': 'Không có phụ đề',
     'toast.captionsNoTracksDescription': 'Video này không có track phụ đề để hiển thị',
     'toast.invalidQRCode': 'Mã QR không hợp lệ',

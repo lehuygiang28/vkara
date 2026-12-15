@@ -42,6 +42,26 @@ export const displayNameSchema = z.string().trim().max(40);
 
 const withBase = <T extends z.ZodRawShape>(shape: T) => messageBaseSchema.extend(shape);
 
+const playbackCounterSchema = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
+const playbackObservationSchema = z.object({
+    playbackEpoch: playbackCounterSchema,
+    revision: playbackCounterSchema,
+});
+
+const playbackCommandIdPattern =
+    /^([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}):([1-9][0-9]{0,15})$/;
+
+export function parsePlaybackCommandId(id: string) {
+    const match = playbackCommandIdPattern.exec(id);
+    if (!match?.[1] || !match[2] || match[0] !== id) return null;
+    const sequence = Number(match[2]);
+    return Number.isSafeInteger(sequence) ? { prefix: match[1], sequence } : null;
+}
+
+const playbackCommandIdSchema = z.string().refine((id) => parsePlaybackCommandId(id) !== null);
+
+export type PlaybackObservation = z.infer<typeof playbackObservationSchema>;
+
 export const wsClientMessageSchema = z.discriminatedUnion('type', [
     withBase({ type: z.literal('ping') }),
     withBase({
@@ -122,16 +142,27 @@ export const wsClientMessageSchema = z.discriminatedUnion('type', [
         videoId: z.string(),
         tracks: z.array(captionTrackSchema),
     }),
-    withBase({ type: z.literal('replay') }),
+    withBase({
+        type: z.literal('replay'),
+        id: z.string().min(1).max(100),
+        commandId: playbackCommandIdSchema.optional(),
+        playbackEpoch: playbackCounterSchema,
+    }),
     withBase({ type: z.literal('play') }),
-    withBase({ type: z.literal('pause') }),
-    withBase({ type: z.literal('seek'), time: z.number() }),
+    withBase({ type: z.literal('pause'), observation: playbackObservationSchema }),
+    withBase({
+        type: z.literal('seek'),
+        time: z.number().nonnegative(),
+        commandId: playbackCommandIdSchema,
+        playbackEpoch: playbackCounterSchema,
+    }),
     withBase({
         type: z.literal('syncPlaybackPosition'),
         time: z.number(),
         /** Must match `room.playingNow.id` so stale TV embed time cannot bleed after next/playNow. */
         videoId: z.string(),
         force: z.boolean().optional(),
+        observation: playbackObservationSchema,
     }),
     withBase({ type: z.literal('videoFinished') }),
     withBase({ type: z.literal('skipUnplayableVideo'), videoId: z.string() }),
@@ -151,6 +182,7 @@ export const wsClientMessageSchema = z.discriminatedUnion('type', [
         index: z.number().int().nonnegative(),
         maxIndex: z.number().int().nonnegative(),
         videoId: z.string(),
+        observation: playbackObservationSchema,
     }),
 ]);
 

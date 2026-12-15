@@ -16,14 +16,21 @@ import {
     isTikTokPlayback,
     readPlaybackPositionSeconds,
 } from '@/lib/active-playback';
+import { resetTikTokPhotoAfterReplay } from '@/lib/tiktok-playback-sync';
 import { clearTikTokBackgroundResumeIntent } from '@/lib/tiktok-room-playback';
 import {
-    getCurrentSeekGeneration,
+    cancelDeferredPlaybackCommand,
+    clearPlaybackBroadcastSuppression,
+    hasPendingPlaybackCommand,
+    markLocalPlaybackCommand,
+    markPlaybackCommandSent,
     markServerPlaybackCommand,
-    markUserSeekTarget,
+    isPlaybackCommandAwaitingEcho,
 } from '@/lib/youtube-playback-sync';
 import { useYouTubeStore } from '@/store/youtubeStore';
-import { getTikTokPhotoMaxIndex } from '@vkara/tiktok';
+import { useWebSocketStore } from '@/store/websocketStore';
+import { getTikTokPhotoMaxIndex, isTikTokPhotoPost } from '@vkara/tiktok';
+import { observePlayback } from '@vkara/room';
 import type { YouTubeVideo } from '@vkara/youtube';
 
 const ACTION_FEEDBACK_DURATION_MS = 2000;
@@ -143,33 +150,6 @@ export const usePlayerAction = (): PlayerAction => {
         return createRoomIfNeeded();
     }, [roomId, waitForRoomSession, createRoomIfNeeded, notifySessionNotReady]);
 
-    const handlePlayVideoNow = useCallback(
-        async (video: YouTubeVideo) => {
-            if (!(await ensureRoomReady())) return;
-
-            const currentRoom = useYouTubeStore.getState().room;
-            if (isCurrentlyPlaying(currentRoom, video.id)) {
-                ensureConnectedAndSend({ type: 'replay' });
-                toast({
-                    title: t('toast.playNowHandler'),
-                    description: truncateVideoTitle(video.title),
-                    variant: 'info',
-                    duration: ACTION_FEEDBACK_DURATION_MS,
-                });
-                return;
-            }
-
-            ensureConnectedAndSend({ type: 'playNow', video });
-            toast({
-                title: t('toast.playNowHandler'),
-                description: truncateVideoTitle(video.title),
-                variant: 'info',
-                duration: ACTION_FEEDBACK_DURATION_MS,
-            });
-        },
-        [ensureConnectedAndSend, ensureRoomReady, t],
-    );
-
     const handleAddVideoToQueue = useCallback(
         async (video: YouTubeVideo) => {
             const cooldownKey = `add:${video.id}`;
@@ -253,39 +233,22 @@ export const usePlayerAction = (): PlayerAction => {
 
     const handlePlayerPause = useCallback(async () => {
         if (!(await ensureRoomReady())) return;
-        markServerPlaybackCommand();
-        const { room, player, setIsPlaying } = useYouTubeStore.getState();
-        if (isTikTokPlayback({ video: room?.playingNow })) {
+        const { room } = useYouTubeStore.getState();
+        if (!room) return;
+        if (isTikTokPlayback({ video: room.playingNow })) {
             clearTikTokBackgroundResumeIntent();
         }
-        applyPlaybackIntent({
-            video: room?.playingNow,
-            youtubePlayer: player,
-            isPlaying: false,
+        // A newer seek can invalidate this observation. Wait for the server broadcast.
+        ensureConnectedAndSend({
+            type: 'pause',
+            observation: observePlayback(room),
+            requiresAck: false,
         });
-        setIsPlaying(false);
-        ensureConnectedAndSend({ type: 'pause' });
-    }, [ensureRoomReady, ensureConnectedAndSend]);
-
-    const handleReplayVideo = useCallback(async () => {
-        if (!(await ensureRoomReady())) return;
-        const previous = useYouTubeStore.getState().room?.currentTime ?? 0;
-        markUserSeekTarget(0, previous);
-        useYouTubeStore.setState((state) => ({
-            room: state.room ? { ...state.room, currentTime: 0, isPlaying: true } : null,
-        }));
-        const { player, room } = useYouTubeStore.getState();
-        applyPlaybackSeek({
-            video: room?.playingNow,
-            youtubePlayer: player,
-            seconds: 0,
-        });
-        ensureConnectedAndSend({ type: 'replay' });
     }, [ensureRoomReady, ensureConnectedAndSend]);
 
     const clampSeekSeconds = useCallback((seconds: number): number | null => {
         const room = useYouTubeStore.getState().room;
-        if (!room?.playingNow) {
+        if (!room?.playingNow || !Number.isFinite(seconds)) {
             return null;
         }
 
@@ -302,6 +265,7 @@ export const usePlayerAction = (): PlayerAction => {
         if (!room?.playingNow) {
             return 0;
         }
+        if (hasPendingPlaybackCommand()) return room.currentTime;
         return (
             readPlaybackPositionSeconds({
                 video: room.playingNow,
@@ -314,42 +278,97 @@ export const usePlayerAction = (): PlayerAction => {
         );
     }, []);
 
-    const applyUserSeekLocally = useCallback(
-        (clamped: number): number => {
-            const previous = getSeekBaseSeconds();
-            const generation = markUserSeekTarget(clamped, previous);
-            useYouTubeStore.setState((state) => ({
-                room: state.room ? { ...state.room, currentTime: clamped } : null,
-            }));
-            const { player, room } = useYouTubeStore.getState();
-            applyPlaybackSeek({
-                video: room?.playingNow,
-                youtubePlayer: player,
-                seconds: clamped,
+    const runLocalPlaybackCommand = useCallback(
+        async (kind: 'seek' | 'replay', seconds: number) => {
+            const { player, room: original, participantId } = useYouTubeStore.getState();
+            if (!original?.playingNow) return;
+            // Some player adapters emit state changes while a seek is being dispatched.
+            markServerPlaybackCommand();
+            const appliedLocally = applyPlaybackSeek({ video: original.playingNow, youtubePlayer: player, seconds });
+            const commandId = markLocalPlaybackCommand(kind, seconds, appliedLocally, participantId);
+            clearPlaybackBroadcastSuppression();
+            useYouTubeStore.setState({
+                room: {
+                    ...original,
+                    currentTime: seconds,
+                    isPlaying: kind === 'replay' || original.isPlaying,
+                },
             });
-            return generation;
-        },
-        [getSeekBaseSeconds],
-    );
-
-    const sendSeekToRoom = useCallback(
-        async (generation: number) => {
-            const original = useYouTubeStore.getState().room;
+            if (kind === 'replay') {
+                if (appliedLocally && isTikTokPhotoPost({ video: original.playingNow })) {
+                    resetTikTokPhotoAfterReplay();
+                }
+                applyPlaybackIntent({
+                    video: original.playingNow,
+                    youtubePlayer: player,
+                    isPlaying: true,
+                });
+            }
             if (!(await ensureRoomReady())) {
+                cancelDeferredPlaybackCommand(commandId);
                 return;
             }
             const current = useYouTubeStore.getState().room;
             if (
-                generation !== getCurrentSeekGeneration() ||
                 !current ||
-                current.id !== original?.id ||
-                current.playingNow?.id !== original.playingNow?.id
+                current.id !== original.id ||
+                current.creatorId !== original.creatorId ||
+                current.playingNow?.id !== original.playingNow.id ||
+                (current.playbackEpoch ?? 0) !== (original.playbackEpoch ?? 0)
             ) {
+                cancelDeferredPlaybackCommand(commandId);
                 return;
             }
-            ensureConnectedAndSend({ type: 'seek', time: current.currentTime });
+            const pending = markPlaybackCommandSent(commandId);
+            if (!pending) return;
+            const playbackEpoch = current.playbackEpoch ?? 0;
+            const reconcileUnconfirmed = () => {
+                if (!isPlaybackCommandAwaitingEcho(commandId)) return;
+                toast({ title: t('toast.playbackCommandUnconfirmed'), variant: 'warning' });
+                useWebSocketStore.getState().forceReconnect();
+            };
+            if (pending.priorReplayId && ensureConnectedAndSend({
+                type: 'replay', commandId: pending.priorReplayId, playbackEpoch,
+            }) === '') {
+                reconcileUnconfirmed();
+                return;
+            }
+            const sent = ensureConnectedAndSend(
+                kind === 'seek'
+                    ? { type: 'seek', time: seconds, commandId, playbackEpoch }
+                    : { type: 'replay', commandId, playbackEpoch },
+            );
+            if (sent === '') reconcileUnconfirmed();
+            else if (sent) setTimeout(reconcileUnconfirmed, 5000);
         },
-        [ensureRoomReady, ensureConnectedAndSend],
+        [ensureRoomReady, ensureConnectedAndSend, t],
+    );
+
+    const handlePlayVideoNow = useCallback(
+        async (video: YouTubeVideo) => {
+            if (isCurrentlyPlaying(useYouTubeStore.getState().room, video.id)) {
+                await runLocalPlaybackCommand('replay', 0);
+                return;
+            }
+            if (!(await ensureRoomReady())) return;
+            if (isCurrentlyPlaying(useYouTubeStore.getState().room, video.id)) {
+                await runLocalPlaybackCommand('replay', 0);
+                return;
+            }
+            ensureConnectedAndSend({ type: 'playNow', video });
+            toast({
+                title: t('toast.playNowHandler'),
+                description: truncateVideoTitle(video.title),
+                variant: 'info',
+                duration: ACTION_FEEDBACK_DURATION_MS,
+            });
+        },
+        [ensureConnectedAndSend, ensureRoomReady, runLocalPlaybackCommand, t],
+    );
+
+    const handleReplayVideo = useCallback(
+        () => runLocalPlaybackCommand('replay', 0),
+        [runLocalPlaybackCommand],
     );
 
     const handleSeekToSeconds = useCallback(
@@ -359,10 +378,9 @@ export const usePlayerAction = (): PlayerAction => {
                 return;
             }
 
-            const generation = applyUserSeekLocally(clamped);
-            await sendSeekToRoom(generation);
+            await runLocalPlaybackCommand('seek', clamped);
         },
-        [applyUserSeekLocally, clampSeekSeconds, sendSeekToRoom],
+        [clampSeekSeconds, runLocalPlaybackCommand],
     );
 
     const handleTikTokPhotoNavigate = useCallback(
@@ -412,10 +430,9 @@ export const usePlayerAction = (): PlayerAction => {
                 return;
             }
 
-            const generation = applyUserSeekLocally(clamped);
-            void sendSeekToRoom(generation);
+            void runLocalPlaybackCommand('seek', clamped);
         },
-        [applyUserSeekLocally, clampSeekSeconds, getSeekBaseSeconds, sendSeekToRoom],
+        [clampSeekSeconds, getSeekBaseSeconds, runLocalPlaybackCommand],
     );
 
     const handleMoveVideoToTop = useCallback(

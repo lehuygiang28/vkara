@@ -98,7 +98,7 @@ export const WebSocketProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     const deniedTvInviteRoomIdRef = useRef<string | undefined>(undefined);
     const isTvLayoutRef = useRef(false);
     const roomIdRef = useRef(roomId);
-    const ensureConnectedAndSendRef = useRef<WebSocketState['sendMessage']>(() => {});
+    const ensureConnectedAndSendRef = useRef<WebSocketState['sendMessage']>(() => '');
     const beginTvRecoveryRef = useRef<
         (
             snapshotRoom?: ReturnType<typeof useYouTubeStore.getState>['room'],

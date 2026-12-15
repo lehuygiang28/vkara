@@ -23,7 +23,7 @@ import { useCountdownStore } from '@/store/countdownTimersStore';
 import { useWebSocketStore } from '@/store/websocketStore';
 import { useYouTubeStore } from '@/store/youtubeStore';
 
-const send = vi.fn<(message: RawClientMessage) => void>();
+const send = vi.fn<(message: RawClientMessage) => string>();
 const changeLocale = vi.fn();
 const openSettings = vi.fn();
 let embed: YouTubeProps;
@@ -119,9 +119,13 @@ function playerColumn(props: Partial<React.ComponentProps<typeof PlayerColumn>> 
 }
 
 function tiktokMessage(type: string, value?: unknown) {
+    const iframe = container.querySelector<HTMLIFrameElement>('iframe[title^="TikTok video"]');
+    if (!iframe) throw new Error('Missing TikTok iframe');
+    if (!iframe.contentWindow) Object.defineProperty(iframe, 'contentWindow', { value: { postMessage: vi.fn() } });
     act(() =>
         window.dispatchEvent(
             new MessageEvent('message', {
+                source: iframe.contentWindow,
                 data: { type, value, 'x-tiktok-player': true },
             }),
         ),
@@ -293,7 +297,7 @@ it('reconciles buffering and ending against the room without echoing a server pa
     expect(send).toHaveBeenCalledExactlyOnceWith({ type: 'play' });
     expect(useYouTubeStore.getState().room?.isPlaying).toBe(true);
     api.change(YT.PlayerState.ENDED);
-    expect(send).toHaveBeenLastCalledWith({ type: 'pause' });
+    expect(send).toHaveBeenLastCalledWith({ type: 'pause', observation: { playbackEpoch: 0, revision: 0 } });
     expect(useYouTubeStore.getState().room?.isPlaying).toBe(false);
 
     setRoom({ currentTime: 0, isPlaying: true });
@@ -302,7 +306,7 @@ it('reconciles buffering and ending against the room without echoing a server pa
     setRoom({ currentTime: 0, isPlaying: false });
     expect(api.pauseVideo).toHaveBeenCalledOnce();
     api.change(YT.PlayerState.PAUSED);
-    expect(send.mock.calls.flat()).toEqual([{ type: 'play' }, { type: 'pause' }]);
+    expect(send.mock.calls.flat()).toEqual([{ type: 'play' }, { type: 'pause', observation: { playbackEpoch: 0, revision: 0 } }]);
 });
 
 it('ignores late iframe state and error events after the room is cleared', async () => {

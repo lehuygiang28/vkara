@@ -166,7 +166,7 @@ describe('youtubeStore persist partialize', () => {
         useYouTubeStore
             .getState()
             .handleServerMessage(
-                { type: 'currentTimeChanged', currentTime: 40, videoId: 'vid' },
+                { type: 'currentTimeChanged', currentTime: 40, videoId: 'vid', observation: { playbackEpoch: 0, revision: 0 } },
                 (() => '') as never,
             );
 
