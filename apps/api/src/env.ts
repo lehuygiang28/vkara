@@ -23,7 +23,9 @@ export const env = createEnv({
         loggerEnv(),
     ],
     server: {},
-    runtimeEnv: process.env,
+    // Copy: with emptyStringAsUndefined, t3-env deletes empty keys from the object it is given.
+    // Passing process.env itself erased an explicit empty VKARA_IDLE_PLAYLIST_URL (feature off).
+    runtimeEnv: { ...process.env },
     emptyStringAsUndefined: true,
     skipValidation: envSkipValidation(),
 });
