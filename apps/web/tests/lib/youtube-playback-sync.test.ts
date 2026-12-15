@@ -177,6 +177,16 @@ describe('receivePlaybackCommand', () => {
         resetPlaybackSyncForTests();
     });
 
+    it.each(['', ' ', '0', '-1', '0.5', '01', '1e0', '0x1'])(
+        'applies a seek with the local prefix but malformed sequence "%s"', (suffix) => {
+            markLocalPlaybackCommand('seek', 0, true);
+            const pending = markLocalPlaybackCommand('seek', 10, true);
+            markPlaybackCommandSent(pending);
+            const prefix = pending.slice(0, pending.lastIndexOf(':') + 1);
+            expect(receiveSeekEcho(prefix + suffix)).toMatchObject({ outcome: 'apply' });
+        },
+    );
+
     it('applies an intervening remote seek and the subsequent local echo in server order', () => {
         const first = markLocalPlaybackCommand('seek', 0, true);
         markPlaybackCommandSent(first);

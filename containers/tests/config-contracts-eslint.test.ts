@@ -35,12 +35,15 @@ describe('ESLint config contracts', () => {
     });
 
     it.each([
-        "import '@vkara/youtube';",
-        "import '@vkara/youtube/types';",
-        "import '../../youtube/src/index';",
-        "export const youtube = import('@vkara/youtube');",
-    ])('blocks env-to-YouTube dependency in %s', async (source) => {
-        expect(await diagnostics(repoLint, 'packages/env/src/contract.ts', source)).toEqual([
+        ['ts', "import '@vkara/youtube';"],
+        ['ts', "import '@vkara/youtube/types';"],
+        ['ts', "import '../../youtube/src/index';"],
+        ['ts', "export const youtube = import('@vkara/youtube');"],
+        ['js', "import '@vkara/youtube';"],
+        ['mjs', "import '../../youtube/src/index';"],
+        ['cjs', "require('@vkara/youtube');"],
+    ])('blocks env-to-YouTube dependency in .%s with %s', async (ext, source) => {
+        expect(await diagnostics(repoLint, `packages/env/src/contract.${ext}`, source)).toEqual([
             expect.objectContaining({
                 ruleId: 'env-boundary/no-youtube-imports',
                 severity: 2,
@@ -136,6 +139,9 @@ describe('ESLint config contracts', () => {
             ['src/contract.tsx', "import '@/../../api/src/room';"],
             ['src/contract.ts', "export type ApiEnv = typeof import('../../api/src/env');"],
             ['next.config.ts', "export const config = require('../api/src/env');"],
+            ['src/contract.js', "import '../../api/src/room';"],
+            ['next.config.mjs', "export * from '../api/src/env';"],
+            ['src/contract.cjs', "require('../../api/src/room');"],
         ])('blocks %s with %s', async (filePath, source) => {
             expect(await diagnostics(eslint, `${prefix}${filePath}`, source)).toEqual([
                 expect.objectContaining({
@@ -152,6 +158,7 @@ describe('ESLint config contracts', () => {
             ['src/contract.tsx', "import '@/app/api/speech/status/route';"],
             ['src/contract.ts', "export type Route = typeof import('./app/api/speech/status/route');"],
             ['next.config.ts', "export const config = require('../api-client/src/env');"],
+            ['src/contract.cjs', "require('../../api-client/src/room');"],
             [
                 'next.config.ts',
                 "export const call = (require: (value: string) => string) => require('../api/src/env');",
