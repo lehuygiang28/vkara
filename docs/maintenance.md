@@ -1,0 +1,7 @@
+# Bug triage and release evidence
+
+1. **Triage.** In the issue, record the affected release, device or client, impact, and reproducible steps with expected and actual results. Link existing reports or a restricted error-tracker issue by ID. Separate confirmed behavior from hypotheses. Assign an owner and record the next decision.
+2. **Prove the fix.** Use synthetic inputs to reproduce the bug and run a focused regression check before and after the fix. Link the issue, the regression check, and the results in the PR. Name what you could not reproduce or test. See [test organization](testing.md) for where to put the check.
+3. **Smoke-test the release.** After deployment, record the deployed revision, target, UTC time, and pass or fail for the affected path. For a guest or playback change, create a disposable room, join from a second client, and verify that the changed action reaches the other client. Use test accounts or anonymous synthetic clients and known test media. Close the room when finished. If a check fails, reopen or update the issue with the failing step and notify the release owner. A local test pass does not count as a post-release smoke result.
+
+Before sharing evidence, strip invite and resume links, room codes, credentials, emails, and other user identifiers. Do not paste raw production payloads, logs, screenshots, or session recordings into public issues or PRs. Keep necessary production evidence in restricted systems and link only a safe reference.

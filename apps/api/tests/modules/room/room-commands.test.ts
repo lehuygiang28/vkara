@@ -2,12 +2,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createTestRoom } from '../../../../../packages/room/tests/fixtures/room';
 import type { YouTubeVideo } from '@vkara/youtube';
+import type { StoredRoom } from '@/modules/room/guest-resume';
 
 const { roomState, publishToRoom } = vi.hoisted(() => ({
     roomState: {
-        current: { id: '4821', playingNow: null, videoQueue: [] } as unknown as ReturnType<
-            typeof createTestRoom
-        >,
+        current: { id: '4821', playingNow: null, videoQueue: [] } as unknown as StoredRoom,
     },
     publishToRoom: vi.fn(),
 }));
@@ -18,8 +17,10 @@ vi.mock('@/utils/room-store', () => ({
         id: string,
     ) => room.playingNow?.id === id || room.videoQueue.some((v) => v.id === id),
     mutateRoom: vi.fn(
-        async (_roomId: string, mutator: (room: typeof roomState.current) => void) => {
-            mutator(roomState.current);
+        async (_roomId: string, mutator: (room: typeof roomState.current) => void | false) => {
+            if (mutator(roomState.current) !== false) {
+                roomState.current.lastActivity = Date.now();
+            }
             return roomState.current;
         },
     ),
@@ -65,6 +66,14 @@ function video(id: string): YouTubeVideo {
         channels: [{ name: 'Channel', verified: false }],
         thumbnails: [{ url: `https://example.com/${id}.jpg`, width: 120, height: 90 }],
     };
+}
+
+function deferred<T>() {
+    let resolve!: (value: T) => void;
+    const promise = new Promise<T>((done) => {
+        resolve = done;
+    });
+    return { promise, resolve };
 }
 
 describe('addVideoToRoom', () => {
@@ -247,21 +256,69 @@ describe('nextVideoInRoom', () => {
         expect(roomState.current.autoPlayCandidate).toBeNull();
     });
 
-    it('keeps a song that replaced the finished one while advance was resolving', async () => {
+    it.each([
+        ['the same song in a new epoch', 'now'],
+        ['a different song in a new epoch', 'jumped'],
+        ['idle in a new epoch', null],
+    ])('leaves %s unchanged when an old advance finishes', async (_label, playingId) => {
         roomState.current.playingNow = video('now');
-        roomState.current.autoPlayNext = true;
-        roomState.current.autoPlayCandidate = { video: video('related'), forVideoId: 'now' };
-        vi.mocked(mutateRoom).mockImplementationOnce(async (_roomId, mutator) => {
-            roomState.current.playingNow = video('jumped');
-            mutator(roomState.current);
-            return roomState.current;
+        roomState.current.playbackEpoch = 4;
+        roomState.current.videoQueue = [video('next')];
+        const checkingQueue = deferred<void>();
+        const embeddable = deferred<boolean>();
+        vi.mocked(checkEmbeddable).mockImplementationOnce(() => {
+            checkingQueue.resolve();
+            return embeddable.promise;
         });
 
-        await nextVideoInRoom('4821');
+        const pendingAdvance = nextVideoInRoom('4821');
+        await checkingQueue.promise;
+        roomState.current = createTestRoom({
+            id: '4821',
+            playbackEpoch: 5,
+            playingNow: playingId === null ? null : video(playingId),
+            isPlaying: playingId !== null,
+            currentTime: playingId === null ? 0 : 17,
+            videoQueue: playingId === null ? [] : [video('next')],
+            historyQueue: [video('older')],
+        });
+        const winningRoom = structuredClone(roomState.current);
+        embeddable.resolve(true);
 
-        expect(roomState.current.playingNow?.id).toBe('jumped');
-        expect(roomState.current.historyQueue).toEqual([]);
-        expect(roomState.current.autoPlayCandidate).toBeNull();
+        await expect(pendingAdvance).resolves.toEqual(winningRoom);
+        expect(roomState.current).toEqual(winningRoom);
+        expect(publishToRoom).not.toHaveBeenCalled();
+    });
+
+    it('leaves a same-code replacement room at the same epoch unchanged', async () => {
+        roomState.current = {
+            ...createTestRoom({
+                id: '4821',
+                playbackEpoch: 4,
+                playingNow: video('now'),
+                videoQueue: [video('next')],
+            }),
+            guestSession: { instanceId: 'original', tvBootstrapAvailable: false, seats: {} },
+        };
+        const checkingQueue = deferred<void>();
+        const embeddable = deferred<boolean>();
+        vi.mocked(checkEmbeddable).mockImplementationOnce(() => {
+            checkingQueue.resolve();
+            return embeddable.promise;
+        });
+
+        const pendingAdvance = nextVideoInRoom('4821');
+        await checkingQueue.promise;
+        roomState.current = {
+            ...roomState.current,
+            guestSession: { instanceId: 'replacement', tvBootstrapAvailable: false, seats: {} },
+        };
+        const replacement = structuredClone(roomState.current);
+        embeddable.resolve(true);
+
+        await expect(pendingAdvance).resolves.toEqual(replacement);
+        expect(roomState.current).toEqual(replacement);
+        expect(publishToRoom).not.toHaveBeenCalled();
     });
 
     it('still advances when the autoplay embed check throws', async () => {

@@ -1,6 +1,6 @@
 # Phone cabinet and watch_videos import
 
-This document records the design locked on 14 Nov 2026 for issue #14 and for importing a YouTube `watch_videos` URL. It explains the choices. The implementation steps live in `docs/superpowers/plans/2026-11-14-phone-cabinet.md`.
+This document records the 14 Nov 2026 design for issue #14 and for importing a YouTube `watch_videos` URL. The [completed implementation plan](../plans/2026-11-14-phone-cabinet.md) records the work.
 
 ## What the singer gets
 

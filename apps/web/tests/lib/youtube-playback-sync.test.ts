@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { normalizePersistedRoom } from '@vkara/room';
 
 import {
     acceptsYoutubePosition,
@@ -26,6 +27,25 @@ function mockPlayer(state: number): YT.Player {
         playVideo: vi.fn(),
         pauseVideo: vi.fn(),
     } as unknown as YT.Player;
+}
+
+function receiveSeekEcho(commandId: string) {
+    const room = normalizePersistedRoom({ id: 'room' });
+    if (!room) throw new Error('expected a room');
+    return receivePlaybackCommand({
+        room: {
+            ...room,
+            playingNow: {
+                id: 'video', title: 'Video', url: 'https://www.youtube.com/watch?v=video', type: 'video',
+                duration: 60, duration_formatted: '1:00', uploadedAt: '', views: 0, channels: [], thumbnails: [],
+            },
+        },
+        seen: null,
+        message: {
+            type: 'playbackSeeked', videoId: 'video', currentTime: 0, sender: 'tv',
+            command: { commandId, roomId: room.id, videoId: 'video', playbackEpoch: 0, revision: 1, currentTime: 0, kind: 'seek' },
+        },
+    });
 }
 
 describe('loadTrackOnPlayer', () => {
@@ -147,7 +167,7 @@ describe('shouldSuppressPlaybackBroadcast', () => {
         const id = markLocalPlaybackCommand('seek', 0, true);
         markPlaybackCommandSent(id);
         expect(shouldSuppressPlaybackBroadcast()).toBe(true);
-        expect(receivePlaybackCommand(id)).toBe('acknowledged');
+        expect(receiveSeekEcho(id)).toMatchObject({ outcome: 'acknowledged' });
         expect(shouldSuppressPlaybackBroadcast()).toBe(false);
     });
 });
@@ -162,10 +182,10 @@ describe('receivePlaybackCommand', () => {
         markPlaybackCommandSent(first);
         const last = markLocalPlaybackCommand('seek', 0, true);
         markPlaybackCommandSent(last);
-        expect(receivePlaybackCommand(first)).toBe('superseded');
-        expect(receivePlaybackCommand('remote')).toBe('apply');
+        expect(receiveSeekEcho(first)).toMatchObject({ outcome: 'superseded' });
+        expect(receiveSeekEcho('remote')).toMatchObject({ outcome: 'apply' });
         expect(shouldSuppressPlaybackBroadcast()).toBe(true);
-        expect(receivePlaybackCommand(last)).toBe('apply');
+        expect(receiveSeekEcho(last)).toMatchObject({ outcome: 'apply' });
         expect(shouldSuppressPlaybackBroadcast()).toBe(false);
     });
 });

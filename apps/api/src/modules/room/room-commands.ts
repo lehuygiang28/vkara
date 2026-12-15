@@ -217,6 +217,8 @@ export async function nextVideoInRoom(
 
         const snapshotQueue = snapshot.videoQueue;
         const snapshotIds = new Set(snapshotQueue.map((item) => item.id));
+        const instanceId = snapshot.guestSession?.instanceId;
+        const playbackEpoch = snapshot.playbackEpoch ?? 0;
         const finishedVideoId = snapshot.playingNow?.id ?? null;
         let { video: nextPlayable, remainingQueue } = await resolveNextEmbeddableFromQueue(
             redis,
@@ -234,11 +236,12 @@ export async function nextVideoInRoom(
             snapshotCandidate !== null &&
             (await checkEmbeddable(redis, snapshotCandidate.id).catch(() => false));
 
+        let advanced = false;
         const room = await mutateRoom(roomId, (room) => {
-            if (finishedVideoId && room.playingNow && room.playingNow.id !== finishedVideoId) {
-                reconcileAutoPlay(room);
-                return;
-            }
+            advanced =
+                room.guestSession?.instanceId === instanceId &&
+                (room.playbackEpoch ?? 0) === playbackEpoch;
+            if (!advanced) return false;
 
             if (archiveCurrent && room.playingNow?.id) {
                 room.historyQueue = [
@@ -282,10 +285,11 @@ export async function nextVideoInRoom(
                 markCaptionTracksPending(room, null);
             }
 
-            lastPlaybackBroadcastByRoom.delete(roomId);
             reconcileAutoPlay(room);
         });
 
+        if (!advanced) return;
+        lastPlaybackBroadcastByRoom.delete(roomId);
         broadcastRoomState(roomId, room);
     })();
 

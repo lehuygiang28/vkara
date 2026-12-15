@@ -18,7 +18,6 @@ describe('ESLint config contracts', () => {
         ['apps/api/src/contract.ts', '@vkara/shared-infra', 'Use @vkara/redis'],
         ['packages/room/src/contract.ts', '@vkara/shared-other', 'packages were removed'],
         ['apps/web/src/contract.tsx', '@vkara/shared-utils', 'Use @vkara/youtube'],
-        ['apps/web/src/contract.tsx', '../../api/src/room', 'Do not import from apps/api'],
         [
             'packages/room/src/contract.ts',
             '../../../apps/api/src/room',
@@ -36,11 +35,47 @@ describe('ESLint config contracts', () => {
     });
 
     it.each([
+        "import '@vkara/youtube';",
+        "import '@vkara/youtube/types';",
+        "import '../../youtube/src/index';",
+        "export const youtube = import('@vkara/youtube');",
+    ])('blocks env-to-YouTube dependency in %s', async (source) => {
+        expect(await diagnostics(repoLint, 'packages/env/src/contract.ts', source)).toEqual([
+            expect.objectContaining({
+                ruleId: 'env-boundary/no-youtube-imports',
+                severity: 2,
+                message: expect.stringContaining('must not import @vkara/youtube'),
+            }),
+        ]);
+    });
+
+    it.each([
+        "export const schema = import('zod');",
+        "import '../../youtube-extra/src/index';",
+    ])('allows unrelated env dependencies in %s', async (source) => {
+        expect(await diagnostics(repoLint, 'packages/env/src/contract.ts', source)).toEqual([]);
+    });
+
+    it('allows other packages to load YouTube', async () => {
+        expect(
+            await diagnostics(repoLint, 'packages/room/src/contract.ts', "import '@vkara/youtube';"),
+        ).toEqual([]);
+    });
+
+    it.each([
         'apps/api/src/contract.ts',
         'packages/room/src/contract.ts',
         'apps/web/src/contract.tsx',
     ])('allows supported workspace imports in %s', async (filePath) => {
         expect(await diagnostics(repoLint, filePath, "import '@vkara/redis';")).toEqual([]);
+    });
+
+    it.each([
+        ['packages/env/src/contract.ts', 'zod'],
+        ['packages/env/src/contract.ts', './base'],
+        ['apps/web/src/contract.tsx', '@vkara/youtube'],
+    ])('allows %s importing %s', async (filePath, specifier) => {
+        expect(await diagnostics(repoLint, filePath, `import '${specifier}';`)).toEqual([]);
     });
 
     it.each([
@@ -88,5 +123,41 @@ describe('ESLint config contracts', () => {
         ).toEqual([expect.objectContaining({ ruleId: '@next/next/no-img-element', severity: 1 })]);
         expect(await eslint.isPathIgnored(`${prefix}next-env.d.ts`)).toBe(true);
         expect(await eslint.isPathIgnored(`${prefix}.next/contract.ts`)).toBe(true);
+    });
+
+    describe.each([
+        { label: 'repository root', eslint: repoLint, prefix: 'apps/web/' },
+        { label: 'web workspace', eslint: webLint, prefix: '' },
+    ])('web import boundary from the $label', ({ eslint, prefix }) => {
+        it.each([
+            ['src/contract.tsx', "import '../../api/src/room';"],
+            ['src/app/api/speech/contract.tsx', "import '../../../../../api/src/room';"],
+            ['src/app/api/speech/contract.tsx', "import '../../../../../web/../api/src/room';"],
+            ['src/contract.tsx', "import '@/../../api/src/room';"],
+            ['src/contract.ts', "export type ApiEnv = typeof import('../../api/src/env');"],
+            ['next.config.ts', "export const config = require('../api/src/env');"],
+        ])('blocks %s with %s', async (filePath, source) => {
+            expect(await diagnostics(eslint, `${prefix}${filePath}`, source)).toEqual([
+                expect.objectContaining({
+                    ruleId: 'web-boundary/no-api-imports',
+                    severity: 2,
+                    message: expect.stringContaining('Do not import from apps/api'),
+                }),
+            ]);
+        });
+
+        it.each([
+            ['src/app/api/speech/contract.tsx', "import '../../api/speech/status/route';"],
+            ['src/app/api/speech/contract.tsx', "import '../../../../../api-client/src/room';"],
+            ['src/contract.tsx', "import '@/app/api/speech/status/route';"],
+            ['src/contract.ts', "export type Route = typeof import('./app/api/speech/status/route');"],
+            ['next.config.ts', "export const config = require('../api-client/src/env');"],
+            [
+                'next.config.ts',
+                "export const call = (require: (value: string) => string) => require('../api/src/env');",
+            ],
+        ])('allows %s with %s', async (filePath, source) => {
+            expect(await diagnostics(eslint, `${prefix}${filePath}`, source)).toEqual([]);
+        });
     });
 });

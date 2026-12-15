@@ -42,10 +42,8 @@ describe('error boundary recovery planner', () => {
 
     afterEach(() => {
         clearErrorRecoveryState();
-        // @ts-expect-error test cleanup
-        delete globalThis.window;
-        // @ts-expect-error test cleanup
-        delete globalThis.sessionStorage;
+        Reflect.deleteProperty(globalThis, 'window');
+        Reflect.deleteProperty(globalThis, 'sessionStorage');
     });
 
     it('fingerprints by digest when present', () => {

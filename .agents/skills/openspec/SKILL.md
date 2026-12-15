@@ -1,7 +1,7 @@
 ---
 name: openspec
 description: The starting point for anything OpenSpec. Use when the user asks for OpenSpec work without naming a skill, is unsure how to do something in OpenSpec, asks where a change stands or what to do next, or asks for several OpenSpec steps at once. Also use when the user says "openspec" and no more specific OpenSpec skill fits.
-allowed-tools: Bash(openspec:*)
+allowed-tools: Bash(openspec:*) Bash(bun run --bun openspec:*)
 license: MIT
 compatibility: Requires openspec CLI.
 metadata:
@@ -20,7 +20,7 @@ You are the starting point for anything OpenSpec in this project. Work out what 
 - `openspec/changes/<name>/` holds one planned change: its proposal, spec updates, design and tasks.
 - A change usually goes: explore (optional), propose, apply, verify (optional), archive. Archiving updates the specs and moves the change to `openspec/changes/archive/`.
 
-**Project check:** General help, setup, and troubleshooting (`references/answers.md`) do not require a project root. For project-specific requests, check the root before answering, deciding whether OpenSpec applies, or choosing a workflow: run `openspec list --json` (with `--store <id>` when a store is selected). Read the JSON even if the command exits non-zero.
+**Project check:** [General help, setup, and troubleshooting](references/answers.md) do not require a project root. For project-specific requests, run `bun run --bun openspec list --json` from the repo. Read the JSON even if the command exits non-zero. For a selected store, append `--store <id>` to root-aware commands. Keep the same store through the workflow.
 
 If an OpenSpec JSON error has `recovery: agent`, follow its `fix`, tell the user what you did, and retry the failed command. If recovery fails or requires permissions you don't have, stop and report the error. If `recovery: user`, stop and show the user the error and its fix.
 
@@ -37,32 +37,40 @@ In both branches, never create the root as a side effect: do not run `openspec i
 
 **When the user is unsure**
 
-If they ask where things stand or what to do next, read `references/where-things-stand.md` and follow it.
+If they ask where things stand or what to do next, read [how to check change status](references/where-things-stand.md).
 
-If they ask how OpenSpec works or how to set something up, read `references/answers.md` and answer from it.
+If they ask how OpenSpec works or how to set something up, read the [OpenSpec reference](references/answers.md).
 
-**Pick the skill**
+**Pick a route**
 
-When the user asks for work, find the row that matches, then use that skill and follow its steps.
+Use the CLI pinned in `package.json`. Run `openspec` examples in this router, its references, and linked skills as `bun run --bun openspec` from the repo. These routes do not require a different profile.
+
+Treat requests for `openspec-new-change`, `openspec-continue-change`, `openspec-ff-change`, `openspec-verify-change`, `openspec-bulk-archive-change`, and `openspec-onboard` as requests for the corresponding `opsx` route below. Those names are not installed skills in vkara.
 
 | The user wants to | Use |
 |---|---|
-| think an idea or problem through before deciding what to build | `openspec-explore` |
-| describe what to build and get the whole plan: proposal, specs, design, tasks | `openspec-propose` |
-| start a change and write its plan one artifact at a time | `openspec-new-change` |
-| write the next artifact of a change | `openspec-continue-change` |
-| write every remaining artifact of a change at once | `openspec-ff-change` |
-| revise the plan of an existing change | `openspec-update-change` |
-| implement the tasks of a change | `openspec-apply-change` |
-| check the code against a change before archiving it | `openspec-verify-change` |
-| update the main specs from a change and keep the change open | `openspec-sync-specs` |
-| finish a change and archive it | `openspec-archive-change` |
-| archive several finished changes at once | `openspec-bulk-archive-change` |
-| take a guided first run through OpenSpec | `openspec-onboard` |
+| Think through an idea before deciding what to build | [Explore](../openspec-explore/SKILL.md). |
+| Propose a new change with all required artifacts (`opsx propose`, `opsx ff` for a new change) | [Propose](../openspec-propose/SKILL.md). Stop before implementation. |
+| Start a change one artifact at a time (`opsx new`) | Follow [Propose](../openspec-propose/SKILL.md) through context, lifecycle, and `openspec new change "<name>"`. Write only the first ready artifact using the [artifact steps](#write-missing-artifacts). |
+| Write the next artifact (`opsx continue`) or all remaining artifacts (`opsx ff` for an existing change) | Follow the [artifact steps](#write-missing-artifacts). Stop after one artifact for continue. |
+| Revise the plan of an existing change | [Update change](../openspec-update-change/SKILL.md). `openspec update` refreshes generated files instead. |
+| Implement the tasks of a change | [Apply](../openspec-apply-change/SKILL.md). |
+| Check the code against a change before archiving (`opsx verify`) | Follow the [verification steps](#verify-before-archiving). |
+| Update the main specs and keep the change open | [Sync specs](../openspec-sync-specs/SKILL.md). |
+| Finish a change and archive it | [Archive](../openspec-archive-change/SKILL.md). |
+| Archive several finished changes (`opsx bulk-archive`) | No bulk workflow ships here. For changes the user explicitly selected and ordered, follow the Archive skill one at a time and stop on a blocker. Do not infer an order for overlapping spec updates. |
+| Take a guided first run (`opsx onboard`) | No guided onboarding workflow ships here. Offer the [OpenSpec reference](references/answers.md) and a read-only walkthrough using `openspec list --json` and `openspec status --all --json`. |
 
-- If the request could mean more than one row, ask which, naming the choices.
-- If the required skill is unavailable, stop at that step and tell the user which skill to add using `openspec config profile`, then `openspec update`. Do not substitute another workflow unless the user explicitly requests an alternative.
+Ask which route to take only when different interpretations would change what you write or how far you proceed. If a linked skill is missing, report the missing file. Do not regenerate skills to fix routing.
+
+### Write missing artifacts
+
+Use the artifact rules in [Propose](../openspec-propose/SKILL.md). Run `openspec status --change "<name>" --json`. Follow the dependencies of `applyRequires` to find the required artifacts, including missing dependencies of artifacts marked `done`. Write the named artifact if it is missing and ready. If the user did not name one, pick the next missing required artifact whose dependencies are satisfied. Run `openspec instructions "<artifact-id>" --change "<name>" --json` and read the dependency files. Use the reported output path and the Propose skill's path checks before writing. Respect skipped and conditional artifacts. Refresh status after each artifact. Report unresolved dependencies rather than editing existing artifacts or implementing tasks.
+
+### Verify before archiving
+
+Run `openspec status --change "<name>" --json` and `openspec validate "<name>" --type change --strict --json`. These check artifact state and spec structure, not the implementation. Read the requirements, scenarios, and task list. Match each behavior to code and a test or a reproducible check, then run the relevant checks. Report gaps, failures, and untested scenarios with their evidence. Do not modify files, mark tasks done, or archive as part of verification.
 
 **Several steps at once**
 
-For requests with several steps, such as "implement this change, then archive it", run them in order, one skill at a time. Follow each skill's instructions and finish it before starting the next. Stop if a skill needs user input or is unavailable, and explain what remains. If you know a later skill is unavailable, mention it before starting.
+For requests with several steps, such as "implement this change, then archive it", run the requested routes in order. Finish each route before starting the next. Respect each route's authorization and stop conditions. Report a known blocker before starting the sequence.
