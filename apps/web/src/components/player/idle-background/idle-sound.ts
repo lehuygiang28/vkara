@@ -1,22 +1,29 @@
-import { useSyncExternalStore } from 'react';
+import { useCallback, useSyncExternalStore } from 'react';
 
 export const IDLE_SOUND_STORAGE_KEY = 'vkara:idleBgMuted';
 
-let muted: boolean | undefined;
+type IdleSoundChoice = 'muted' | 'unmuted' | null;
+
+let choice: IdleSoundChoice | undefined;
 let listening = false;
 const subscribers = new Set<() => void>();
 
-export function readIdleSoundMuted(): boolean {
-    if (typeof window === 'undefined') return true;
+function parseChoice(value: string | null): IdleSoundChoice {
+    return value === '1' ? 'muted' : value === '0' ? 'unmuted' : null;
+}
+
+export function readIdleSoundChoice(): IdleSoundChoice {
+    if (typeof window === 'undefined') return null;
     try {
-        return localStorage.getItem(IDLE_SOUND_STORAGE_KEY) !== '0';
+        return parseChoice(localStorage.getItem(IDLE_SOUND_STORAGE_KEY));
     } catch {
-        return true;
+        return null;
     }
 }
 
-function getSnapshot(): boolean {
-    return (muted ??= readIdleSoundMuted());
+function getSnapshot(): IdleSoundChoice {
+    if (choice === undefined) choice = readIdleSoundChoice();
+    return choice;
 }
 
 function notify() {
@@ -25,7 +32,7 @@ function notify() {
 
 function onStorage(event: StorageEvent) {
     if (event.key !== IDLE_SOUND_STORAGE_KEY) return;
-    muted = event.newValue !== '0';
+    choice = parseChoice(event.newValue);
     notify();
 }
 
@@ -38,23 +45,27 @@ function subscribe(subscriber: () => void) {
     return () => { subscribers.delete(subscriber); };
 }
 
-function toggle() {
-    if (typeof window === 'undefined') return;
-    muted = !getSnapshot();
-    try {
-        localStorage.setItem(IDLE_SOUND_STORAGE_KEY, muted ? '1' : '0');
-    } catch {
-        // The session preference still applies when storage is unavailable.
-    }
-    notify();
+function resolveMuted(saved: IdleSoundChoice, roomDefaultMuted: boolean): boolean {
+    return saved === null ? roomDefaultMuted : saved === 'muted';
 }
 
-export function useIdleSound(): { muted: boolean; toggle: () => void } {
-    return { muted: useSyncExternalStore(subscribe, getSnapshot, () => true), toggle };
+export function useIdleSound(roomDefaultMuted = true): { muted: boolean; toggle: () => void } {
+    const saved = useSyncExternalStore<IdleSoundChoice>(subscribe, getSnapshot, () => 'muted');
+    const toggle = useCallback(() => {
+        if (typeof window === 'undefined') return;
+        choice = resolveMuted(getSnapshot(), roomDefaultMuted) ? 'unmuted' : 'muted';
+        try {
+            localStorage.setItem(IDLE_SOUND_STORAGE_KEY, choice === 'muted' ? '1' : '0');
+        } catch {
+            // Keep the new choice for this session when storage is unavailable.
+        }
+        notify();
+    }, [roomDefaultMuted]);
+    return { muted: resolveMuted(saved, roomDefaultMuted), toggle };
 }
 
 export function resetIdleSoundForTests(): void {
     if (listening && typeof window !== 'undefined') window.removeEventListener('storage', onStorage);
     listening = false;
-    muted = undefined;
+    choice = undefined;
 }

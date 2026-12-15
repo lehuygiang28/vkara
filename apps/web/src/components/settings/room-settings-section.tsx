@@ -12,6 +12,7 @@ import {
     SettingsSubheader,
 } from '@/components/settings/settings-section';
 import { SettingsRow } from '@/components/settings/settings-row';
+import { IdleBackgroundSettings } from '@/components/settings/idle-background-settings';
 import { QRScanner } from '@/components/qr-scanner';
 import { TooltipButton } from '@/components/tooltip-button';
 import { Button } from '@/components/ui/button';
@@ -401,6 +402,9 @@ export function RoomSettingsSection({ isRemoteLayout }: RoomSettingsSectionProps
                                 </Select>
                             }
                         />
+                        {isHost ? (
+                            <IdleBackgroundSettings key={room.id} settings={room.idleBackground} />
+                        ) : null}
                     </SettingsGroup>
 
                     <SettingsActions>

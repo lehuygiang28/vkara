@@ -5,11 +5,14 @@ import { fileURLToPath, URL as NodeURL } from 'node:url';
 import { act, createElement as h, Fragment } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { useShallow } from 'zustand/react/shallow';
 
-import { IdleBackgroundPlayer, type IdleSource } from '@/components/player/idle-background';
+import { IdleBackgroundPlayer, useIdleBackground, type IdleSource } from '@/components/player/idle-background';
 import { YT_STATE, type IdlePlayerLike } from '@/components/player/idle-background/idle-playlist-controller';
-import { IDLE_SOUND_STORAGE_KEY, resetIdleSoundForTests, useIdleSound } from '@/components/player/idle-background/idle-sound';
+import { IDLE_SOUND_STORAGE_KEY, resetIdleSoundForTests } from '@/components/player/idle-background/idle-sound';
+import { selectIdleBackgroundSettings } from '@/components/player/idle-background/use-idle-background';
 import { useYouTubeStore } from '@/store/youtubeStore';
+import { createTestPersistedRoom } from '../../../../../../packages/room/tests/fixtures/room';
 
 type YouTubeProps = {
     opts?: unknown;
@@ -20,6 +23,10 @@ type YouTubeProps = {
 };
 
 const youtube = vi.hoisted((): { props?: YouTubeProps } => ({}));
+
+vi.mock('@/components/player/idle-background/idle-source-client', () => ({
+    loadIdleSource: async () => playlist,
+}));
 
 vi.mock('react-youtube', () => ({
     default: (props: YouTubeProps) => {
@@ -35,6 +42,16 @@ const secondId = 'abc_DEF-123';
 const thirdId = '123456789ab';
 const localInput = ['keydown', 'pointerdown', 'pointermove', 'touchstart', 'wheel'];
 
+function IdleScreen() {
+    const settings = useYouTubeStore(useShallow(selectIdleBackgroundSettings));
+    const background = useIdleBackground(true, settings);
+    if (!background.active) return null;
+    return h(Fragment, null,
+        h('button', { onClick: background.toggleMuted }),
+        h(IdleBackgroundPlayer, { source: background.source, muted: background.muted }),
+    );
+}
+
 let container: HTMLDivElement;
 let root: Root | undefined;
 
@@ -49,7 +66,9 @@ beforeEach(() => {
 afterEach(() => {
     unmount();
     container.remove();
+    useYouTubeStore.setState({ room: null });
     window.localStorage.removeItem(IDLE_SOUND_STORAGE_KEY);
+    resetIdleSoundForTests();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
 });
@@ -310,40 +329,80 @@ describe('IdleBackgroundPlayer', () => {
         expect(onPlaying).toHaveBeenCalledOnce();
     });
 
-    it('keeps an idle toggle and an idle player room default isolated from song settings', () => {
+    it('starts muted and retries blocked unmute when a room default grants idle sound', async () => {
+        useYouTubeStore.setState({ room: createTestPersistedRoom({ idleBackground: { defaultMuted: false } }) });
+        await act(async () => root?.render(h(IdleScreen)));
+        expect(youtube.props?.opts).toHaveProperty('playerVars.mute', 1);
+        const player = makePlayer();
+        player.isMuted.mockReturnValue(true);
+        ready(player);
+        expect(player.mute).toHaveBeenCalledBefore(player.unMute);
+        expect(player.unMute).toHaveBeenCalledOnce();
+        player.isMuted.mockReturnValue(false);
+        expect(dispatchInput('pointerdown').defaultPrevented).toBe(false);
+        expect(player.unMute).toHaveBeenCalledTimes(2);
+        expect(window.localStorage.getItem(IDLE_SOUND_STORAGE_KEY)).toBeNull();
+    });
+
+    it('remounts the player on a new room source and unmounts the player and toggle when disabled', async () => {
+        await act(async () => root?.render(h(IdleScreen)));
+        const original = container.querySelector('[data-fake-youtube]');
+        expect(original).not.toBeNull();
+        const player = ready();
+        const override = { playlist: { type: 'videos', videoIds: [firstId] } } satisfies NonNullable<ReturnType<typeof createTestPersistedRoom>['idleBackground']>;
+        const room = createTestPersistedRoom({ idleBackground: override });
+        act(() => useYouTubeStore.setState({ room }));
+        expect(original?.isConnected).toBe(false);
+        expect(youtube.props?.videoId).toBe(firstId);
+        expect(player.stopVideo).toHaveBeenCalledOnce();
+
+        act(() => useYouTubeStore.setState({ room: { ...room, idleBackground: { ...override, enabled: false } } }));
+        expect(container.querySelector('[data-fake-youtube]')).toBeNull();
+        expect(container.querySelector('button')).toBeNull();
+        await act(async () => useYouTubeStore.setState({ room }));
+        expect(container.querySelector('[data-fake-youtube]')).not.toBeNull();
+        expect(container.querySelector('button')).not.toBeNull();
+    });
+
+    it('keeps room idle updates and the device toggle isolated from song settings', async () => {
         const songStorageKey = 'youtube-storage';
         const storage = window.localStorage;
         const originalSongSettings = useYouTubeStore.getState();
         const originalSongStorage = storage.getItem(songStorageKey);
         const setItem = vi.fn((key: string, value: string) => storage.setItem(key, value));
-
-        function IdleScreen({ defaultMuted }: { defaultMuted?: boolean }) {
-            const { muted, toggle } = useIdleSound();
-            return h(Fragment, null,
-                h('button', { onClick: toggle }),
-                h(IdleBackgroundPlayer, { source: playlist, muted: defaultMuted ?? muted }),
-            );
-        }
+        // The existing store regenerates the cold snapshot's lastActivity on each room update.
+        vi.spyOn(Date, 'now').mockReturnValue(Date.now());
 
         try {
             originalSongSettings.setVolume(37);
+            const room = createTestPersistedRoom({ idleBackground: { defaultMuted: false } });
+            useYouTubeStore.setState({ room, currentTab: 'search' });
             const songSettings = useYouTubeStore.getState();
             const songStorage = storage.getItem(songStorageKey);
             expect(songStorage).not.toBeNull();
             vi.stubGlobal('localStorage', { getItem: storage.getItem.bind(storage), setItem });
 
-            act(() => root?.render(h(IdleScreen, { defaultMuted: false })));
+            await act(async () => root?.render(h(IdleScreen)));
             const player = ready();
             expect(player.unMute).toHaveBeenCalledOnce();
             expect(setItem).not.toHaveBeenCalled();
             expect(useYouTubeStore.getState()).toBe(songSettings);
             expect(storage.getItem(songStorageKey)).toBe(songStorage);
 
-            act(() => root?.render(h(IdleScreen)));
+            const updatedRoom = { ...room, idleBackground: { defaultMuted: true, autoHideMinutes: 2 } };
+            act(() => {
+                useYouTubeStore.setState({ room: updatedRoom });
+                // Exclude the store's synchronous persistence of the incoming room update.
+                setItem.mockClear();
+            });
+            expect(useYouTubeStore.getState()).toEqual({ ...songSettings, room: updatedRoom });
+            expect(storage.getItem(songStorageKey)).toBe(songStorage);
+            expect(player.mute).toHaveBeenCalledTimes(2);
+            expect(setItem).not.toHaveBeenCalled();
             act(() => container.querySelector('button')?.click());
             expect(player.unMute).toHaveBeenCalledTimes(2);
             expect(setItem).toHaveBeenCalledExactlyOnceWith(IDLE_SOUND_STORAGE_KEY, '0');
-            expect(useYouTubeStore.getState()).toBe(songSettings);
+            expect(useYouTubeStore.getState()).toEqual({ ...songSettings, room: updatedRoom });
             expect(useYouTubeStore.getState().volume).toBe(37);
             expect(storage.getItem(songStorageKey)).toBe(songStorage);
         } finally {

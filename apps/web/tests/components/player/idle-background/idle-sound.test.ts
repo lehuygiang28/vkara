@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
     IDLE_SOUND_STORAGE_KEY,
-    readIdleSoundMuted,
+    readIdleSoundChoice,
     resetIdleSoundForTests,
     useIdleSound,
 } from '@/components/player/idle-background/idle-sound';
@@ -18,14 +18,14 @@ let stored: Map<string, string>;
 const getItem = vi.fn((name: string) => stored.get(name) ?? null);
 const setItem = vi.fn((name: string, value: string) => { stored.set(name, value); });
 
-function Toggle() {
-    const { muted, toggle } = useIdleSound();
+function Toggle({ roomDefaultMuted }: { roomDefaultMuted?: boolean }) {
+    const { muted, toggle } = useIdleSound(roomDefaultMuted);
     return h('button', { 'aria-pressed': muted, onClick: toggle });
 }
 
-function render(count = 1) {
+function render(count = 1, roomDefaultMuted?: boolean) {
     root ??= createRoot(container);
-    act(() => root?.render(Array.from({ length: count }, (_, index) => h(Toggle, { key: index }))));
+    act(() => root?.render(Array.from({ length: count }, (_, index) => h(Toggle, { key: index, roomDefaultMuted }))));
 }
 
 function unmount() {
@@ -62,10 +62,35 @@ afterEach(() => {
 describe('idle sound preference', () => {
     it('defaults to muted on a first visit', () => {
         expect(IDLE_SOUND_STORAGE_KEY).toBe(key);
-        expect(readIdleSoundMuted()).toBe(true);
+        expect(readIdleSoundChoice()).toBeNull();
         render();
         expect(mutedStates()).toEqual(['true']);
         expect(setItem).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        ['0', true, 'false'],
+        ['1', false, 'true'],
+    ] as const)('prefers device choice %s to room default %s', (value, roomDefault, effectiveMuted) => {
+        stored.set(key, value);
+        render(1, roomDefault);
+        expect(mutedStates()).toEqual([effectiveMuted]);
+    });
+
+    it('follows live room defaults until a toggle saves the opposite of the effective state', () => {
+        render(1, false);
+        expect(mutedStates()).toEqual(['false']);
+        render(1, true);
+        expect(mutedStates()).toEqual(['true']);
+        render(1, false);
+        expect(mutedStates()).toEqual(['false']);
+        expect(setItem).not.toHaveBeenCalled();
+
+        toggle();
+        expect(setItem).toHaveBeenCalledExactlyOnceWith(key, '1');
+        render(1, true);
+        render(1, false);
+        expect(mutedStates()).toEqual(['true']);
     });
 
     it('toggles all subscribers and persists both values across fresh mounts', () => {
@@ -107,16 +132,28 @@ describe('idle sound preference', () => {
         expect(getItem).toHaveBeenCalledExactlyOnceWith(key);
     });
 
-    it.each(['0', '1', 'garbage'])('reads persisted %s with only 0 meaning unmuted', (value) => {
+    it.each([['0', 'unmuted'], ['1', 'muted'], ['garbage', null]] as const)('reads %s as device choice %s', (value, choice) => {
         stored.set(key, value);
-        expect(readIdleSoundMuted()).toBe(value !== '0');
+        expect(readIdleSoundChoice()).toBe(choice);
         expect(getItem).toHaveBeenCalledWith(key);
+    });
+
+    it('uses the room default for a garbage device choice', () => {
+        stored.set(key, 'garbage');
+        render();
+        expect(mutedStates()).toEqual(['true']);
+        render(1, false);
+        expect(mutedStates()).toEqual(['false']);
     });
 
     it('falls back to muted when reading throws', () => {
         getItem.mockImplementationOnce(() => { throw new Error('Storage unavailable'); });
-        expect(readIdleSoundMuted()).toBe(true);
-        expect(getItem).toHaveBeenCalledExactlyOnceWith(key);
+        expect(readIdleSoundChoice()).toBeNull();
+        getItem.mockImplementationOnce(() => { throw new Error('Storage unavailable'); });
+        render();
+        expect(mutedStates()).toEqual(['true']);
+        render(1, false);
+        expect(mutedStates()).toEqual(['false']);
     });
 
     it('does not throw on a failed write and keeps the new state in memory', () => {
@@ -130,10 +167,10 @@ describe('idle sound preference', () => {
         expect(mutedStates()).toEqual(['false', 'false', 'false']);
     });
 
-    it('returns muted without accessing storage when there is no window', () => {
+    it('returns no choice without accessing storage when there is no window', () => {
         stored.set(key, '0');
         vi.stubGlobal('window', undefined);
-        expect(readIdleSoundMuted()).toBe(true);
+        expect(readIdleSoundChoice()).toBeNull();
         expect(getItem).not.toHaveBeenCalled();
     });
 

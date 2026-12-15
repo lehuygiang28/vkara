@@ -3,10 +3,14 @@ import { ok } from 'node:assert/strict';
 import { act, createElement as h } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { useShallow } from 'zustand/react/shallow';
 
-import { useIdleBackground, type IdleSource } from '@/components/player/idle-background';
+import { useIdleBackground, useIdleOverlayAutoHide, type IdleSource } from '@/components/player/idle-background';
+import { selectIdleBackgroundSettings } from '@/components/player/idle-background/use-idle-background';
 import { loadIdleSource } from '@/components/player/idle-background/idle-source-client';
 import { IDLE_SOUND_STORAGE_KEY, resetIdleSoundForTests } from '@/components/player/idle-background/idle-sound';
+import { useYouTubeStore } from '@/store/youtubeStore';
+import { createTestPersistedRoom } from '../../../../../../packages/room/tests/fixtures/room';
 
 vi.mock('@/components/player/idle-background/idle-source-client', () => ({
     loadIdleSource: vi.fn(),
@@ -17,8 +21,11 @@ const playlist = { type: 'playlist', listId: 'PLRifuE5ieefo' } satisfies IdleSou
 const videos = { type: 'videos', videoIds: ['dQw4w9WgXcQ'] } satisfies IdleSource;
 
 function Host({ idle }: { idle: boolean }) {
-    const background = useIdleBackground(idle);
-    return h('div', { 'data-playing': background.playing },
+    const settings = useYouTubeStore(useShallow(selectIdleBackgroundSettings));
+    const background = useIdleBackground(idle, settings);
+    const { hidden } = useIdleOverlayAutoHide(background.playing, background.timeoutMs);
+    renders++;
+    return h('div', { 'data-playing': background.playing, 'data-hidden': hidden },
         h('button', {
             'aria-pressed': background.active,
             value: JSON.stringify(background.source),
@@ -31,11 +38,18 @@ function Host({ idle }: { idle: boolean }) {
 
 let container: HTMLDivElement;
 let root: Root;
+let renders: number;
+const room = createTestPersistedRoom();
+
+function updateRoom(patch: Partial<typeof room>) {
+    act(() => useYouTubeStore.setState({ room: { ...room, ...patch } }));
+}
 
 beforeEach(() => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     loadSource.mockReset().mockResolvedValue(null);
     resetIdleSoundForTests();
+    renders = 0;
     container = document.createElement('div');
     document.body.append(container);
     root = createRoot(container);
@@ -46,6 +60,8 @@ afterEach(() => {
     container.remove();
     window.localStorage.removeItem(IDLE_SOUND_STORAGE_KEY);
     resetIdleSoundForTests();
+    useYouTubeStore.setState({ room: null });
+    vi.useRealTimers();
     vi.unstubAllGlobals();
 });
 
@@ -163,5 +179,60 @@ describe('useIdleBackground', () => {
         act(() => sound?.click());
         expect(sound?.getAttribute('aria-pressed')).toBe('false');
         expect(window.localStorage.getItem(IDLE_SOUND_STORAGE_KEY)).toBe('1');
+    });
+
+    it('prefers the room playlist to config and falls back when the override is removed', async () => {
+        loadSource.mockResolvedValue(playlist);
+        updateRoom({ idleBackground: { playlist: videos } });
+        const button = await render(true);
+        expect(button.value).toBe(JSON.stringify(videos));
+        expect(loadSource).not.toHaveBeenCalled();
+        await act(async () => updateRoom({}));
+        expect(button.value).toBe(JSON.stringify(playlist));
+    });
+
+    it('ignores unrelated room updates even when they contain a fresh playlist descriptor', async () => {
+        updateRoom({ idleBackground: { playlist: videos } });
+        await render(true);
+        const before = renders;
+        updateRoom({
+            currentTime: 1,
+            idleBackground: { playlist: { ...videos, videoIds: [...videos.videoIds] } },
+        });
+        expect(renders).toBe(before);
+    });
+
+    it('turns off the source and overlay timer when disabled and waits for PLAYING on re-enable', async () => {
+        vi.useFakeTimers();
+        loadSource.mockResolvedValue(playlist);
+        const button = await render(true);
+        const screen = container.firstElementChild;
+        const report = container.querySelector<HTMLButtonElement>('[data-report-playing]');
+        act(() => report?.click());
+        expect(screen?.getAttribute('data-playing')).toBe('true');
+        updateRoom({ idleBackground: { enabled: false, playlist: videos } });
+        expect(button.value).toBe('null');
+        expect(button.getAttribute('aria-pressed')).toBe('false');
+        act(() => vi.advanceTimersByTime(5 * 60_000));
+        expect(screen?.getAttribute('data-hidden')).toBe('false');
+        updateRoom({ idleBackground: { enabled: true, playlist: videos } });
+        expect(button.getAttribute('aria-pressed')).toBe('true');
+        expect(button.value).toBe(JSON.stringify(videos));
+        expect(screen?.getAttribute('data-playing')).toBe('false');
+    });
+
+    it('restarts a playing overlay timer when the room changes the timeout', async () => {
+        vi.useFakeTimers();
+        loadSource.mockResolvedValue(playlist);
+        updateRoom({ idleBackground: { autoHideMinutes: 1 } });
+        await render(true);
+        const screen = container.firstElementChild;
+        act(() => container.querySelector<HTMLButtonElement>('[data-report-playing]')?.click());
+        act(() => vi.advanceTimersByTime(59_999));
+        updateRoom({ idleBackground: { autoHideMinutes: 2 } });
+        act(() => vi.advanceTimersByTime(119_999));
+        expect(screen?.getAttribute('data-hidden')).toBe('false');
+        act(() => vi.advanceTimersByTime(1));
+        expect(screen?.getAttribute('data-hidden')).toBe('true');
     });
 });

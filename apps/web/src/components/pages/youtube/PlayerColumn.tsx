@@ -49,6 +49,7 @@ import { TvPlayerQrZone } from './TvPlayerQrZone';
 import { TvRoomLobby } from './TvRoomLobby';
 import {
     IdleBackgroundPlayer,
+    selectIdleBackgroundSettings,
     useIdleBackground,
     useIdleOverlayAutoHide,
 } from '@/components/player/idle-background';
@@ -137,8 +138,9 @@ function PlayerColumnInner({
     const showsPlayer = effectiveLayoutMode === 'player' || effectiveLayoutMode === 'both';
     const isTvPlayerIdle = Boolean(isTvViewport && showsPlayer && !playingNow);
     const isTvIdle = Boolean(isTvPlayerIdle && roomId);
-    const idleBackground = useIdleBackground(isTvIdle);
-    const { hidden } = useIdleOverlayAutoHide(idleBackground.playing);
+    const idleSettings = useYouTubeStore(useShallow(selectIdleBackgroundSettings));
+    const idleBackground = useIdleBackground(isTvIdle, idleSettings);
+    const { hidden } = useIdleOverlayAutoHide(idleBackground.playing, idleBackground.timeoutMs);
     const isBothIdleLayout = effectiveLayoutMode === 'both' && isTvIdle;
     const showPlayerSettingsButton =
         effectiveLayoutMode === 'player' && !isTvPlayerIdle && hasFinePointer;
