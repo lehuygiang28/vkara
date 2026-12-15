@@ -43,6 +43,14 @@ export type PlaybackCommand = PlaybackObservation & {
     currentTime: number;
 };
 
+export type IdleBackgroundSettings = {
+    playlistUrl?: string;
+    playlist?: { type: 'playlist'; listId: string } | { type: 'videos'; videoIds: string[] };
+    enabled?: boolean;
+    defaultMuted?: boolean;
+    autoHideMinutes?: number;
+};
+
 export interface Room {
     id: string;
     password?: string;
@@ -54,6 +62,7 @@ export interface Room {
     volume: number;
     /** Corner QR overlay on the TV player (synced across clients). */
     showQRInPlayer: boolean;
+    idleBackground?: IdleBackgroundSettings;
     /** Closed captions on the TV/laptop player (synced across clients). */
     captionsEnabled: boolean;
     /** Preferred caption track language (synced across clients). */

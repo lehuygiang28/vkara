@@ -21,6 +21,7 @@ import {
 import { isValidRoomId, ROOM_ID_LENGTH } from '@vkara/room';
 import type { ClientMessage, PlaybackObservation, TvRoomRestoreState } from '@vkara/validators/ws/client-message';
 import { applyTvRestoreToRoom } from '@/modules/room/apply-tv-restore';
+import { validateIdleBackgroundSettings } from '@/modules/room/idle-background-settings';
 import { applyClaimHost } from '@/modules/room/participant-policy';
 import {
     anyActiveRemoteHostSeat,
@@ -1107,6 +1108,23 @@ export function createRoomService({ wsConnections, sendToClient }: RoomServiceDe
         broadcastRoomState(roomId, room);
     }
 
+    async function setIdleBackgroundSettings(ws: ElysiaWS, settings: unknown): Promise<void> {
+        const roomId = await validateClientInRoom(ws);
+        const deviceId = await resolveDeviceIdForWs(ws);
+        if (!deviceId) {
+            throw new RoomError(ErrorCode.NOT_IN_ROOM);
+        }
+
+        const room = await mutateRoom(roomId, (room) => {
+            requireHost(room, deviceId, ws.id);
+            const next = validateIdleBackgroundSettings(settings, room.idleBackground);
+            if (next) room.idleBackground = next;
+            else delete room.idleBackground;
+        });
+
+        broadcastRoomState(roomId, room);
+    }
+
     async function setAutoPlayNext(ws: ElysiaWS, enabled: boolean): Promise<void> {
         const roomId = await validateClientInRoom(ws);
 
@@ -1582,6 +1600,9 @@ export function createRoomService({ wsConnections, sendToClient }: RoomServiceDe
                     throw new RoomError(ErrorCode.INVALID_MESSAGE, 'Invalid captionsEnabled value');
                 }
                 await setCaptionsEnabled(ws, message.enabled);
+                break;
+            case 'setIdleBackgroundSettings':
+                await setIdleBackgroundSettings(ws, message.settings);
                 break;
             case 'setAutoPlayNext':
                 if (typeof message.enabled !== 'boolean') {
