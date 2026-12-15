@@ -3,6 +3,8 @@ export const IDLE_SKIP_ERROR_CODES = new Set([2, 5, 100, 101, 150]);
 
 export type IdlePlayerLike = {
     mute(): void;
+    unMute(): void;
+    isMuted?(): boolean;
     stopVideo(): void;
     playVideoAt(index: number): void;
     nextVideo(): void;
@@ -11,27 +13,73 @@ export type IdlePlayerLike = {
     getIframe?(): HTMLIFrameElement | null | undefined;
 };
 
-export function createIdlePlaylistController({ onFailure }: { onFailure: () => void }) {
+export function createIdlePlaylistController({ onFailure, onPlaying }: {
+    onFailure: () => void;
+    onPlaying?: () => void;
+}) {
     let player: IdlePlayerLike | undefined;
     let consecutiveErrors = 0;
     let failed = false;
     let disposed = false;
+    let desiredMuted = true;
+    let pendingUnmute = false;
+    let hasPlayed = false;
+
+    function attemptUnmute(readyPlayer: IdlePlayerLike) {
+        try {
+            readyPlayer.unMute();
+            pendingUnmute = readyPlayer.isMuted?.() === true;
+        } catch {
+            pendingUnmute = true;
+        }
+    }
+
+    function shouldRetryOnPlaying(readyPlayer: IdlePlayerLike): boolean {
+        if (pendingUnmute) return true;
+        try {
+            return readyPlayer.isMuted?.() === true;
+        } catch {
+            return true;
+        }
+    }
 
     return {
+        setMuted(muted: boolean): void {
+            if (disposed || failed) return;
+            desiredMuted = muted;
+            if (muted) {
+                pendingUnmute = false;
+                player?.mute();
+            } else if (player) {
+                attemptUnmute(player);
+            }
+        },
+        retryUnmute(): void {
+            if (!disposed && !failed && pendingUnmute && !desiredMuted && player) attemptUnmute(player);
+        },
+        isUnmutePending(): boolean {
+            return !disposed && !failed && pendingUnmute;
+        },
         onReady(readyPlayer: IdlePlayerLike): void {
             if (disposed || failed) return;
 
             player = readyPlayer;
             player.mute();
+            if (!desiredMuted) attemptUnmute(player);
             const iframe = player.getIframe?.();
             if (iframe) iframe.tabIndex = -1;
         },
         onStateChange(state: number): void {
-            if (disposed || failed || !player) return;
+            if (disposed || failed) return;
 
             if (state === YT_STATE.PLAYING) {
                 consecutiveErrors = 0;
-            } else if (state === YT_STATE.ENDED) {
+                if (player && !hasPlayed) {
+                    hasPlayed = true;
+                    if (!desiredMuted && shouldRetryOnPlaying(player)) attemptUnmute(player);
+                }
+                onPlaying?.();
+            } else if (state === YT_STATE.ENDED && player) {
                 const length = player.getPlaylist()?.length ?? 0;
                 if (length > 0 && player.getPlaylistIndex() >= length - 1) player.playVideoAt(0);
             }

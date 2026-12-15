@@ -57,7 +57,56 @@ describe('TvPlayerQrZone idle background', () => {
         expect(wrapper.classList.contains('bg-transparent')).toBe(true);
         expect(wrapper.classList.contains('bg-background')).toBe(false);
         expect(wrapper.classList.contains('tv-idle-qr-zone--over-video')).toBe(true);
+        expect(wrapper.classList.contains('opacity-100')).toBe(false);
         expect(wrapper.querySelector(overlaySelector)).toBeNull();
         expect(wrapper.querySelector('.bg-white canvas')).not.toBeNull();
+    });
+
+    it('fades and disables the entire transparent idle wrapper, then reveals it instantly', () => {
+        const wrapper = render({ transparentBackground: true, overlayHidden: true });
+
+        expect([...wrapper.classList]).toEqual(expect.arrayContaining([
+            'opacity-0', 'transition-opacity', 'duration-700', 'pointer-events-none',
+        ]));
+        expect(wrapper.getAttribute('aria-hidden')).toBe('true');
+        expect(wrapper.hasAttribute('inert')).toBe(true);
+        expect(wrapper.querySelector('canvas')).not.toBeNull();
+
+        const visible = render({ transparentBackground: true, overlayHidden: false });
+        expect(visible.classList.contains('opacity-100')).toBe(true);
+        for (const token of ['opacity-0', 'transition-opacity', 'duration-700', 'pointer-events-none']) {
+            expect(visible.classList.contains(token)).toBe(false);
+        }
+        expect(visible.hasAttribute('aria-hidden')).toBe(false);
+        expect(visible.hasAttribute('inert')).toBe(false);
+    });
+
+    it.each([true, false])('ignores overlayHidden on the opaque screen and corner QR (idle=%s)', (isIdle) => {
+        const original = render({ isIdle, transparentBackground: !isIdle, disableLayoutMorph: true }).outerHTML;
+        const updated = render({ isIdle, transparentBackground: !isIdle, disableLayoutMorph: true, overlayHidden: true });
+        expect(updated.outerHTML).toBe(original);
+    });
+
+    it('preserves the default idle wrapper markup', () => {
+        const wrapper = render({ disableLayoutMorph: true });
+        expect(wrapper.className).toBe('absolute inset-0 z-[5] flex overflow-y-auto overscroll-y-contain px-4 py-safe-offset sm:px-8 bg-background items-start justify-center pt-4 sm:items-center sm:justify-center sm:py-8');
+        expect(wrapper.getAttributeNames()).toEqual(['class']);
+        expect(wrapper.querySelectorAll('button')).toHaveLength(1);
+    });
+
+    it('renders the labeled sound control inside the idle wrapper and delegates its click', () => {
+        const onToggle = vi.fn();
+        const soundToggle = { muted: true, onToggle };
+        const wrapper = render({ transparentBackground: true, soundToggle });
+        const button = wrapper.querySelector<HTMLButtonElement>('button[aria-label="Turn sound on"]');
+        expect(button).not.toBeNull();
+        ok(button);
+        act(() => button.click());
+        expect(onToggle).toHaveBeenCalledOnce();
+
+        const hidden = render({ transparentBackground: true, overlayHidden: true, soundToggle });
+        expect(hidden.querySelector('button[aria-label="Turn sound on"]')?.closest('[inert]')).toBe(hidden);
+        const corner = render({ isIdle: false, soundToggle });
+        expect(corner.querySelector('button[aria-label="Turn sound on"]')).toBeNull();
     });
 });

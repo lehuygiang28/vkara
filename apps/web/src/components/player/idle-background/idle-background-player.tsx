@@ -8,14 +8,19 @@ import { cn } from '@/lib/utils';
 import { createIdlePlaylistController } from './idle-playlist-controller';
 import { idleSourceKey, normalizeIdleSource, type IdleSource } from './idle-source';
 
-/** Plays a muted YouTube playlist behind the idle screen. */
+const RETRY_INPUT = ['keydown', 'pointerdown', 'pointermove', 'touchstart', 'wheel'];
+
 export function IdleBackgroundPlayer({
     source,
     onFailure,
+    onPlaying,
+    muted = true,
     className,
 }: {
     source: IdleSource | null | undefined;
     onFailure?: () => void;
+    onPlaying?: () => void;
+    muted?: boolean;
     className?: string;
 }) {
     const normalized = useMemo(() => normalizeIdleSource(source), [source]);
@@ -26,6 +31,8 @@ export function IdleBackgroundPlayer({
             key={idleSourceKey(normalized)}
             source={normalized}
             onFailure={onFailure}
+            onPlaying={onPlaying}
+            muted={muted}
             className={className}
         />
     );
@@ -34,19 +41,24 @@ export function IdleBackgroundPlayer({
 function IdlePlaylist({
     source,
     onFailure,
+    onPlaying,
+    muted,
     className,
 }: {
     source: IdleSource;
     onFailure?: () => void;
+    onPlaying?: () => void;
+    muted: boolean;
     className?: string;
 }) {
     const [failed, setFailed] = useState(false);
-    const onFailureRef = useRef(onFailure);
+    const callbacks = useRef({ onFailure, onPlaying });
     const controller = useRef<ReturnType<typeof createIdlePlaylistController> | null>(null);
+    const syncRetry = useRef<(() => void) | null>(null);
 
     useEffect(() => {
-        onFailureRef.current = onFailure;
-    }, [onFailure]);
+        callbacks.current = { onFailure, onPlaying };
+    }, [onFailure, onPlaying]);
 
     useEffect(() => {
         if (failed) return;
@@ -54,15 +66,40 @@ function IdlePlaylist({
         const activeController = createIdlePlaylistController({
             onFailure: () => {
                 setFailed(true);
-                onFailureRef.current?.();
+                callbacks.current.onFailure?.();
             },
+            onPlaying: () => callbacks.current.onPlaying?.(),
         });
         controller.current = activeController;
+
+        const options = { capture: true, passive: true };
+        let listening = false;
+        function retry() {
+            activeController.retryUnmute();
+            sync();
+        }
+        function sync() {
+            const pending = activeController.isUnmutePending();
+            if (listening === pending) return;
+            listening = pending;
+            for (const type of RETRY_INPUT) {
+                if (pending) window.addEventListener(type, retry, options);
+                else window.removeEventListener(type, retry, options);
+            }
+        }
+        syncRetry.current = sync;
         return () => {
             controller.current = null;
+            syncRetry.current = null;
             activeController.dispose();
+            sync();
         };
     }, [failed]);
+
+    useEffect(() => {
+        controller.current?.setMuted(muted);
+        syncRetry.current?.();
+    }, [failed, muted]);
 
     if (failed) return null;
 
@@ -101,9 +138,18 @@ function IdlePlaylist({
                         host: 'https://www.youtube-nocookie.com',
                         playerVars,
                     }}
-                    onReady={(event) => controller.current?.onReady(event.target)}
-                    onStateChange={(event) => controller.current?.onStateChange(event.data)}
-                    onError={(event) => controller.current?.onError(event.data)}
+                    onReady={(event) => {
+                        controller.current?.onReady(event.target);
+                        syncRetry.current?.();
+                    }}
+                    onStateChange={(event) => {
+                        controller.current?.onStateChange(event.data);
+                        syncRetry.current?.();
+                    }}
+                    onError={(event) => {
+                        controller.current?.onError(event.data);
+                        syncRetry.current?.();
+                    }}
                 />
             </div>
             <div className="absolute inset-0 bg-black/60" />

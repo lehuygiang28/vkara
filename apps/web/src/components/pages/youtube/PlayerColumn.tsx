@@ -47,7 +47,11 @@ import { TV_MIN_WIDTH_PX } from '@/lib/layout-mode';
 import { TvIdleLayoutSwitch } from './TvIdleLayoutSwitch';
 import { TvPlayerQrZone } from './TvPlayerQrZone';
 import { TvRoomLobby } from './TvRoomLobby';
-import { IdleBackgroundPlayer, useIdleBackground } from '@/components/player/idle-background';
+import {
+    IdleBackgroundPlayer,
+    useIdleBackground,
+    useIdleOverlayAutoHide,
+} from '@/components/player/idle-background';
 import { PlayerEmbedSurfaceMemo } from '@/components/player/player-embed-surface';
 
 /** Stable fallbacks — `?? []` in selectors creates new refs and loops with useShallow. */
@@ -134,6 +138,7 @@ function PlayerColumnInner({
     const isTvPlayerIdle = Boolean(isTvViewport && showsPlayer && !playingNow);
     const isTvIdle = Boolean(isTvPlayerIdle && roomId);
     const idleBackground = useIdleBackground(isTvIdle);
+    const { hidden } = useIdleOverlayAutoHide(idleBackground.playing);
     const isBothIdleLayout = effectiveLayoutMode === 'both' && isTvIdle;
     const showPlayerSettingsButton =
         effectiveLayoutMode === 'player' && !isTvPlayerIdle && hasFinePointer;
@@ -485,6 +490,8 @@ function PlayerColumnInner({
                 <IdleBackgroundPlayer
                     source={idleBackground.source}
                     onFailure={idleBackground.onFailure}
+                    onPlaying={idleBackground.onPlaying}
+                    muted={idleBackground.muted}
                 />
             ) : null}
 
@@ -516,6 +523,11 @@ function PlayerColumnInner({
                     showQR={showQRInPlayer}
                     isIdle
                     transparentBackground={idleBackground.active}
+                    overlayHidden={hidden}
+                    soundToggle={idleBackground.active ? {
+                        muted: idleBackground.muted,
+                        onToggle: idleBackground.toggleMuted,
+                    } : undefined}
                     compact={isBothIdleLayout}
                     reserveFooterSpace={showRecoveryModeBar}
                     onOpenSettingsAction={onOpenSettingsAction}
