@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { getCurrentFocusKey } from '@noriginmedia/norigin-spatial-navigation-core';
 import {
     isTvBackKey,
     isTvExitKey,
@@ -16,8 +17,14 @@ import {
 import { usePlayerAction } from '@/hooks/use-player-action';
 import { useCountdownStore } from '@/store/countdownTimersStore';
 import { useYouTubeStore } from '@/store/youtubeStore';
+import { IDLE_SOUND_FOCUS_KEY } from '@/components/player/idle-background/idle-sound-toggle';
 
 const HIDE_DELAY_MS = 5000;
+
+/** Idle QR or the idle sound toggle already has focus: let spatial nav move between them. */
+function isIdleZoneFocus(currentFocusKey: string, idleFocusKey: string): boolean {
+    return currentFocusKey === idleFocusKey || currentFocusKey === IDLE_SOUND_FOCUS_KEY;
+}
 
 type UseTvOverlayStackOptions = {
     /** Player mode: auto-hide control bar. Lobby still uses settings/back stack. */
@@ -289,7 +296,8 @@ export function useTvOverlayStack({
                     if (
                         idleFocusKeyRef.current &&
                         !settingsOpenRef.current &&
-                        isTvNavigationKey(event)
+                        isTvNavigationKey(event) &&
+                        !isIdleZoneFocus(getCurrentFocusKey(), idleFocusKeyRef.current)
                     ) {
                         seedTvFocus(idleFocusKeyRef.current);
                     }
