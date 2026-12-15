@@ -7,6 +7,8 @@ const API_PORT = process.env.VKARA_E2E_API_PORT ?? '8100';
 const PLAYLIST_ID = 'PLRifuE5ieefo';
 const ROOM_TIMEOUT = 120_000;
 const PLAYER_TIMEOUT = 30_000;
+const IDLE_TIMEOUT = 5 * 60_000;
+const IDLE_SOUND_KEY = 'vkara:idleBgMuted';
 const OVER_VIDEO = /\btv-idle-qr-zone--over-video\b/;
 const FAKE_IFRAME = 'iframe[data-e2e-fake-yt]';
 const ROUTES = ['/en', '/en/tv'] as const;
@@ -38,21 +40,42 @@ const fakeYouTubeApi = `
 
         let state = PlayerState.UNSTARTED;
         let muted = options.playerVars?.mute === 1;
+        const audioCalls = [];
+        let unmuteCalls = 0;
+        iframe.dataset.muted = String(muted);
+        iframe.dataset.initialMuted = String(muted);
+        iframe.dataset.unmuteCalls = '0';
+        function setState(next) {
+            state = next;
+            iframe.dataset.playing = String(state === PlayerState.PLAYING);
+        }
+        function recordAudioCall(call) {
+            audioCalls.push(call);
+            iframe.dataset.audioCalls = audioCalls.join(',');
+            iframe.dataset.muted = String(muted);
+        }
         const player = {
-            playVideo: () => { state = PlayerState.PLAYING; },
-            pauseVideo: () => { state = PlayerState.PAUSED; },
-            stopVideo: () => { state = PlayerState.ENDED; },
+            playVideo: () => setState(PlayerState.PLAYING),
+            pauseVideo: () => setState(PlayerState.PAUSED),
+            stopVideo: () => setState(PlayerState.ENDED),
             seekTo: noop,
             loadVideoById: (video) => {
                 videoId = typeof video === 'string' ? video : video.videoId;
-                state = PlayerState.PLAYING;
+                setState(PlayerState.PLAYING);
             },
             cueVideoById: (video) => {
                 videoId = typeof video === 'string' ? video : video.videoId;
-                state = PlayerState.CUED;
+                setState(PlayerState.CUED);
             },
-            mute: () => { muted = true; },
-            unMute: () => { muted = false; },
+            mute: () => {
+                muted = true;
+                recordAudioCall('mute');
+            },
+            unMute: () => {
+                if (!window.__E2E_YT_BLOCK_UNMUTE__) muted = false;
+                iframe.dataset.unmuteCalls = String(++unmuteCalls);
+                recordAudioCall('unMute');
+            },
             setVolume: noop,
             setPlaybackQuality: noop,
             setOption: noop,
@@ -104,7 +127,7 @@ const fakeYouTubeApi = `
                 };
                 setTimeout(() => fail(1), 50);
             } else {
-                state = PlayerState.PLAYING;
+                setState(PlayerState.PLAYING);
                 options.events.onStateChange({ target: proxy, data: state });
             }
         }, 0);
@@ -265,6 +288,25 @@ async function expectPlainIdleScreen({
     await expect(qrWrapper).not.toHaveClass(OVER_VIDEO);
 }
 
+function readSavedMutePreference(page: Page) {
+    return page.evaluate((key) => localStorage.getItem(key), IDLE_SOUND_KEY);
+}
+
+function idlePlayer(page: Page) {
+    return page.getByTestId('idle-background-player').locator(FAKE_IFRAME);
+}
+
+async function expectIdleSound(page: Page, muted: boolean) {
+    const toggle = page.getByRole('button', { name: muted ? 'Turn sound on' : 'Turn sound off' });
+    await expect(toggle).toHaveAttribute('aria-pressed', String(!muted), {
+        timeout: ROOM_TIMEOUT,
+    });
+    await expect(idlePlayer(page)).toHaveAttribute('data-muted', String(muted), {
+        timeout: PLAYER_TIMEOUT,
+    });
+    return toggle;
+}
+
 for (const path of ROUTES) {
     test.describe(path === '/en' ? '/ host' : '/tv host', () => {
         test.use({
@@ -291,6 +333,141 @@ for (const path of ROUTES) {
                 expect((await qrCanvas.boundingBox())?.width).toBeGreaterThanOrEqual(240);
             }
         });
+
+        test('hides the idle QR after five minutes and consumes the first Enter', async ({
+            page,
+        }) => {
+            await page.clock.install();
+            const { background, qrWrapper } = await openIdleRoom(page, path);
+            const player = idlePlayer(page);
+            await expect(player).toHaveAttribute('data-playing', 'true', {
+                timeout: PLAYER_TIMEOUT,
+            });
+            const qrSettings = qrWrapper.getByRole('button', { name: /opens room settings/i });
+            if (path === '/en/tv') {
+                await expect(
+                    qrWrapper.locator('[data-focused="true"]').filter({
+                        has: page.getByText(/^Room code: \d{4}$/),
+                    }),
+                ).toBeVisible();
+            } else {
+                await qrSettings.focus();
+                await expect(qrSettings).toBeFocused();
+            }
+            const url = page.url();
+            const settingsHeading = page.getByRole('heading', { name: 'Settings', exact: true });
+            const expectHidden = async () => {
+                await expect(qrWrapper).toHaveClass(/\bopacity-0\b/);
+                await expect(qrWrapper).toHaveAttribute('aria-hidden', 'true');
+                await expect(qrWrapper).toHaveAttribute('inert', '');
+                await expect(background).toBeAttached();
+                await expect(player).toHaveAttribute('data-playing', 'true');
+            };
+            const expectRevealed = async () => {
+                await expect(qrWrapper).not.toHaveClass(/\bopacity-0\b/);
+                await expect(qrWrapper).not.toHaveAttribute('aria-hidden', 'true');
+                await expect(qrWrapper).not.toHaveAttribute('inert', '');
+            };
+
+            await page.clock.fastForward(IDLE_TIMEOUT);
+            await expectHidden();
+            await page.keyboard.press('Enter');
+            await expectRevealed();
+            await expect(page.getByRole('dialog')).toHaveCount(0);
+            await expect(settingsHeading).toHaveCount(0);
+            await expect(page).toHaveURL(url);
+
+            await page.clock.fastForward(IDLE_TIMEOUT);
+            await expectHidden();
+            await page.mouse.move(50, 50);
+            await expectRevealed();
+
+            if (path === '/en') await qrSettings.focus();
+            await page.keyboard.press('Enter');
+            await expect(settingsHeading).toBeVisible({ timeout: PLAYER_TIMEOUT });
+        });
+
+        test('toggles sound from muted to unmuted and back', async ({ page }) => {
+            await openIdleRoom(page, path);
+            const soundOn = await expectIdleSound(page, true);
+            expect(await readSavedMutePreference(page)).toBeNull();
+            await soundOn.click();
+            const soundOff = await expectIdleSound(page, false);
+            await expect(idlePlayer(page)).toHaveAttribute('data-unmute-calls', /^[1-9]\d*$/);
+            expect(await readSavedMutePreference(page)).toBe('0');
+
+            if (path === '/en') {
+                await page.reload();
+                await expectIdleSound(page, false);
+                await expect(idlePlayer(page)).toHaveAttribute('data-initial-muted', 'true');
+                await expect(idlePlayer(page)).toHaveAttribute(
+                    'data-audio-calls',
+                    /^mute(?:,mute)*,unMute(?:,|$)/,
+                );
+                expect(await readSavedMutePreference(page)).toBe('0');
+            }
+
+            await soundOff.click();
+            await expectIdleSound(page, true);
+            expect(await readSavedMutePreference(page)).toBe('1');
+            if (path === '/en') {
+                await page.reload();
+                await expectIdleSound(page, true);
+                await expect(idlePlayer(page)).toHaveAttribute(
+                    'data-audio-calls',
+                    /^mute(?:,mute)*$/,
+                );
+                await expect(idlePlayer(page)).toHaveAttribute('data-unmute-calls', '0');
+                expect(await readSavedMutePreference(page)).toBe('1');
+            }
+        });
+
+        test('keeps playing and retries unmute on input when unmute is blocked', async ({
+            page,
+        }) => {
+            await page.addInitScript((key) => {
+                if (window !== window.top) return;
+                localStorage.setItem(key, '0');
+                Object.assign(window, { __E2E_YT_BLOCK_UNMUTE__: true });
+            }, IDLE_SOUND_KEY);
+            const { qrWrapper } = await openIdleRoom(page, path);
+            const player = idlePlayer(page);
+            await expect(player).toHaveAttribute('data-playing', 'true', {
+                timeout: PLAYER_TIMEOUT,
+            });
+            await expect(player).toHaveAttribute('data-unmute-calls', /^[1-9]\d*$/);
+            await expect(player).toHaveAttribute('data-muted', 'true');
+            await expect(qrWrapper).toHaveClass(OVER_VIDEO);
+            expect(await readSavedMutePreference(page)).toBe('0');
+
+            const callsBeforeInput = Number(await player.getAttribute('data-unmute-calls'));
+            await page.mouse.move(50, 50);
+            await expect(player).toHaveAttribute('data-unmute-calls', String(callsBeforeInput + 1));
+            await expect(player).toHaveAttribute('data-playing', 'true');
+            await expect(player).toHaveAttribute('data-muted', 'true');
+            await expect(qrWrapper).toHaveClass(OVER_VIDEO);
+            expect(await readSavedMutePreference(page)).toBe('0');
+        });
+
+        if (path === '/en/tv') {
+            test('plays muted and can toggle sound when storage throws', async ({ page }) => {
+                const pageErrors: Error[] = [];
+                page.on('pageerror', (error) => pageErrors.push(error));
+                await page.addInitScript(() => {
+                    const unavailable = () => {
+                        throw new DOMException('Storage is unavailable', 'SecurityError');
+                    };
+                    Storage.prototype.getItem = unavailable;
+                    Storage.prototype.setItem = unavailable;
+                });
+                await openIdleRoom(page, path);
+                const soundOn = await expectIdleSound(page, true);
+                await expect(idlePlayer(page)).toHaveAttribute('data-playing', 'true');
+                await soundOn.click();
+                await expectIdleSound(page, false);
+                expect(pageErrors).toEqual([]);
+            });
+        }
 
         test('plays the configured video IDs behind the idle QR', async ({ page }) => {
             await stubApiConfig(page, {
