@@ -1,8 +1,10 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { ServerMessage } from '@vkara/room';
 
-const PLAYLIST_ID = 'PLe2eIdleBackground01';
-const PLAYLIST_URL = `https://www.youtube.com/playlist?list=${PLAYLIST_ID}`;
+import type { IdleSource } from '@/components/player/idle-background/idle-source';
+
+const API_PORT = process.env.VKARA_E2E_API_PORT ?? '8100';
+const PLAYLIST_ID = 'PLRifuE5ieefo';
 const ROOM_TIMEOUT = 120_000;
 const PLAYER_TIMEOUT = 30_000;
 const OVER_VIDEO = /\btv-idle-qr-zone--over-video\b/;
@@ -21,15 +23,21 @@ const fakeYouTubeApi = `
             ? document.getElementById(elementOrId)
             : elementOrId;
         const list = options.playerVars?.list ?? '';
+        const playlist = options.playerVars?.playlist ?? '';
+        let videoId = options.videoId ?? '';
+        const playlistIds = list
+            ? ['idle00000001', 'idle00000002']
+            : playlist ? [videoId, ...playlist.split(',')] : null;
         const iframe = document.createElement('iframe');
         iframe.src = 'about:blank';
         iframe.setAttribute('data-e2e-fake-yt', '');
         iframe.dataset.list = list;
+        iframe.dataset.videoid = videoId;
+        iframe.dataset.playlist = playlist;
         element.replaceWith(iframe);
 
         let state = PlayerState.UNSTARTED;
         let muted = options.playerVars?.mute === 1;
-        let videoId = options.videoId ?? '';
         const player = {
             playVideo: () => { state = PlayerState.PLAYING; },
             pauseVideo: () => { state = PlayerState.PAUSED; },
@@ -68,7 +76,7 @@ const fakeYouTubeApi = `
             getVideoUrl: () => '',
             getOptions: () => [],
             getOption: () => undefined,
-            getPlaylist: () => list ? ['idle00000001', 'idle00000002'] : null,
+            getPlaylist: () => playlistIds,
             getPlaylistIndex: () => 0,
             getIframe: () => iframe,
             destroy: () => {
@@ -87,16 +95,14 @@ const fakeYouTubeApi = `
 
         setTimeout(() => {
             options.events.onReady({ target: proxy, data: null });
-            if (list && window.__E2E_YT_MODE__ === 'fail') {
+            if (playlistIds && window.__E2E_YT_MODE__ === 'fail') {
                 const fail = (count) => {
                     if (!iframe.isConnected) return;
                     options.events.onError({ target: proxy, data: 150 });
                     document.documentElement.dataset.e2eYtErrors = String(count);
+                    if (count < playlistIds.length) setTimeout(() => fail(count + 1), 50);
                 };
-                setTimeout(() => {
-                    fail(1);
-                    setTimeout(() => fail(2), 50);
-                }, 50);
+                setTimeout(() => fail(1), 50);
             } else {
                 state = PlayerState.PLAYING;
                 options.events.onStateChange({ target: proxy, data: state });
@@ -110,7 +116,33 @@ const fakeYouTubeApi = `
     window.onYouTubeIframeAPIReady?.();
 })();`;
 
-async function installFakeYouTube(page: Page, playlistUrl: string | undefined, mode: YouTubeMode) {
+function isApiConfig(url: URL) {
+    return url.port === API_PORT && url.pathname === '/config';
+}
+
+async function stubApiConfig(page: Page, idlePlaylist: IdleSource | null, status = 200) {
+    await page.route(isApiConfig, (route) => {
+        const headers = { 'access-control-allow-origin': '*' };
+        if (route.request().method() === 'OPTIONS') {
+            return route.fulfill({
+                status: 204,
+                headers: {
+                    ...headers,
+                    'access-control-allow-methods': 'GET',
+                    'access-control-allow-headers': 'Accept',
+                },
+            });
+        }
+        return route.fulfill({
+            status,
+            contentType: 'application/json',
+            headers,
+            body: JSON.stringify({ experimentsEnabled: false, idlePlaylist }),
+        });
+    });
+}
+
+async function installFakeYouTube(page: Page, mode: YouTubeMode) {
     const blockedDomain =
         /(?:^|\.)(?:youtube\.com|youtu\.be|youtube-nocookie\.com|ytimg\.com|googlevideo\.com|ggpht\.com|doubleclick\.(?:net|com))$/i;
     await page.route(
@@ -120,13 +152,7 @@ async function installFakeYouTube(page: Page, playlistUrl: string | undefined, m
     await page.route('**/*youtube.com/iframe_api*', (route) =>
         route.fulfill({ contentType: 'application/javascript', body: fakeYouTubeApi }),
     );
-    await page.addInitScript(
-        ({ playlistUrl, mode }) => {
-            Object.assign(window, { __E2E_YT_MODE__: mode });
-            if (playlistUrl !== undefined) window.__VKARA_IDLE_PLAYLIST_URL__ = playlistUrl;
-        },
-        { playlistUrl, mode },
-    );
+    await page.addInitScript((mode) => Object.assign(window, { __E2E_YT_MODE__: mode }), mode);
 }
 
 async function seedTvPlayerLayout(page: Page) {
@@ -149,13 +175,8 @@ async function seedTvPlayerLayout(page: Page) {
     });
 }
 
-async function openIdleRoom(
-    page: Page,
-    path: HostRoute,
-    playlistUrl?: string,
-    mode: YouTubeMode = 'ok',
-) {
-    await installFakeYouTube(page, playlistUrl, mode);
+async function openIdleRoom(page: Page, path: HostRoute, mode: YouTubeMode = 'ok') {
+    await installFakeYouTube(page, mode);
     if (path === '/en') await seedTvPlayerLayout(page);
     const announceSong = await routeRoomSocket(page);
     await page.goto(path, { waitUntil: 'domcontentloaded', timeout: ROOM_TIMEOUT });
@@ -186,12 +207,11 @@ async function openIdleRoom(
 }
 
 async function routeRoomSocket(page: Page) {
-    const apiPort = process.env.VKARA_E2E_API_PORT ?? '8100';
     type RoomUpdate = Extract<ServerMessage, { type: 'roomUpdate' }>;
     let announceSong: () => void = () => {
         throw new Error('Room WebSocket was not opened');
     };
-    await page.routeWebSocket(`ws://127.0.0.1:${apiPort}/ws`, (browser) => {
+    await page.routeWebSocket(`ws://127.0.0.1:${API_PORT}/ws`, (browser) => {
         const api = browser.connectToServer();
         browser.onMessage((wire) => api.send(wire));
         let latestRoom: RoomUpdate['room'] | undefined;
@@ -234,6 +254,17 @@ async function routeRoomSocket(page: Page) {
     return () => announceSong();
 }
 
+async function expectPlainIdleScreen({
+    background,
+    qrCanvas,
+    qrWrapper,
+}: Awaited<ReturnType<typeof openIdleRoom>>) {
+    await expect(background).toHaveCount(0, { timeout: PLAYER_TIMEOUT });
+    await expect(qrCanvas).toBeVisible({ timeout: PLAYER_TIMEOUT });
+    await expect(qrWrapper).toHaveClass(/\bbg-background\b/, { timeout: PLAYER_TIMEOUT });
+    await expect(qrWrapper).not.toHaveClass(OVER_VIDEO);
+}
+
 for (const path of ROUTES) {
     test.describe(path === '/en' ? '/ host' : '/tv host', () => {
         test.use({
@@ -242,14 +273,10 @@ for (const path of ROUTES) {
             serviceWorkers: 'block',
         });
 
-        test('shows the configured playlist behind the idle QR', async ({ page }) => {
-            const { background, qrCanvas, qrWrapper } = await openIdleRoom(
-                page,
-                path,
-                PLAYLIST_URL,
-            );
+        test('shows the default API playlist behind the idle QR', async ({ page }) => {
+            const { background, qrCanvas, qrWrapper } = await openIdleRoom(page, path);
 
-            await expect(background).toBeAttached();
+            await expect(background).toBeAttached({ timeout: PLAYER_TIMEOUT });
             await expect(background).toHaveAttribute('aria-hidden', 'true');
             await expect(background).toHaveAttribute('inert', '');
             await expect(
@@ -265,14 +292,24 @@ for (const path of ROUTES) {
             }
         });
 
+        test('plays the configured video IDs behind the idle QR', async ({ page }) => {
+            await stubApiConfig(page, {
+                type: 'videos',
+                videoIds: ['UEQSkaqrMZA', 'BS99Q62sByE', 'QG5hZxfLscw'],
+            });
+            const { background } = await openIdleRoom(page, path);
+
+            await expect(
+                background.locator(
+                    `${FAKE_IFRAME}[data-videoid="UEQSkaqrMZA"][data-playlist="BS99Q62sByE,QG5hZxfLscw"][data-list=""]`,
+                ),
+            ).toBeAttached({ timeout: PLAYER_TIMEOUT });
+        });
+
         test('replaces the idle background with the song player when a song is added', async ({
             page,
         }) => {
-            const { background, announceSong, qrWrapper } = await openIdleRoom(
-                page,
-                path,
-                PLAYLIST_URL,
-            );
+            const { background, announceSong, qrWrapper } = await openIdleRoom(page, path);
             await expect(
                 background.locator(`${FAKE_IFRAME}[data-list="${PLAYLIST_ID}"]`),
             ).toBeAttached({
@@ -283,36 +320,43 @@ for (const path of ROUTES) {
             announceSong();
             await expect(background).toHaveCount(0, { timeout: PLAYER_TIMEOUT });
             await expect(page.locator('.tv-idle-qr-zone--over-video')).toHaveCount(0);
-            await expect(page.locator(`${FAKE_IFRAME}[data-list=""]`)).toBeAttached({
+            await expect(
+                page.locator(
+                    `${FAKE_IFRAME}[data-list=""][data-playlist=""][data-videoid]:not([data-videoid=""])`,
+                ),
+            ).toBeAttached({
                 timeout: PLAYER_TIMEOUT,
             });
         });
 
-        test('keeps the idle QR opaque when no playlist is configured', async ({ page }) => {
-            const { background, qrCanvas, qrWrapper } = await openIdleRoom(page, path);
+        for (const [title, status, idlePlaylist] of [
+            ['no playlist is configured', 200, null],
+            ['the config request fails', 500, { type: 'playlist', listId: PLAYLIST_ID }],
+        ] as const) {
+            test(`keeps the idle QR opaque when ${title}`, async ({ page }) => {
+                await stubApiConfig(page, idlePlaylist, status);
+                const [response, room] = await Promise.all([
+                    page.waitForResponse(
+                        (response) =>
+                            isApiConfig(new URL(response.url())) &&
+                            response.request().method() === 'GET',
+                        { timeout: ROOM_TIMEOUT },
+                    ),
+                    openIdleRoom(page, path),
+                ]);
 
-            await expect(qrCanvas).toBeVisible();
-            await expect(background).toHaveCount(0);
-            await expect(page.locator(`${FAKE_IFRAME}[data-list^="PL"]`)).toHaveCount(0);
-            await expect(qrWrapper).toHaveClass(/\bbg-background\b/);
-            await expect(qrWrapper).not.toHaveClass(OVER_VIDEO);
-        });
+                expect(response.status()).toBe(status);
+                await expectPlainIdleScreen(room);
+            });
+        }
 
         test('restores the opaque idle QR after both playlist items fail', async ({ page }) => {
-            const { background, qrCanvas, qrWrapper } = await openIdleRoom(
-                page,
-                path,
-                PLAYLIST_URL,
-                'fail',
-            );
+            const room = await openIdleRoom(page, path, 'fail');
 
             await expect(page.locator('html')).toHaveAttribute('data-e2e-yt-errors', '2', {
                 timeout: PLAYER_TIMEOUT,
             });
-            await expect(background).toHaveCount(0, { timeout: PLAYER_TIMEOUT });
-            await expect(qrCanvas).toBeVisible();
-            await expect(qrWrapper).toHaveClass(/\bbg-background\b/);
-            await expect(qrWrapper).not.toHaveClass(OVER_VIDEO);
+            await expectPlainIdleScreen(room);
         });
     });
 }
