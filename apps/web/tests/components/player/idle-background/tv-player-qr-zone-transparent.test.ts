@@ -110,3 +110,47 @@ describe('TvPlayerQrZone idle background', () => {
         expect(corner.querySelector('button[aria-label="Turn sound on"]')).toBeNull();
     });
 });
+
+describe('TvPlayerQrZone idle overlay focus restore', () => {
+    const props = { transparentBackground: true };
+
+    function qrButton() {
+        const button = container.querySelector('button');
+        ok(button, 'Expected the idle QR button');
+        return button;
+    }
+
+    it('restores focus to the control that had it before the overlay went inert', () => {
+        render({ ...props, overlayHidden: false });
+        const button = qrButton();
+        button.focus();
+        expect(document.activeElement).toBe(button);
+
+        render({ ...props, overlayHidden: true });
+        // Simulate the browser blurring the focused child of an inert subtree.
+        if (document.activeElement === button) button.blur();
+
+        render({ ...props, overlayHidden: false });
+        expect(document.activeElement).toBe(qrButton());
+    });
+
+    it('does not steal focus that moved elsewhere while the overlay was hidden', () => {
+        render({ ...props, overlayHidden: false });
+        qrButton().focus();
+        render({ ...props, overlayHidden: true });
+        const other = document.createElement('button');
+        document.body.append(other);
+        other.focus();
+
+        render({ ...props, overlayHidden: false });
+        expect(document.activeElement).toBe(other);
+        other.remove();
+    });
+
+    it('does not focus anything on reveal when nothing inside the overlay was focused', () => {
+        render({ ...props, overlayHidden: false });
+        render({ ...props, overlayHidden: true });
+        render({ ...props, overlayHidden: false });
+        expect(document.activeElement).toBe(document.body);
+    });
+});

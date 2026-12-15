@@ -1,5 +1,6 @@
 'use client';
 
+import { useLayoutEffect, useRef } from 'react';
 import { QRCode } from 'react-qrcode-logo';
 import { motion, useReducedMotion } from 'framer-motion';
 
@@ -10,6 +11,40 @@ import { cn } from '@/lib/utils';
 import { TvFocusable } from '@/components/pages/tv/tv-focusable';
 import { IdleSoundToggle } from '@/components/player/idle-background/idle-sound-toggle';
 import { tvDefaultFocusLeaf } from '@/lib/tv-focus-styles';
+
+/**
+ * inert blurs whatever inside the overlay had focus. Remember it before the overlay hides
+ * and give focus back when it is revealed, so the next key activates the control again.
+ */
+function useIdleOverlayFocusRestore(hidden: boolean) {
+    const ref = useRef<HTMLDivElement>(null);
+    const saved = useRef<HTMLElement | null>(null);
+    const wasHidden = useRef(false);
+
+    // Runs during render, before React applies inert and the browser blurs the focused child.
+    if (typeof document !== 'undefined' && hidden && !wasHidden.current) {
+        const active = document.activeElement;
+        saved.current =
+            active instanceof HTMLElement && ref.current?.contains(active) ? active : null;
+    }
+
+    useLayoutEffect(() => {
+        if (hidden) {
+            const active = document.activeElement;
+            if (active instanceof HTMLElement && ref.current?.contains(active)) active.blur();
+        } else if (wasHidden.current && saved.current) {
+            const target = saved.current;
+            saved.current = null;
+            const active = document.activeElement;
+            if (target.isConnected && (active === document.body || active === null)) {
+                target.focus({ preventScroll: true });
+            }
+        }
+        wasHidden.current = hidden;
+    }, [hidden]);
+
+    return ref;
+}
 
 const IDLE_QR_SIZE = 200;
 const IDLE_QR_SIZE_LG = 240;
@@ -75,6 +110,9 @@ export function TvPlayerQrZone({
     const t = useScopedI18n('youtubePage');
     const reduceMotion = useReducedMotion();
     const staticLayout = disableLayoutMorph || reduceMotion;
+    const overlayRef = useIdleOverlayFocusRestore(
+        isIdle && transparentBackground && overlayHidden === true,
+    );
 
     const shareUrl = generateShareableUrl({
         roomId,
@@ -256,6 +294,7 @@ export function TvPlayerQrZone({
 
         return (
             <div
+                ref={overlayRef}
                 aria-hidden={hidden || undefined}
                 inert={hidden || undefined}
                 className={cn(

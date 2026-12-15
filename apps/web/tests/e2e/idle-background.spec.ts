@@ -387,7 +387,13 @@ for (const path of ROUTES) {
             await page.mouse.move(50, 50);
             await expectRevealed();
 
-            if (path === '/en') await qrSettings.focus();
+            // Hide again, reveal with Enter only, then the next Enter must activate the QR control.
+            await page.clock.fastForward(IDLE_TIMEOUT);
+            await expectHidden();
+            await page.keyboard.press('Enter');
+            await expectRevealed();
+            await expect(settingsHeading).toHaveCount(0);
+            if (path === '/en') await expect(qrSettings).toBeFocused();
             await page.keyboard.press('Enter');
             await expect(settingsHeading).toBeVisible({ timeout: PLAYER_TIMEOUT });
         });
@@ -396,7 +402,27 @@ for (const path of ROUTES) {
             await openIdleRoom(page, path);
             const soundOn = await expectIdleSound(page, true);
             expect(await readSavedMutePreference(page)).toBeNull();
-            await soundOn.click();
+            if (path === '/en/tv') {
+                // Reach the toggle with the D-pad only, then activate it with Enter.
+                const focusedToggle = page
+                    .locator('[data-focused="true"]')
+                    .filter({ has: page.getByRole('button', { name: /Turn sound/ }) });
+                for (const key of [
+                    'ArrowDown',
+                    'ArrowRight',
+                    'ArrowDown',
+                    'ArrowLeft',
+                    'ArrowUp',
+                ]) {
+                    if (await focusedToggle.count()) break;
+                    await page.keyboard.press(key);
+                    await page.waitForTimeout(150);
+                }
+                await expect(focusedToggle).toHaveCount(1);
+                await page.keyboard.press('Enter');
+            } else {
+                await soundOn.click();
+            }
             const soundOff = await expectIdleSound(page, false);
             await expect(idlePlayer(page)).toHaveAttribute('data-unmute-calls', /^[1-9]\d*$/);
             expect(await readSavedMutePreference(page)).toBe('0');
