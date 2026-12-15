@@ -193,9 +193,7 @@ describe('nextVideoInRoom', () => {
 
     it('returns null if the room disappeared before the final read', async () => {
         roomState.current = createTestRoom({ id: '4821' });
-        vi.mocked(requireRoom)
-            .mockResolvedValueOnce(roomState.current)
-            .mockRejectedValueOnce(new Error('room disappeared'));
+        vi.mocked(requireRoom).mockRejectedValueOnce(new Error('room disappeared'));
         await expect(nextVideoInRoom('4821')).resolves.toBeNull();
     });
     beforeEach(() => {
@@ -261,6 +259,7 @@ describe('nextVideoInRoom', () => {
         ['a different song in a new epoch', 'jumped'],
         ['idle in a new epoch', null],
     ])('leaves %s unchanged when an old advance finishes', async (_label, playingId) => {
+        roomState.current.guestSession = { instanceId: 'same-room', tvBootstrapAvailable: false, seats: {} };
         roomState.current.playingNow = video('now');
         roomState.current.playbackEpoch = 4;
         roomState.current.videoQueue = [video('next')];
@@ -273,15 +272,15 @@ describe('nextVideoInRoom', () => {
 
         const pendingAdvance = nextVideoInRoom('4821');
         await checkingQueue.promise;
-        roomState.current = createTestRoom({
-            id: '4821',
+        roomState.current = {
+            ...roomState.current,
             playbackEpoch: 5,
             playingNow: playingId === null ? null : video(playingId),
             isPlaying: playingId !== null,
             currentTime: playingId === null ? 0 : 17,
             videoQueue: playingId === null ? [] : [video('next')],
             historyQueue: [video('older')],
-        });
+        };
         const winningRoom = structuredClone(roomState.current);
         embeddable.resolve(true);
 

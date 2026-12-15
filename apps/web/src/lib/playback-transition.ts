@@ -44,9 +44,10 @@ function resolveEcho(
     if (pending?.id === command.commandId) {
         return { outcome: pending.appliedLocally ? 'acknowledged' : 'apply', pending: null };
     }
-    const isEarlierLocalEcho = pending?.status === 'sent' && localPrefix &&
-        pending.id.startsWith(localPrefix) && command.commandId.startsWith(localPrefix) &&
-        Number(command.commandId.slice(localPrefix.length)) < Number(pending.id.slice(localPrefix.length));
+    const suffix = localPrefix && command.commandId.startsWith(localPrefix)
+        ? command.commandId.slice(localPrefix.length) : '';
+    const isEarlierLocalEcho = pending?.status === 'sent' && localPrefix && pending.id.startsWith(localPrefix) &&
+        /^[1-9]\d*$/.test(suffix) && Number(suffix) < Number(pending.id.slice(localPrefix.length));
     if (pending?.status === 'waiting-session' || (!rejoining && isEarlierLocalEcho)) {
         return { outcome: 'superseded', pending };
     }
