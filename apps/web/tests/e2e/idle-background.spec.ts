@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Browser, type Page } from '@playwright/test';
 import type { ServerMessage } from '@vkara/room';
 
 import type { IdleSource } from '@/components/player/idle-background/idle-source';
@@ -178,14 +178,14 @@ async function installFakeYouTube(page: Page, mode: YouTubeMode) {
     await page.addInitScript((mode) => Object.assign(window, { __E2E_YT_MODE__: mode }), mode);
 }
 
-async function seedTvPlayerLayout(page: Page) {
-    await page.addInitScript(() => {
+async function seedLayout(page: Page, layoutMode: 'player' | 'remote') {
+    await page.addInitScript((layoutMode) => {
         if (window !== window.top) return;
         window.localStorage.setItem(
             'youtube-storage',
             JSON.stringify({
                 state: {
-                    layoutMode: 'player',
+                    layoutMode,
                     layoutModeSource: 'user',
                     currentTab: 'search',
                     tvSuppressAutoCreate: false,
@@ -195,20 +195,17 @@ async function seedTvPlayerLayout(page: Page) {
                 version: 2,
             }),
         );
-    });
+    }, layoutMode);
 }
 
 async function openIdleRoom(page: Page, path: HostRoute, mode: YouTubeMode = 'ok') {
     await installFakeYouTube(page, mode);
-    if (path === '/en') await seedTvPlayerLayout(page);
+    if (path === '/en') await seedLayout(page, 'player');
     const announceSong = await routeRoomSocket(page);
     await page.goto(path, { waitUntil: 'domcontentloaded', timeout: ROOM_TIMEOUT });
 
-    const roomCode = page.getByText(/^Room code: \d{4}$/);
-    const qrWrapper = page
-        .locator('div.absolute.inset-0.overscroll-y-contain')
-        .filter({ has: roomCode });
-    const roomLabel = qrWrapper.getByText(/^Room code: \d{4}$/);
+    const idle = idleScreen(page);
+    const { roomLabel } = idle;
     if (path === '/en/tv') {
         const create = page.getByText('Create new room', { exact: true });
         await expect(roomLabel.or(create).first()).toBeVisible({ timeout: ROOM_TIMEOUT });
@@ -221,8 +218,16 @@ async function openIdleRoom(page: Page, path: HostRoute, mode: YouTubeMode = 'ok
     }
     await expect(roomLabel).toBeVisible({ timeout: ROOM_TIMEOUT });
 
+    return { ...idle, announceSong };
+}
+
+function idleScreen(page: Page) {
+    const roomCode = /^Room code: \d{4}$/;
+    const qrWrapper = page
+        .locator('div.absolute.inset-0.overscroll-y-contain')
+        .filter({ has: page.getByText(roomCode) });
     return {
-        announceSong,
+        roomLabel: qrWrapper.getByText(roomCode),
         qrCanvas: qrWrapper.locator('.bg-white canvas:visible'),
         qrWrapper,
         background: page.getByTestId('idle-background-player'),
@@ -281,7 +286,7 @@ async function expectPlainIdleScreen({
     background,
     qrCanvas,
     qrWrapper,
-}: Awaited<ReturnType<typeof openIdleRoom>>) {
+}: ReturnType<typeof idleScreen>) {
     await expect(background).toHaveCount(0, { timeout: PLAYER_TIMEOUT });
     await expect(qrCanvas).toBeVisible({ timeout: PLAYER_TIMEOUT });
     await expect(qrWrapper).toHaveClass(/\bbg-background\b/, { timeout: PLAYER_TIMEOUT });
@@ -537,3 +542,202 @@ for (const path of ROUTES) {
         });
     });
 }
+
+test.describe('room idle settings', () => {
+    test.use({ viewport: { width: 1280, height: 720 }, serviceWorkers: 'block' });
+
+    const overrideId = 'PLe2eRoomOverride01';
+    const settingsHeading = 'Idle background';
+    const playlistLabel = 'YouTube playlist URL';
+
+    async function openRoomCreator(page: Page) {
+        await seedLayout(page, 'player');
+        await installFakeYouTube(page, 'ok');
+        await stubApiConfig(page, { type: 'playlist', listId: PLAYLIST_ID });
+        await page.goto('/en', { waitUntil: 'domcontentloaded' });
+        const { roomLabel, qrWrapper } = idleScreen(page);
+        await expect(roomLabel).toBeVisible({ timeout: ROOM_TIMEOUT });
+        const roomId = (await roomLabel.innerText()).slice(-4);
+        await qrWrapper.getByRole('button', { name: /opens room settings/i }).click();
+        await expect(page.getByLabel(playlistLabel)).toBeVisible({ timeout: PLAYER_TIMEOUT });
+        return roomId;
+    }
+
+    function newTvContext(browser: Browser) {
+        return browser.newContext({
+            baseURL: `http://127.0.0.1:${process.env.VKARA_E2E_WEB_PORT ?? '3100'}`,
+            viewport: { width: 1920, height: 1080 },
+            serviceWorkers: 'block',
+        });
+    }
+
+    async function joinTv(page: Page, roomId: string) {
+        await installFakeYouTube(page, 'ok');
+        await stubApiConfig(page, { type: 'playlist', listId: PLAYLIST_ID });
+        await page.goto(`/en/tv?roomId=${roomId}`, { waitUntil: 'domcontentloaded' });
+        await expect(idleScreen(page).roomLabel).toHaveText(`Room code: ${roomId}`, {
+            timeout: ROOM_TIMEOUT,
+        });
+        await expect(idlePlayer(page)).toHaveAttribute('data-list', PLAYLIST_ID, {
+            timeout: PLAYER_TIMEOUT,
+        });
+    }
+
+    async function joinRemoteAndOpenSettings(page: Page, host: Page, roomId: string) {
+        await seedLayout(page, 'remote');
+        await page.goto(new URL('/en', host.url()).href, { waitUntil: 'domcontentloaded' });
+        await page.locator('#lobby-join-room-id').fill(roomId, { timeout: ROOM_TIMEOUT });
+        await page.getByRole('button', { name: 'Join room', exact: true }).click();
+        await page
+            .getByRole('navigation', { name: 'Main navigation' })
+            .getByRole('button', { name: 'More' })
+            .click();
+        await page.getByRole('menuitem', { name: 'Settings' }).click();
+        const roomSettings = page.locator('section').filter({
+            has: page.getByRole('heading', { name: 'Room', exact: true }),
+        });
+        await expect(roomSettings.getByText(roomId, { exact: true })).toBeVisible();
+        return roomSettings;
+    }
+
+    test('applies host playlist, enabled state, and overlay timeout live on TV', async ({
+        page: host,
+        browser,
+    }) => {
+        const roomId = await openRoomCreator(host);
+        const context = await newTvContext(browser);
+        try {
+            const tv = await context.newPage();
+            await tv.clock.install();
+            await joinTv(tv, roomId);
+            const idle = idleScreen(tv);
+            const player = idlePlayer(tv);
+
+            await host
+                .getByLabel(playlistLabel)
+                .fill(`https://www.youtube.com/playlist?list=${overrideId}`);
+            await host.getByRole('button', { name: 'Save playlist URL' }).click();
+            await expect(player).toHaveAttribute('data-list', overrideId, {
+                timeout: PLAYER_TIMEOUT,
+            });
+
+            await host.getByRole('button', { name: 'Use server default' }).click();
+            await expect(player).toHaveAttribute('data-list', PLAYLIST_ID, {
+                timeout: PLAYER_TIMEOUT,
+            });
+
+            const enabled = host.getByRole('switch', {
+                name: 'Play a background when the room is idle',
+            });
+            await enabled.click();
+            await expectIdleBackgroundOff(tv);
+            await enabled.click();
+            await expect(player).toHaveAttribute('data-list', PLAYLIST_ID, {
+                timeout: PLAYER_TIMEOUT,
+            });
+            await expect(idle.qrCanvas).toBeVisible();
+
+            await tv.clock.fastForward(IDLE_TIMEOUT);
+            await expect(idle.qrWrapper).toHaveAttribute('aria-hidden', 'true');
+
+            await host
+                .getByRole('spinbutton', { name: 'Hide the idle overlay after (minutes)' })
+                .fill('1');
+            await host.getByRole('button', { name: 'Save auto-hide time' }).click();
+            // A timeout change reveals an already hidden overlay and starts the new timer.
+            await expect(idle.qrWrapper).not.toHaveAttribute('aria-hidden', 'true');
+            await tv.clock.fastForward(61_000);
+            await expect(idle.qrWrapper).toHaveAttribute('aria-hidden', 'true');
+            await expect(player).toHaveAttribute('data-playing', 'true');
+        } finally {
+            await context.close();
+        }
+    });
+
+    async function expectIdleBackgroundOff(tv: Page) {
+        await expectPlainIdleScreen(idleScreen(tv));
+        await expect(tv.getByRole('button', { name: 'Turn sound on' })).toHaveCount(0);
+    }
+
+    test('applies the room sound default unless the TV has a saved choice', async ({
+        page: host,
+        browser,
+    }) => {
+        const roomId = await openRoomCreator(host);
+        const freshContext = await newTvContext(browser);
+        try {
+            const tv = await freshContext.newPage();
+            await joinTv(tv, roomId);
+            await expectIdleSound(tv, true);
+            expect(await readSavedMutePreference(tv)).toBeNull();
+
+            const muted = host.getByRole('switch', { name: 'Mute by default' });
+            await expect(muted).toBeChecked();
+            await muted.click();
+            await expectIdleSound(tv, false);
+            await expect(idlePlayer(tv)).toHaveAttribute('data-initial-muted', 'true');
+            await expect(idlePlayer(tv)).toHaveAttribute(
+                'data-audio-calls',
+                /^mute(?:,mute)*,unMute(?:,|$)/,
+            );
+            expect(await readSavedMutePreference(tv)).toBeNull();
+
+            const savedContext = await newTvContext(browser);
+            try {
+                const savedTv = await savedContext.newPage();
+                await savedTv.addInitScript((key) => {
+                    if (window === window.top) localStorage.setItem(key, '1');
+                }, IDLE_SOUND_KEY);
+                await joinTv(savedTv, roomId);
+                await expectIdleSound(savedTv, true);
+                await expect(idlePlayer(savedTv)).toHaveAttribute(
+                    'data-audio-calls',
+                    /^mute(?:,mute)*$/,
+                );
+                await expect(idlePlayer(savedTv)).toHaveAttribute('data-unmute-calls', '0');
+                expect(await readSavedMutePreference(savedTv)).toBe('1');
+            } finally {
+                await savedContext.close();
+            }
+        } finally {
+            await freshContext.close();
+        }
+    });
+
+    test('shows idle settings to hosts but not to a room member', async ({
+        page: creator,
+        browser,
+    }) => {
+        const roomId = await openRoomCreator(creator);
+        const hostContext = await browser.newContext({ serviceWorkers: 'block' });
+        try {
+            // The first remote in a TV-created room becomes a co-host and keeps that seat active.
+            const host = await joinRemoteAndOpenSettings(
+                await hostContext.newPage(),
+                creator,
+                roomId,
+            );
+            await expect(host.getByText(settingsHeading, { exact: true })).toBeVisible();
+            await expect(host.getByRole('switch', { name: 'Lock room' })).toBeVisible();
+            await expect(host.getByLabel(playlistLabel)).toBeVisible();
+
+            const memberContext = await browser.newContext({ serviceWorkers: 'block' });
+            try {
+                const member = await joinRemoteAndOpenSettings(
+                    await memberContext.newPage(),
+                    creator,
+                    roomId,
+                );
+                await expect(member.getByRole('button', { name: 'Leave Room' })).toBeVisible();
+                await expect(member.getByRole('switch', { name: 'Lock room' })).toHaveCount(0);
+                await expect(member.getByText(settingsHeading, { exact: true })).toHaveCount(0);
+                await expect(member.getByLabel(playlistLabel)).toHaveCount(0);
+                await expect(host.getByLabel(playlistLabel)).toBeVisible();
+            } finally {
+                await memberContext.close();
+            }
+        } finally {
+            await hostContext.close();
+        }
+    });
+});
