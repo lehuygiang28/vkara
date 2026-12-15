@@ -188,6 +188,9 @@ See `apps/api/.env.example`. Required for production:
 | `PUBLIC_APP_URL`                               | Web origin for YouTube embed checks (e.g. `https://vkara.example.com`) |
 | `CORS_ORIGINS`                                 | Comma-separated browser origins for API CORS (unset = allow all)       |
 
+Leave `API_BIND_HOST` unset for the default listener. To restrict the API to loopback, set it to `127.0.0.1` or `::1`.
+Any other value, including an empty string or `0.0.0.0`, stops startup so a typo cannot expose the API on other interfaces.
+
 ### `apps/web` (standalone web)
 
 See `apps/web/.env.example`. Client vars must be set **at build time** for production images:

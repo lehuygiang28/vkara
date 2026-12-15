@@ -128,9 +128,14 @@ export function createWebEslintConfigs(fileRoot = 'apps/web') {
         },
         {
             files: [`${prefix}**/*.{ts,tsx}`],
-            plugins: { 'web-boundary': webBoundaryPlugin },
             rules: {
                 'no-restricted-imports': ['error', sharedLegacyImports],
+            },
+        },
+        {
+            files: [`${prefix}**/*.{ts,tsx,js,mjs,cjs}`],
+            plugins: { 'web-boundary': webBoundaryPlugin },
+            rules: {
                 'web-boundary/no-api-imports': 'error',
             },
         },
@@ -189,7 +194,7 @@ export default tseslint.config(
         },
     },
     {
-        files: ['packages/env/**/*.ts'],
+        files: ['packages/env/**/*.{ts,js,mjs,cjs}'],
         plugins: { 'env-boundary': envBoundaryPlugin },
         rules: {
             'env-boundary/no-youtube-imports': 'error',
