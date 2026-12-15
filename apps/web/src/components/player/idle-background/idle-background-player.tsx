@@ -6,33 +6,37 @@ import YouTube from 'react-youtube';
 import { cn } from '@/lib/utils';
 
 import { createIdlePlaylistController } from './idle-playlist-controller';
-import { resolveIdlePlaylistUrl } from './idle-playlist-source';
-import { parsePlaylistId } from './playlist-url';
+import { idleSourceKey, normalizeIdleSource, type IdleSource } from './idle-source';
 
 /** Plays a muted YouTube playlist behind the idle screen. */
 export function IdleBackgroundPlayer({
-    playlistUrl = resolveIdlePlaylistUrl(),
+    source,
     onFailure,
     className,
 }: {
-    playlistUrl?: string;
+    source: IdleSource | null | undefined;
     onFailure?: () => void;
     className?: string;
 }) {
-    const listId = useMemo(() => parsePlaylistId(playlistUrl), [playlistUrl]);
-    if (!listId) return null;
+    const normalized = useMemo(() => normalizeIdleSource(source), [source]);
+    if (!normalized) return null;
 
     return (
-        <IdlePlaylist key={listId} listId={listId} onFailure={onFailure} className={className} />
+        <IdlePlaylist
+            key={idleSourceKey(normalized)}
+            source={normalized}
+            onFailure={onFailure}
+            className={className}
+        />
     );
 }
 
 function IdlePlaylist({
-    listId,
+    source,
     onFailure,
     className,
 }: {
-    listId: string;
+    source: IdleSource;
     onFailure?: () => void;
     className?: string;
 }) {
@@ -62,9 +66,11 @@ function IdlePlaylist({
 
     if (failed) return null;
 
+    const videoProps = source.type === 'videos' ? { videoId: source.videoIds[0] } : {};
     const playerVars = {
-        listType: 'playlist',
-        list: listId,
+        ...(source.type === 'playlist'
+            ? { listType: 'playlist', list: source.listId }
+            : { playlist: source.videoIds.slice(source.videoIds.length === 1 ? 0 : 1).join(',') }),
         autoplay: 1,
         mute: 1,
         controls: 0,
@@ -87,6 +93,7 @@ function IdlePlaylist({
         >
             <div className="h-full w-full">
                 <YouTube
+                    {...videoProps}
                     className="h-full w-full [&>div]:h-full [&>div]:w-full [&_iframe]:pointer-events-none [&_iframe]:h-full [&_iframe]:w-full"
                     opts={{
                         width: '100%',

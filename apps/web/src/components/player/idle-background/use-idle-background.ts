@@ -1,18 +1,35 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 
-import { resolveIdlePlaylistUrl } from './idle-playlist-source';
-import { parsePlaylistId } from './playlist-url';
+import { idleSourceKey, type IdleSource } from './idle-source';
+import { loadIdleSource } from './idle-source-client';
 
 export function useIdleBackground(idle: boolean): {
     active: boolean;
-    playlistUrl: string;
+    source: IdleSource | null;
     onFailure: () => void;
 } {
-    const playlistUrl = resolveIdlePlaylistUrl();
-    const listId = useMemo(() => parsePlaylistId(playlistUrl), [playlistUrl]);
-    const [failedListId, setFailedListId] = useState<string | null>(null);
-    const active = idle && listId !== null && failedListId !== listId;
-    const onFailure = useCallback(() => setFailedListId(listId), [listId]);
+    const [hasBeenIdle, setHasBeenIdle] = useState(idle);
+    const [source, setSource] = useState<IdleSource | null>(null);
+    const [failedKey, setFailedKey] = useState<string | null>(null);
 
-    return { active, playlistUrl, onFailure };
+    if (idle && !hasBeenIdle) setHasBeenIdle(true);
+
+    useEffect(() => {
+        if (!hasBeenIdle) return;
+
+        let cancelled = false;
+        void loadIdleSource().then((result) => {
+            if (!cancelled) setSource(result);
+        });
+        return () => {
+            cancelled = true;
+        };
+    }, [hasBeenIdle]);
+
+    const key = source ? idleSourceKey(source) : null;
+    return {
+        active: idle && key !== null && failedKey !== key,
+        source,
+        onFailure: () => setFailedKey(key),
+    };
 }

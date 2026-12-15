@@ -135,7 +135,10 @@ export const wsServer = Sentry.withElysia(
             wsConnections: wsConnections.size,
         }),
     )
-    .get('/config', () => buildPublicConfig(env))
+    // Read process.env directly: validated env uses emptyStringAsUndefined, but empty means off.
+    .get('/config', () =>
+        buildPublicConfig(env, { idlePlaylistUrl: process.env.VKARA_IDLE_PLAYLIST_URL }),
+    )
     .get('/debug-sentry', () => {
         // Never expose the verify route in Sentry production (vkara.vercel.app / VERCEL_ENV=production).
         const sentryEnvironment = readSentryEnvironmentFromProcess();

@@ -1,3 +1,3 @@
 export { IdleBackgroundPlayer } from './idle-background-player';
-export { parsePlaylistId } from './playlist-url';
+export { normalizeIdleSource, type IdleSource } from './idle-source';
 export { useIdleBackground } from './use-idle-background';

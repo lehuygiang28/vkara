@@ -416,7 +416,7 @@ function TvPlayerHostInner({ onOpenSettingsAction }: TvPlayerHostProps) {
 
             {idleBackground.active ? (
                 <IdleBackgroundPlayer
-                    playlistUrl={idleBackground.playlistUrl}
+                    source={idleBackground.source}
                     onFailure={idleBackground.onFailure}
                 />
             ) : null}

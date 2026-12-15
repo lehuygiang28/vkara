@@ -483,7 +483,7 @@ function PlayerColumnInner({
 
             {idleBackground.active ? (
                 <IdleBackgroundPlayer
-                    playlistUrl={idleBackground.playlistUrl}
+                    source={idleBackground.source}
                     onFailure={idleBackground.onFailure}
                 />
             ) : null}

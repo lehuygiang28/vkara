@@ -4,17 +4,22 @@ import { act, createElement as h } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { useIdleBackground } from '@/components/player/idle-background/use-idle-background';
+import { useIdleBackground, type IdleSource } from '@/components/player/idle-background';
+import { loadIdleSource } from '@/components/player/idle-background/idle-source-client';
 
-const envKey = 'NEXT_PUBLIC_VKARA_IDLE_PLAYLIST_URL';
-const playlistUrl = 'https://www.youtube.com/playlist?list=PL_idle-123456789';
-const nextPlaylistUrl = 'https://www.youtube.com/playlist?list=PL_next-123456789';
+vi.mock('@/components/player/idle-background/idle-source-client', () => ({
+    loadIdleSource: vi.fn(),
+}));
+
+const loadSource = vi.mocked(loadIdleSource);
+const playlist = { type: 'playlist', listId: 'PLRifuE5ieefo' } satisfies IdleSource;
+const videos = { type: 'videos', videoIds: ['dQw4w9WgXcQ'] } satisfies IdleSource;
 
 function Host({ idle }: { idle: boolean }) {
     const background = useIdleBackground(idle);
     return h('button', {
         'aria-pressed': background.active,
-        value: background.playlistUrl,
+        value: JSON.stringify(background.source),
         onClick: background.onFailure,
     });
 }
@@ -24,7 +29,7 @@ let root: Root;
 
 beforeEach(() => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-    vi.stubEnv(envKey, undefined);
+    loadSource.mockReset().mockResolvedValue(null);
     container = document.createElement('div');
     document.body.append(container);
     root = createRoot(container);
@@ -33,66 +38,76 @@ beforeEach(() => {
 afterEach(() => {
     act(() => root.unmount());
     container.remove();
-    vi.unstubAllEnvs();
     vi.unstubAllGlobals();
 });
 
-function render(idle: boolean) {
-    act(() => root.render(h(Host, { idle })));
+async function render(idle: boolean, key = 'host') {
+    await act(async () => root.render(h(Host, { idle, key })));
     const button = container.querySelector('button');
     ok(button, 'Expected the test host to render');
     return button;
 }
 
 describe('useIdleBackground', () => {
-    it('is inactive when the host is not idle despite a valid playlist', () => {
-        vi.stubEnv(envKey, playlistUrl);
+    it('does not load config until the host becomes idle', async () => {
+        loadSource.mockResolvedValue(playlist);
 
-        expect(render(false).getAttribute('aria-pressed')).toBe('false');
+        const button = await render(false);
+        expect(button.getAttribute('aria-pressed')).toBe('false');
+        expect(loadSource).not.toHaveBeenCalled();
+
+        await render(true);
+        expect(loadSource).toHaveBeenCalledOnce();
     });
 
-    it.each([undefined, 'not a playlist URL'])('is inactive while idle with URL %j', (url) => {
-        vi.stubEnv(envKey, url);
+    it('is inactive while idle when no source is configured', async () => {
+        const button = await render(true);
 
-        expect(render(true).getAttribute('aria-pressed')).toBe('false');
+        expect(button.getAttribute('aria-pressed')).toBe('false');
+        expect(button.value).toBe('null');
+        expect(loadSource).toHaveBeenCalledOnce();
     });
 
-    it('activates a valid playlist while idle and exposes its URL', () => {
-        vi.stubEnv(envKey, playlistUrl);
+    it('activates only after a valid source has loaded and exposes the descriptor', async () => {
+        const pending = Promise.withResolvers<IdleSource>();
+        loadSource.mockReturnValue(pending.promise);
 
-        const button = render(true);
+        const button = await render(true);
+        expect(button.getAttribute('aria-pressed')).toBe('false');
+        await act(async () => pending.resolve(playlist));
 
         expect(button.getAttribute('aria-pressed')).toBe('true');
-        expect(button.value).toBe(playlistUrl);
+        expect(button.value).toBe(JSON.stringify(playlist));
     });
 
-    it('deactivates on failure and stays inactive through another idle period', () => {
-        vi.stubEnv(envKey, playlistUrl);
+    it('deactivates on failure and stays inactive through another idle period', async () => {
+        loadSource.mockResolvedValue(playlist);
 
-        const button = render(true);
+        const button = await render(true);
         const beforeFailure = button.getAttribute('aria-pressed');
         act(() => button.click());
         const afterFailure = button.getAttribute('aria-pressed');
-        render(false);
-        const nextIdle = render(true).getAttribute('aria-pressed');
+        await render(false);
+        const nextIdle = (await render(true)).getAttribute('aria-pressed');
 
         expect({ beforeFailure, afterFailure, nextIdle }).toEqual({
             beforeFailure: 'true',
             afterFailure: 'false',
             nextIdle: 'false',
         });
+        expect(loadSource).toHaveBeenCalledOnce();
     });
 
-    it('activates a different playlist after the previous playlist fails', () => {
-        vi.stubEnv(envKey, playlistUrl);
-        const button = render(true);
+    it('activates a different source when a new host loads it after the previous host fails', async () => {
+        loadSource.mockResolvedValueOnce(playlist).mockResolvedValueOnce(videos);
+        const button = await render(true);
+        expect(button.getAttribute('aria-pressed')).toBe('true');
         act(() => button.click());
         expect(button.getAttribute('aria-pressed')).toBe('false');
 
-        vi.stubEnv(envKey, nextPlaylistUrl);
-        const updated = render(true);
+        const updated = await render(true, 'new-host');
 
         expect(updated.getAttribute('aria-pressed')).toBe('true');
-        expect(updated.value).toBe(nextPlaylistUrl);
+        expect(updated.value).toBe(JSON.stringify(videos));
     });
 });
