@@ -47,6 +47,7 @@ import { TV_MIN_WIDTH_PX } from '@/lib/layout-mode';
 import { TvIdleLayoutSwitch } from './TvIdleLayoutSwitch';
 import { TvPlayerQrZone } from './TvPlayerQrZone';
 import { TvRoomLobby } from './TvRoomLobby';
+import { IdleBackgroundPlayer, useIdleBackground } from '@/components/player/idle-background';
 import { PlayerEmbedSurfaceMemo } from '@/components/player/player-embed-surface';
 
 /** Stable fallbacks — `?? []` in selectors creates new refs and loops with useShallow. */
@@ -132,6 +133,7 @@ function PlayerColumnInner({
     const showsPlayer = effectiveLayoutMode === 'player' || effectiveLayoutMode === 'both';
     const isTvPlayerIdle = Boolean(isTvViewport && showsPlayer && !playingNow);
     const isTvIdle = Boolean(isTvPlayerIdle && roomId);
+    const idleBackground = useIdleBackground(isTvIdle);
     const isBothIdleLayout = effectiveLayoutMode === 'both' && isTvIdle;
     const showPlayerSettingsButton =
         effectiveLayoutMode === 'player' && !isTvPlayerIdle && hasFinePointer;
@@ -479,6 +481,13 @@ function PlayerColumnInner({
                 <div className="absolute inset-0 bg-background" aria-hidden />
             )}
 
+            {idleBackground.active ? (
+                <IdleBackgroundPlayer
+                    playlistUrl={idleBackground.playlistUrl}
+                    onFailure={idleBackground.onFailure}
+                />
+            ) : null}
+
             {isTvPlayerIdle && !roomId && tvSuppressAutoCreate && (
                 <div className="absolute inset-0 z-[5] flex items-center justify-center bg-background">
                     {!isTvViewport ? (
@@ -506,6 +515,7 @@ function PlayerColumnInner({
                     locale={locale}
                     showQR={showQRInPlayer}
                     isIdle
+                    transparentBackground={idleBackground.active}
                     compact={isBothIdleLayout}
                     reserveFooterSpace={showRecoveryModeBar}
                     onOpenSettingsAction={onOpenSettingsAction}

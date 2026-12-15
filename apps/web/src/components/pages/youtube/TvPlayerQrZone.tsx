@@ -21,6 +21,8 @@ type TvPlayerQrZoneProps = {
     locale: 'vi' | 'en';
     showQR: boolean;
     isIdle: boolean;
+    /** Let the video behind the idle QR zone show through. Defaults to false. */
+    transparentBackground?: boolean;
     /** Side-by-side “this device” layout: smaller QR, no phone-only steps. */
     compact?: boolean;
     /** Room for sticky mode switch on narrow viewports. */
@@ -56,6 +58,7 @@ export function TvPlayerQrZone({
     locale,
     showQR,
     isIdle,
+    transparentBackground = false,
     compact = false,
     reserveFooterSpace = false,
     disableLayoutMorph = false,
@@ -248,14 +251,17 @@ export function TvPlayerQrZone({
         return (
             <div
                 className={cn(
-                    'absolute inset-0 z-[5] flex overflow-y-auto overscroll-y-contain bg-background px-4 py-safe-offset sm:px-8',
+                    'absolute inset-0 z-[5] flex overflow-y-auto overscroll-y-contain px-4 py-safe-offset sm:px-8',
+                    transparentBackground
+                        ? 'tv-idle-qr-zone--over-video bg-transparent'
+                        : 'bg-background',
                     compact
                         ? 'items-start justify-center lg:items-center lg:px-10 lg:py-10'
                         : 'items-start justify-center pt-4 sm:items-center sm:justify-center sm:py-8',
                     reserveFooterSpace && 'pb-28',
                 )}
             >
-                {!staticLayout ? (
+                {!staticLayout && !transparentBackground ? (
                     <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_30%,rgb(39_39_42_/_0.55),transparent_65%)]" />
                 ) : null}
 

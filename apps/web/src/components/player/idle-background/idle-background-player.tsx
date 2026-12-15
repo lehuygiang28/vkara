@@ -6,11 +6,12 @@ import YouTube from 'react-youtube';
 import { cn } from '@/lib/utils';
 
 import { createIdlePlaylistController } from './idle-playlist-controller';
+import { resolveIdlePlaylistUrl } from './idle-playlist-source';
 import { parsePlaylistId } from './playlist-url';
 
 /** Plays a muted YouTube playlist behind the idle screen. */
 export function IdleBackgroundPlayer({
-    playlistUrl = process.env.NEXT_PUBLIC_VKARA_IDLE_PLAYLIST_URL ?? '',
+    playlistUrl = resolveIdlePlaylistUrl(),
     onFailure,
     className,
 }: {
@@ -79,6 +80,7 @@ function IdlePlaylist({
 
     return (
         <div
+            data-testid="idle-background-player"
             aria-hidden
             inert
             className={cn('pointer-events-none absolute inset-0 overflow-hidden', className)}

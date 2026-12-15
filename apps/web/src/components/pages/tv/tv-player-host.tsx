@@ -31,6 +31,7 @@ import {
     markServerPlaybackCommand,
 } from '@/lib/youtube-playback-sync';
 import { useYouTubeStore } from '@/store/youtubeStore';
+import { IdleBackgroundPlayer, useIdleBackground } from '@/components/player/idle-background';
 import { PlayerEmbedSurfaceMemo } from '@/components/player/player-embed-surface';
 import { TV_FOCUS_KEYS } from '@/lib/tv-spatial-nav';
 
@@ -98,6 +99,7 @@ function TvPlayerHostInner({ onOpenSettingsAction }: TvPlayerHostProps) {
     const [youtubeEmbedMounted, setYoutubeEmbedMounted] = useState(false);
 
     const isTvIdle = Boolean(roomId && !playingNow);
+    const idleBackground = useIdleBackground(isTvIdle);
     const playingNowId = playingNow?.id;
     const isTikTokNow = isTikTokPlayback({ video: playingNow });
 
@@ -412,6 +414,13 @@ function TvPlayerHostInner({ onOpenSettingsAction }: TvPlayerHostProps) {
                 <div className="tv-fill bg-[#0f0f0f]" aria-hidden />
             )}
 
+            {idleBackground.active ? (
+                <IdleBackgroundPlayer
+                    playlistUrl={idleBackground.playlistUrl}
+                    onFailure={idleBackground.onFailure}
+                />
+            ) : null}
+
             {isTvIdle && roomId ? (
                 <TvPlayerQrZone
                     roomId={roomId}
@@ -419,6 +428,7 @@ function TvPlayerHostInner({ onOpenSettingsAction }: TvPlayerHostProps) {
                     locale={locale}
                     showQR={showQRInPlayer}
                     isIdle
+                    transparentBackground={idleBackground.active}
                     disableLayoutMorph
                     spatialFocusKey={TV_FOCUS_KEYS.idleQr}
                     spatialFocusOnMount
