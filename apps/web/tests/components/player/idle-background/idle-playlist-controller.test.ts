@@ -11,6 +11,8 @@ function setup({ ready = true, onPlaying, shuffle = false }: { ready?: boolean; 
     const iframe = document.createElement('iframe');
     iframe.tabIndex = 0;
     iframe.src = 'https://www.youtube-nocookie.com/embed/videoseries';
+    // The fake player follows playVideoAt, like the real one.
+    let index = 1;
     const player = {
         mute: vi.fn(),
         unMute: vi.fn(),
@@ -18,12 +20,14 @@ function setup({ ready = true, onPlaying, shuffle = false }: { ready?: boolean; 
         stopVideo: vi.fn(),
         pauseVideo: vi.fn(),
         destroy: vi.fn(),
-        playVideoAt: vi.fn<IdlePlayerLike['playVideoAt']>(),
+        playVideoAt: vi.fn<IdlePlayerLike['playVideoAt']>((next) => {
+            index = next;
+        }),
         seekTo: vi.fn(),
         getDuration: vi.fn(() => 120),
         nextVideo: vi.fn(),
         getPlaylist: vi.fn<IdlePlayerLike['getPlaylist']>().mockReturnValue(['a', 'b', 'c']),
-        getPlaylistIndex: vi.fn<IdlePlayerLike['getPlaylistIndex']>().mockReturnValue(1),
+        getPlaylistIndex: vi.fn<IdlePlayerLike['getPlaylistIndex']>(() => index),
         getIframe: vi.fn(() => iframe),
     };
     const onFailure = vi.fn();
@@ -258,5 +262,89 @@ describe('createIdlePlaylistController', () => {
 
         expect(() => controller.dispose()).not.toThrow();
         expect(iframe.src).toBe('about:blank');
+    });
+});
+
+describe('shuffle error-skip', () => {
+    function rngOf(values: number[]) {
+        let i = 0;
+        return () => values[i++ % values.length];
+    }
+
+    function setupShuffle({ ids, shuffle = true, rng }: { ids: string[]; shuffle?: boolean; rng: () => number }) {
+        let index = 0;
+        const player = {
+            mute: vi.fn(),
+            unMute: vi.fn(),
+            isMuted: vi.fn(() => true),
+            stopVideo: vi.fn(),
+            playVideoAt: vi.fn((next: number) => {
+                index = next;
+            }),
+            nextVideo: vi.fn(),
+            getPlaylist: vi.fn(() => ids),
+            getPlaylistIndex: vi.fn(() => index),
+        } satisfies IdlePlayerLike;
+        const onFailure = vi.fn();
+        const controller = createIdlePlaylistController({ onFailure, shuffle, rng });
+        controller.onReady(player);
+        return {
+            controller,
+            player,
+            onFailure,
+            index: () => index,
+            played: () => player.playVideoAt.mock.calls.map(([i]) => i),
+        };
+    }
+
+    it('plays the other video when #0 errors first and the reshuffle puts #0 first again', () => {
+        // First rng < 0.5 builds [1, 0]; the next >= 0.5 reshuffles to [0, 1].
+        const t = setupShuffle({ ids: ['a', 'b'], rng: rngOf([0.1, 0.9]) });
+
+        t.controller.onError(150);
+
+        expect(t.played()).toEqual([1]);
+        expect(t.onFailure).not.toHaveBeenCalled();
+        t.controller.onStateChange(YT_STATE.PLAYING);
+        expect(t.index()).toBe(1);
+        expect(t.onFailure).not.toHaveBeenCalled();
+    });
+
+    it('plays #0 again when #1 errors after #0 played and the reshuffle puts #1 first', () => {
+        // First rng >= 0.5 builds [0, 1]; after #0 the pass ends and the reshuffle avoids #0, so #1 is first.
+        const t = setupShuffle({ ids: ['a', 'b'], rng: rngOf([0.9, 0.9]) });
+        t.controller.onStateChange(YT_STATE.PLAYING);
+        t.controller.onStateChange(YT_STATE.ENDED);
+        expect(t.index()).toBe(1);
+
+        t.controller.onError(150);
+
+        expect(t.played().at(-1)).toBe(0);
+        expect(t.onFailure).not.toHaveBeenCalled();
+        t.controller.onStateChange(YT_STATE.PLAYING);
+        expect(t.index()).toBe(0);
+    });
+
+    it('reports failure exactly once when every video errors, with shuffle on', () => {
+        const t = setupShuffle({ ids: ['a', 'b', 'c'], rng: rngOf([0.3, 0.7, 0.1, 0.9]) });
+
+        for (let i = 0; i < 6; i++) t.controller.onError(150);
+
+        expect(t.onFailure).toHaveBeenCalledOnce();
+        expect(new Set(t.played()).size).toBe(2);
+    });
+
+    it('keeps the shuffle-off error path: next index in playlist order, failure after every item errors', () => {
+        const t = setupShuffle({ ids: ['a', 'b', 'c'], shuffle: false, rng: rngOf([0.5]) });
+
+        t.controller.onError(150);
+        expect(t.played()).toEqual([1]);
+        t.controller.onError(150);
+        expect(t.played()).toEqual([1, 2]);
+        expect(t.onFailure).not.toHaveBeenCalled();
+        t.controller.onError(150);
+        expect(t.onFailure).toHaveBeenCalledOnce();
+        t.controller.onError(150);
+        expect(t.onFailure).toHaveBeenCalledOnce();
     });
 });

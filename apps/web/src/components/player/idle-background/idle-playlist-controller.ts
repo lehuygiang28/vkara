@@ -37,6 +37,8 @@ export function createIdlePlaylistController({
 }) {
     let player: IdlePlayerLike | undefined;
     let consecutiveErrors = 0;
+    /** Playlist indexes that errored since the last PLAYING. */
+    const failedIndexes = new Set<number>();
     let failed = false;
     let disposed = false;
     let desiredMuted = true;
@@ -103,12 +105,20 @@ export function createIdlePlaylistController({
         }
     }
 
-    function advance() {
+    /** @param skipFailed after an error, never land on an index that already failed since the last PLAYING. */
+    function advance(skipFailed = false) {
         if (!player) return;
         ensureOrder();
         const index = player.getPlaylistIndex();
         if (index >= 0) order.syncIndex(index);
-        playIndex(order.advance());
+        let next = order.advance();
+        if (skipFailed) {
+            // A pass holds each index once, so a few passes always reach an unfailed index if one exists.
+            for (let step = 0; step < order.length() * 3 && next !== undefined && failedIndexes.has(next); step++) {
+                next = order.advance();
+            }
+        }
+        playIndex(next);
     }
 
     function attemptUnmute(readyPlayer: IdlePlayerLike) {
@@ -160,6 +170,7 @@ export function createIdlePlaylistController({
 
             if (state === YT_STATE.PLAYING) {
                 consecutiveErrors = 0;
+                failedIndexes.clear();
                 if (!hasPlayed) {
                     hasPlayed = true;
                     if (!desiredMuted && shouldRetryOnPlaying(player)) attemptUnmute(player);
@@ -186,12 +197,22 @@ export function createIdlePlaylistController({
 
             const length = playlistLength();
             consecutiveErrors++;
-            if (!player || consecutiveErrors >= length) {
+            const failedIndex = player?.getPlaylistIndex() ?? -1;
+            // All failed once every distinct index errored since the last PLAYING. When the player
+            // cannot report its index, fall back to counting consecutive errors.
+            let allFailed: boolean;
+            if (failedIndex >= 0 && failedIndex < length) {
+                failedIndexes.add(failedIndex);
+                allFailed = failedIndexes.size >= length;
+            } else {
+                allFailed = consecutiveErrors >= length;
+            }
+            if (!player || allFailed) {
                 failed = true;
                 onFailure();
             } else if (started || ensureOrder()) {
                 started = true;
-                advance();
+                advance(true);
             } else if (player.getPlaylistIndex() >= length - 1) {
                 player.playVideoAt(0);
             } else {

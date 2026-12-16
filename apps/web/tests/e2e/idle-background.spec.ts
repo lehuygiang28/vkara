@@ -13,7 +13,7 @@ const OVER_VIDEO = /\btv-idle-qr-zone--over-video\b/;
 const FAKE_IFRAME = 'iframe[data-e2e-fake-yt]';
 const ROUTES = ['/en', '/en/tv'] as const;
 type HostRoute = (typeof ROUTES)[number];
-type YouTubeMode = 'ok' | 'fail';
+type YouTubeMode = 'ok' | 'fail' | 'fail-first-item';
 
 const fakeYouTubeApi = `
 (() => {
@@ -90,6 +90,7 @@ const fakeYouTubeApi = `
                 iframe.dataset.plays = [...(iframe.dataset.plays ? iframe.dataset.plays.split(',') : []), index].join(',');
                 // A failing playlist never reaches PLAYING on the next item.
                 if (window.__E2E_YT_MODE__ === 'fail') return;
+                if (failFirstItem()) return;
                 setState(PlayerState.PLAYING);
                 setTimeout(() => options.events.onStateChange({ target: proxy, data: PlayerState.PLAYING }), 0);
             },
@@ -126,6 +127,17 @@ const fakeYouTubeApi = `
             options.events.onStateChange({ target: proxy, data: PlayerState.ENDED });
         };
 
+        function failFirstItem() {
+            if (window.__E2E_YT_MODE__ !== 'fail-first-item' || !playlistIds || playlistIndex !== 0) return false;
+            setTimeout(() => {
+                if (!iframe.isConnected) return;
+                options.events.onError({ target: proxy, data: 150 });
+                const root = document.documentElement;
+                root.dataset.e2eYtErrors = String(Number(root.dataset.e2eYtErrors ?? 0) + 1);
+            }, 0);
+            return true;
+        }
+
         const proxy = new Proxy(player, {
             get(target, key) {
                 // youtube-player resolves this object through a promise.
@@ -144,7 +156,7 @@ const fakeYouTubeApi = `
                     if (count < playlistIds.length) setTimeout(() => fail(count + 1), 50);
                 };
                 setTimeout(() => fail(1), 50);
-            } else {
+            } else if (!failFirstItem()) {
                 setState(PlayerState.PLAYING);
                 options.events.onStateChange({ target: proxy, data: state });
             }
@@ -587,6 +599,31 @@ for (const path of ROUTES) {
                 await expectPlainIdleScreen(room);
             });
         }
+
+        test('skips one failing item and keeps playing the other, with no fallback', async ({ page }) => {
+            // Start every shuffle from the same seed so the failing item #0 is tried.
+            await page.addInitScript(() => {
+                let seed = 7;
+                Math.random = () => {
+                    seed = (seed * 1103515245 + 12345) % 2147483648;
+                    return seed / 2147483648;
+                };
+            });
+            const room = await openIdleRoom(page, path, 'fail-first-item');
+            const player = idlePlayer(page);
+
+            await expect(page.locator('html')).toHaveAttribute('data-e2e-yt-errors', /[1-9]/, {
+                timeout: PLAYER_TIMEOUT,
+            });
+            await expect(player).toHaveAttribute('data-playing', 'true', { timeout: PLAYER_TIMEOUT });
+            await expect
+                .poll(() => player.getAttribute('data-plays').then((plays) => plays?.split(',').at(-1)))
+                .toBe('1');
+            await page.waitForTimeout(500);
+            await expect(room.background).toHaveCount(1);
+            await expect(player).toHaveAttribute('data-playing', 'true');
+            await expect(room.qrWrapper).toHaveClass(OVER_VIDEO);
+        });
 
         test('restores the opaque idle QR after both playlist items fail', async ({ page }) => {
             const room = await openIdleRoom(page, path, 'fail');
