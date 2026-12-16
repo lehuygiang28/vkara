@@ -7,7 +7,7 @@ import {
     YT_STATE,
 } from '@/components/player/idle-background/idle-playlist-controller';
 
-function setup({ ready = true, onPlaying }: { ready?: boolean; onPlaying?: () => void } = {}) {
+function setup({ ready = true, onPlaying, shuffle = false }: { ready?: boolean; onPlaying?: () => void; shuffle?: boolean } = {}) {
     const iframe = document.createElement('iframe');
     iframe.tabIndex = 0;
     iframe.src = 'https://www.youtube-nocookie.com/embed/videoseries';
@@ -19,13 +19,15 @@ function setup({ ready = true, onPlaying }: { ready?: boolean; onPlaying?: () =>
         pauseVideo: vi.fn(),
         destroy: vi.fn(),
         playVideoAt: vi.fn<IdlePlayerLike['playVideoAt']>(),
+        seekTo: vi.fn(),
+        getDuration: vi.fn(() => 120),
         nextVideo: vi.fn(),
         getPlaylist: vi.fn<IdlePlayerLike['getPlaylist']>().mockReturnValue(['a', 'b', 'c']),
         getPlaylistIndex: vi.fn<IdlePlayerLike['getPlaylistIndex']>().mockReturnValue(1),
         getIframe: vi.fn(() => iframe),
     };
     const onFailure = vi.fn();
-    const controller = createIdlePlaylistController({ onFailure, onPlaying });
+    const controller = createIdlePlaylistController({ onFailure, onPlaying, shuffle });
     if (ready) controller.onReady(player);
     return { controller, iframe, onFailure, player };
 }
@@ -151,8 +153,9 @@ describe('createIdlePlaylistController', () => {
 
         controller.onError(code);
 
-        expect(player.nextVideo).toHaveBeenCalledOnce();
-        expect(player.playVideoAt).not.toHaveBeenCalled();
+        // The controller drives the order itself, so it jumps to the next index explicitly.
+        expect(player.playVideoAt).toHaveBeenCalledExactlyOnceWith(2);
+        expect(player.nextVideo).not.toHaveBeenCalled();
         expect(onFailure).not.toHaveBeenCalled();
     });
 
@@ -194,8 +197,8 @@ describe('createIdlePlaylistController', () => {
 
         expect(onFailure).toHaveBeenCalledOnce();
         expect(player.mute).toHaveBeenCalledOnce();
-        expect(player.nextVideo).toHaveBeenCalledTimes(2);
-        expect(player.playVideoAt).not.toHaveBeenCalled();
+        expect(player.nextVideo).not.toHaveBeenCalled();
+        expect(player.playVideoAt).toHaveBeenCalledTimes(2);
     });
 
     it('starts counting errors again after a successful play', () => {
@@ -206,7 +209,8 @@ describe('createIdlePlaylistController', () => {
             controller.onStateChange(YT_STATE.PLAYING);
         }
 
-        expect(player.nextVideo).toHaveBeenCalledTimes(5);
+        expect(player.nextVideo).not.toHaveBeenCalled();
+        expect(player.playVideoAt).toHaveBeenCalledTimes(5);
         expect(onFailure).not.toHaveBeenCalled();
     });
 

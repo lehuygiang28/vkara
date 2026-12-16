@@ -7,6 +7,7 @@ import { cn } from '@/lib/utils';
 
 import { createIdlePlaylistController } from './idle-playlist-controller';
 import { idleSourceKey, normalizeIdleSource, type IdleSource } from './idle-source';
+import { DEFAULT_IDLE_START_SECONDS } from './idle-playlist-order';
 
 const RETRY_INPUT = ['keydown', 'pointerdown', 'pointermove', 'touchstart', 'wheel'];
 
@@ -15,12 +16,16 @@ export function IdleBackgroundPlayer({
     onFailure,
     onPlaying,
     muted = true,
+    shuffle = true,
+    startAtSeconds = DEFAULT_IDLE_START_SECONDS,
     className,
 }: {
     source: IdleSource | null | undefined;
     onFailure?: () => void;
     onPlaying?: () => void;
     muted?: boolean;
+    shuffle?: boolean;
+    startAtSeconds?: number;
     className?: string;
 }) {
     const normalized = useMemo(() => normalizeIdleSource(source), [source]);
@@ -28,7 +33,9 @@ export function IdleBackgroundPlayer({
 
     return (
         <IdlePlaylist
-            key={idleSourceKey(normalized)}
+            key={idleSourceKey(normalized) + '|' + shuffle + '|' + startAtSeconds}
+            shuffle={shuffle}
+            startAtSeconds={startAtSeconds}
             source={normalized}
             onFailure={onFailure}
             onPlaying={onPlaying}
@@ -40,6 +47,8 @@ export function IdleBackgroundPlayer({
 
 function IdlePlaylist({
     source,
+    shuffle,
+    startAtSeconds,
     onFailure,
     onPlaying,
     muted,
@@ -49,6 +58,8 @@ function IdlePlaylist({
     onFailure?: () => void;
     onPlaying?: () => void;
     muted: boolean;
+    shuffle: boolean;
+    startAtSeconds: number;
     className?: string;
 }) {
     const [failed, setFailed] = useState(false);
@@ -64,6 +75,8 @@ function IdlePlaylist({
         if (failed) return;
 
         const activeController = createIdlePlaylistController({
+            shuffle,
+            startAtSeconds,
             onFailure: () => {
                 setFailed(true);
                 callbacks.current.onFailure?.();
@@ -94,7 +107,7 @@ function IdlePlaylist({
             activeController.dispose();
             sync();
         };
-    }, [failed]);
+    }, [failed, shuffle, startAtSeconds]);
 
     useEffect(() => {
         controller.current?.setMuted(muted);

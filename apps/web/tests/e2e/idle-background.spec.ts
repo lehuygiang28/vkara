@@ -27,6 +27,8 @@ const fakeYouTubeApi = `
         const list = options.playerVars?.list ?? '';
         const playlist = options.playerVars?.playlist ?? '';
         let videoId = options.videoId ?? '';
+        let playlistIndex = 0;
+        const seeks = [];
         const playlistIds = list
             ? ['idle00000001', 'idle00000002']
             : playlist ? [videoId, ...playlist.split(',')] : null;
@@ -58,7 +60,11 @@ const fakeYouTubeApi = `
             playVideo: () => setState(PlayerState.PLAYING),
             pauseVideo: () => setState(PlayerState.PAUSED),
             stopVideo: () => setState(PlayerState.ENDED),
-            seekTo: noop,
+            seekTo: (seconds) => {
+                seeks.push(seconds);
+                iframe.dataset.seeks = seeks.join(',');
+                window.__e2eSeeks = [...(window.__e2eSeeks ?? []), seconds];
+            },
             loadVideoById: (video) => {
                 videoId = typeof video === 'string' ? video : video.videoId;
                 setState(PlayerState.PLAYING);
@@ -79,7 +85,14 @@ const fakeYouTubeApi = `
             setVolume: noop,
             setPlaybackQuality: noop,
             setOption: noop,
-            playVideoAt: noop,
+            playVideoAt: (index) => {
+                playlistIndex = index;
+                iframe.dataset.plays = [...(iframe.dataset.plays ? iframe.dataset.plays.split(',') : []), index].join(',');
+                // A failing playlist never reaches PLAYING on the next item.
+                if (window.__E2E_YT_MODE__ === 'fail') return;
+                setState(PlayerState.PLAYING);
+                setTimeout(() => options.events.onStateChange({ target: proxy, data: PlayerState.PLAYING }), 0);
+            },
             nextVideo: noop,
             previousVideo: noop,
             addEventListener: noop,
@@ -89,7 +102,7 @@ const fakeYouTubeApi = `
             getVolume: () => 100,
             getPlayerState: () => state,
             getCurrentTime: () => 0,
-            getDuration: () => 120,
+            getDuration: () => Number(window.__E2E_YT_DURATION__ ?? 120),
             getVideoLoadedFraction: () => 0,
             getPlaybackRate: () => 1,
             getAvailablePlaybackRates: () => [1],
@@ -100,7 +113,7 @@ const fakeYouTubeApi = `
             getOptions: () => [],
             getOption: () => undefined,
             getPlaylist: () => playlistIds,
-            getPlaylistIndex: () => 0,
+            getPlaylistIndex: () => playlistIndex,
             getIframe: () => iframe,
             destroy: () => {
                 // React dev mode remounts the player using the same container ref.
@@ -108,6 +121,11 @@ const fakeYouTubeApi = `
                 iframe.remove();
             },
         };
+        iframe.dataset.seeks = '';
+        window.__e2eIdleEndVideo__ = () => {
+            options.events.onStateChange({ target: proxy, data: PlayerState.ENDED });
+        };
+
         const proxy = new Proxy(player, {
             get(target, key) {
                 // youtube-player resolves this object through a promise.
@@ -295,6 +313,10 @@ async function expectPlainIdleScreen({
 
 function readSavedMutePreference(page: Page) {
     return page.evaluate((key) => localStorage.getItem(key), IDLE_SOUND_KEY);
+}
+
+async function readSeeks(page: Page) {
+    return page.evaluate(() => (window as unknown as { __e2eSeeks?: number[] }).__e2eSeeks ?? []);
 }
 
 function idlePlayer(page: Page) {
@@ -565,6 +587,40 @@ for (const path of ROUTES) {
                 timeout: PLAYER_TIMEOUT,
             });
             await expectPlainIdleScreen(room);
+        });
+    });
+}
+
+for (const path of ROUTES) {
+    test.describe(path === '/en' ? '/ host shuffle' : '/tv host shuffle', () => {
+        test('starts the idle video at 10 seconds once', async ({ page }) => {
+            await openIdleRoom(page, path);
+            const player = idlePlayer(page);
+            await expect(player).toHaveAttribute('data-playing', 'true', { timeout: PLAYER_TIMEOUT });
+            await expect.poll(() => readSeeks(page)).toEqual([10]);
+        });
+
+        test('starts at 0 when the video is not longer than 10 seconds', async ({ page }) => {
+            await page.addInitScript(() => {
+                Object.assign(window, { __E2E_YT_DURATION__: 8 });
+            });
+            await openIdleRoom(page, path);
+            const player = idlePlayer(page);
+            await expect(player).toHaveAttribute('data-playing', 'true', { timeout: PLAYER_TIMEOUT });
+            await page.waitForTimeout(300);
+            expect(await readSeeks(page)).toEqual([]);
+        });
+
+        test('moves to another video when the current one ends and seeks it to 10 seconds', async ({ page }) => {
+            await openIdleRoom(page, path);
+            const player = idlePlayer(page);
+            await expect(player).toHaveAttribute('data-playing', 'true', { timeout: PLAYER_TIMEOUT });
+            await expect.poll(() => readSeeks(page)).toEqual([10]);
+            await page.evaluate(() =>
+                (window as unknown as { __e2eIdleEndVideo__: () => void }).__e2eIdleEndVideo__(),
+            );
+            await page.waitForTimeout(1000);
+            await expect.poll(() => readSeeks(page)).toEqual([10, 10]);
         });
     });
 }
