@@ -10,6 +10,7 @@ import {
     Lock,
     LockOpen,
     LogOut,
+    SlidersHorizontal,
     QrCode,
     X,
 } from 'lucide-react';
@@ -29,6 +30,11 @@ import {
 } from '@/lib/tv-focus-styles';
 import { cn } from '@/lib/utils';
 import { CreatorCredit } from '@/components/creator-credit';
+import {
+    SETTINGS_SECTION_STORAGE_KEYS,
+    useSettingsSectionOpen,
+    type SettingsSectionStorageKey,
+} from '@/components/settings/settings-section-open';
 
 import { TvFocusable } from './tv-focusable';
 import { TvSpatialOverlayShell } from './tv-spatial-overlay-shell';
@@ -290,6 +296,66 @@ function SettingsDropdown<T extends string>({
     );
 }
 
+/** A collapsed-by-default group: Enter on the header toggles it, focus stays on the header. */
+function SettingsCollapsible({
+    focusKey,
+    label,
+    storageKey,
+    children,
+    scrollContainerRef,
+}: {
+    focusKey: string;
+    label: string;
+    storageKey: SettingsSectionStorageKey;
+    children: ReactNode;
+} & SettingsScrollProps) {
+    const [open, setOpen] = useSettingsSectionOpen(storageKey);
+
+    return (
+        <section data-tv-settings-section={storageKey}>
+            <TvFocusable
+                focusKey={focusKey}
+                accessibilityLabel={label}
+                suppressFocusChrome
+                scrollIntoViewOnFocus
+                scrollContainerRef={scrollContainerRef}
+                onEnterPress={() => setOpen(!open)}
+                className={({ focused }) =>
+                    cn(
+                        tvSettingsRow(focused),
+                        'tv-settings-dropdown-trigger',
+                        open && !focused && 'tv-settings-dropdown-trigger--open',
+                    )
+                }
+            >
+                {({ focused }) => (
+                    <>
+                        <span className={tvSettingsIconPlate(focused)}>
+                            <SlidersHorizontal className="h-6 w-6" strokeWidth={2.5} aria-hidden />
+                        </span>
+                        <div className="min-w-0 flex-1 text-left">
+                            <p className={tvSettingsLabel(focused)} aria-expanded={open}>
+                                {label}
+                            </p>
+                        </div>
+                        <ChevronDown
+                            className={cn(
+                                'tv-settings-dropdown-chevron h-6 w-6 shrink-0',
+                                open && 'tv-settings-dropdown-chevron--open',
+                                focused ? 'text-white' : 'text-zinc-300',
+                            )}
+                            strokeWidth={2.5}
+                            aria-hidden
+                        />
+                    </>
+                )}
+            </TvFocusable>
+
+            {open ? <div className="mt-4 space-y-6">{children}</div> : null}
+        </section>
+    );
+}
+
 export function TvSettingsPanel({ onCloseAction }: TvSettingsPanelProps) {
     const t = useI18n();
     const tAppearance = useScopedI18n('appearance');
@@ -434,18 +500,25 @@ export function TvSettingsPanel({ onCloseAction }: TvSettingsPanelProps) {
                         peekScrollUpOnUp={!(roomLocked || isHost)}
                     />
 
-                    <SettingsDropdown
+                    <SettingsCollapsible
                         {...scrollProps}
-                        focusKey={TV_FOCUS_KEYS.settingsLocale}
-                        sectionLabel={tAppearance('language')}
-                        icon={<Languages className="h-6 w-6" strokeWidth={2.5} aria-hidden />}
-                        value={locale}
-                        options={[
-                            { value: 'vi', label: tAppearance('languageVietnamese') },
-                            { value: 'en', label: tAppearance('languageEnglish') },
-                        ]}
-                        onChangeAction={changeLocale}
-                    />
+                        focusKey={TV_FOCUS_KEYS.settingsMore}
+                        label={tTv('moreSettings')}
+                        storageKey={SETTINGS_SECTION_STORAGE_KEYS.tvMore}
+                    >
+                        <SettingsDropdown
+                            {...scrollProps}
+                            focusKey={TV_FOCUS_KEYS.settingsLocale}
+                            sectionLabel={tAppearance('language')}
+                            icon={<Languages className="h-6 w-6" strokeWidth={2.5} aria-hidden />}
+                            value={locale}
+                            options={[
+                                { value: 'vi', label: tAppearance('languageVietnamese') },
+                                { value: 'en', label: tAppearance('languageEnglish') },
+                            ]}
+                            onChangeAction={changeLocale}
+                        />
+                    </SettingsCollapsible>
 
                     <section className="space-y-3 border-t border-white/15 pt-6">
                         <SettingsRow

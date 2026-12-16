@@ -23,6 +23,9 @@ export default {
     'settingsSections.roomHint': 'Áp dụng cho TV và mọi người đang kết nối',
     'settingsSections.invite': 'Mời tham gia',
     'settingsSections.createRoom': 'Tạo phòng mới',
+    'settingsSections.advanced': 'Nâng cao',
+    'settingsSections.advancedHint': 'Tuỳ chọn kỹ thuật, ít khi cần đổi',
+    'settingsSections.idleBackgroundHint': 'Chỉ chủ phòng. Video nền khi phòng đang chờ',
     'settingsSections.connectHint': 'Tạo hoặc tham gia phòng để điều khiển TV cùng nhau.',
 
     'toast.playNowHandler': 'Phát ngay',
@@ -451,6 +454,7 @@ export default {
     'tvPage.queue': 'Hàng chờ',
     'tvPage.settings': 'Cài đặt',
     'tvPage.controls': 'Điều khiển phát',
+    'tvPage.moreSettings': 'Cài đặt khác',
     'tvPage.close': 'Đóng',
     'tvPage.queueEmpty': 'Chưa có bài trong hàng chờ. Thêm bài từ điện thoại.',
     'tvPage.queueCount': '{count} video',

@@ -4,7 +4,7 @@ import { useEffect, useId, useRef } from 'react';
 
 import type { IdleBackgroundSettings as RoomIdleSettings, RawClientMessage } from '@vkara/room';
 import { SettingsRow } from '@/components/settings/settings-row';
-import { SettingsBlock, SettingsSubheader } from '@/components/settings/settings-section';
+import { SettingsBlock } from '@/components/settings/settings-section';
 import { DEFAULT_IDLE_START_SECONDS } from '@/components/player/idle-background/idle-playlist-order';
 import { IDLE_OVERLAY_AUTO_HIDE_MS } from '@/components/player/idle-background/use-idle-overlay-auto-hide';
 import { Button } from '@/components/ui/button';
@@ -60,7 +60,6 @@ export function IdleBackgroundSettings({ settings }: { settings?: RoomIdleSettin
 
     return (
         <>
-            <SettingsSubheader>{t('idleBackgroundTitle')}</SettingsSubheader>
             <SettingsRow
                 label={t('idleBackgroundEnabled')}
                 htmlFor={`${id}-enabled`}

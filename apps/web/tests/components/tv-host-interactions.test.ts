@@ -17,6 +17,10 @@ import type { YouTubeProps } from 'react-youtube';
 import { afterAll, afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import TvPage from '@/components/pages/tv/tv-page';
+import {
+    resetSettingsSectionOpenForTests,
+    SETTINGS_SECTION_STORAGE_KEYS,
+} from '@/components/settings/settings-section-open';
 import type { TikTokTvEmbed } from '@/components/player/tiktok-tv-embed';
 import { TV_FOCUS_KEYS as keys } from '@/lib/tv-spatial-nav';
 import { resetPlaybackSyncForTests } from '@/lib/youtube-playback-sync';
@@ -108,6 +112,8 @@ let container: HTMLElement;
 
 beforeEach(() => {
     vi.clearAllMocks();
+    window.localStorage.removeItem(SETTINGS_SECTION_STORAGE_KEYS.tvMore);
+    resetSettingsSectionOpenForTests();
     vi.useFakeTimers({
         toFake: [
             'setTimeout',
@@ -328,6 +334,9 @@ it('lets a guest inspect participants, select a language, and leave without host
     expect(container.querySelector('[role=region][aria-label=participants]')).toBeNull();
     expect(getCurrentFocusKey()).toBe(keys.settingsParticipants);
 
+    expect(container.textContent).not.toContain('languageEnglish');
+    await remote(13, keys.settingsMore);
+    expect(getCurrentFocusKey()).toBe(keys.settingsMore);
     await remote(13, keys.settingsLocale);
     expect(getCurrentFocusKey()).toBe(`${keys.settingsLocale}_en`);
     await remote(13, `${keys.settingsLocale}_vi`);
@@ -815,4 +824,58 @@ it('returns focus to Participants when moving up from an empty TV roster', async
     expect(container.querySelector('[role=region][aria-label=participants]')).toBeNull();
     expect(getCurrentFocusKey()).toBe(keys.settingsParticipants);
     expect(send).not.toHaveBeenCalled();
+});
+
+function moreSettingsExpanded() {
+    return container
+        .querySelector('[data-tv-settings-section] [aria-expanded]')
+        ?.getAttribute('aria-expanded');
+}
+
+it('opens and closes More settings with the remote, keeps focus on its header, and remembers the state', async () => {
+    await mount();
+    act(() => qrButton()?.click());
+    await settle();
+    expect(settingsOpen()).toBe(true);
+    expect(getCurrentFocusKey()).toBe(keys.settingsQrToggle);
+
+    // Everyday rows stay visible in their existing order; Language sits in the collapsed group.
+    const text = container.textContent ?? '';
+    const order = ['roomId', 'showQRInPlayer', 'lockRoom', 'participants', 'moreSettings', 'leaveRoom', 'closeRoom', 'close'];
+    const positions = order.map((label) => text.indexOf(label));
+    expect(positions.every((position) => position >= 0)).toBe(true);
+    expect([...positions].sort((a, b) => a - b)).toEqual(positions);
+    expect(moreSettingsExpanded()).toBe('false');
+    expect(text).not.toContain('languageEnglish');
+
+    await remote(13, keys.settingsMore);
+    expect(moreSettingsExpanded()).toBe('true');
+    expect(getCurrentFocusKey()).toBe(keys.settingsMore);
+    expect(container.textContent).toContain('languageEnglish');
+    expect(window.localStorage.getItem(SETTINGS_SECTION_STORAGE_KEYS.tvMore)).toBe('1');
+
+    await remote(13, keys.settingsLocale);
+    expect(getCurrentFocusKey()).toBe(`${keys.settingsLocale}_en`);
+    await remote(38, `${keys.settingsLocale}_vi`);
+    expect(getCurrentFocusKey()).toBe(keys.settingsLocale);
+
+    await remote(13, keys.settingsMore);
+    expect(moreSettingsExpanded()).toBe('false');
+    expect(getCurrentFocusKey()).toBe(keys.settingsMore);
+    expect(container.textContent).not.toContain('languageEnglish');
+    expect(window.localStorage.getItem(SETTINGS_SECTION_STORAGE_KEYS.tvMore)).toBe('0');
+
+    // Back still closes the panel and returns focus to where settings were opened from.
+    await remote(13, keys.settingsMore);
+    await remote(10009);
+    expect(settingsOpen()).toBe(false);
+    expect(getCurrentFocusKey()).toBe(keys.ctrlPlayPause);
+
+    resetSettingsSectionOpenForTests();
+    await remote(38);
+    await remote(13, keys.ctrlSettings);
+    expect(settingsOpen()).toBe(true);
+    expect(getCurrentFocusKey()).toBe(keys.settingsQrToggle);
+    expect(moreSettingsExpanded()).toBe('true');
+    expect(container.textContent).toContain('languageEnglish');
 });

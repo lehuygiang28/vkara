@@ -1,8 +1,8 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo } from 'react';
 import { QRCode } from 'react-qrcode-logo';
-import { Copy, Eye, EyeOff, Bot } from 'lucide-react';
+import { Copy, Eye, EyeOff } from 'lucide-react';
 
 import {
     SettingsActions,
@@ -12,7 +12,7 @@ import {
     SettingsSubheader,
 } from '@/components/settings/settings-section';
 import { SettingsRow } from '@/components/settings/settings-row';
-import { IdleBackgroundSettings } from '@/components/settings/idle-background-settings';
+import { useRoomShare } from '@/components/settings/use-room-share';
 import { QRScanner } from '@/components/qr-scanner';
 import { TooltipButton } from '@/components/tooltip-button';
 import { Button } from '@/components/ui/button';
@@ -30,20 +30,16 @@ import { useCurrentLocale, useI18n, useScopedI18n } from '@/locales/client';
 import { useJoinRoom } from '@/hooks/use-join-room';
 import { useWebSocket } from '@/providers/websocket-provider';
 import { useRoomSettingsStore } from '@/store/roomSettingsStore';
-import { useYouTubeStore } from '@/store/youtubeStore';
 import { toast } from '@/hooks/use-toast';
 import { toastSessionNotReady } from '@/lib/session-toast';
 import { generateShareableUrl } from '@/lib/room-share';
-import { buildAgentInviteInstructions } from '@/lib/agent-invite-instructions';
-import { copyTextToClipboard } from '@/lib/copy-text-to-clipboard';
-import { mintJoinTokenFromWs } from '@/lib/mint-join-token-from-ws';
 import {
     roomCodeFieldProps,
     roomCodeOtpSlotClassName,
     roomSecretFieldProps,
 } from '@/lib/room-field-autofill';
-import { resolveRoomPasswordForShare, ROOM_ID_LENGTH, isValidRoomId } from '@vkara/room';
-import { selectRejoinPassword, useRoomRejoinSecretStore } from '@/store/roomRejoinSecretStore';
+import { ROOM_ID_LENGTH, isValidRoomId } from '@vkara/room';
+import { useRoomRejoinSecretStore } from '@/store/roomRejoinSecretStore';
 import { RoomLockControls } from '@/components/room/room-lock-controls';
 import { RoomParticipantsRow } from '@/components/room/room-participants-row';
 
@@ -52,7 +48,7 @@ type RoomSettingsSectionProps = {
 };
 
 export function RoomSettingsSection({ isRemoteLayout }: RoomSettingsSectionProps) {
-    const room = useYouTubeStore((s) => s.room);
+    const { room, storedRejoinPassword, sharePassword } = useRoomShare();
     const { ensureConnectedAndSend, connectionStatus } = useWebSocket();
     const { roomPassword, showPassword, setRoomPassword, setShowPassword } = useRoomSettingsStore();
     const {
@@ -70,23 +66,7 @@ export function RoomSettingsSection({ isRemoteLayout }: RoomSettingsSectionProps
     const locale = useCurrentLocale();
     const isConnected = connectionStatus === 'OPEN';
     const canJoin = isConnected && isValidRoomId(joinRoomId);
-    const myDeviceId = useYouTubeStore((s) => s.participantId);
-    const [agentJoinToken, setAgentJoinToken] = useState<string>();
-    const [agentJoinTokenPending, setAgentJoinTokenPending] = useState(false);
-    const agentJoinTokenRoomRef = useRef<string | undefined>(undefined);
-
-    const isHost = useMemo(() => {
-        if (!room || !myDeviceId) return false;
-        const me = room.participants?.[myDeviceId];
-        return me?.role === 'host' || room.hostDeviceId === myDeviceId;
-    }, [room, myDeviceId]);
-
-    const storedRejoinPassword = useRoomRejoinSecretStore(
-        selectRejoinPassword(room?.id),
-    );
-    const sharePassword = room
-        ? resolveRoomPasswordForShare(room.password, storedRejoinPassword ?? roomPassword)
-        : roomPassword;
+    const { isHost } = useRoomShare();
     const roomHasPassword = Boolean(room?.hasPassword || room?.password || storedRejoinPassword);
     const showQRInPlayer = room?.showQRInPlayer ?? true;
 
@@ -148,102 +128,6 @@ export function RoomSettingsSection({ isRemoteLayout }: RoomSettingsSectionProps
         }
     }, [ensureConnectedAndSend, room?.id]);
 
-    useEffect(() => {
-        if (!room?.id || sharePassword || !isHost || !isConnected) {
-            setAgentJoinToken(undefined);
-            setAgentJoinTokenPending(false);
-            agentJoinTokenRoomRef.current = undefined;
-            return;
-        }
-
-        if (agentJoinTokenRoomRef.current === room.id) {
-            return;
-        }
-
-        let cancelled = false;
-        setAgentJoinTokenPending(true);
-        void mintJoinTokenFromWs(ensureConnectedAndSend).then((token) => {
-            if (cancelled) {
-                return;
-            }
-            if (token) {
-                agentJoinTokenRoomRef.current = room.id;
-                setAgentJoinToken(token);
-            } else {
-                setAgentJoinToken(undefined);
-            }
-            setAgentJoinTokenPending(false);
-        });
-
-        return () => {
-            cancelled = true;
-        };
-    }, [ensureConnectedAndSend, isConnected, isHost, room?.id, sharePassword]);
-
-    const copyAgentInstructions = useCallback(() => {
-        if (!room?.id || typeof window === 'undefined') {
-            return;
-        }
-
-        if (!sharePassword && !isHost) {
-            toast({
-                title: tRoom('copyAgentInstructionsHostOnly'),
-                variant: 'destructive',
-                duration: 2800,
-            });
-            return;
-        }
-
-        if (!sharePassword && agentJoinTokenPending) {
-            toast({
-                title: tRoom('copyAgentInstructionsPreparing'),
-                duration: 1800,
-            });
-            return;
-        }
-
-        if (!sharePassword && !agentJoinToken) {
-            toast({
-                title: tRoom('copyAgentInstructionsFailed'),
-                variant: 'destructive',
-                duration: 2800,
-            });
-            return;
-        }
-
-        const text = buildAgentInviteInstructions({
-            llmsTxtUrl: `${window.location.origin}/llms.txt`,
-            roomId: room.id,
-            locale,
-            password: sharePassword || undefined,
-            joinToken: agentJoinToken,
-        });
-
-        void copyTextToClipboard(text).then((copied) => {
-            if (!copied) {
-                toast({
-                    title: tRoom('copyAgentInstructionsFailed'),
-                    variant: 'destructive',
-                    duration: 2800,
-                });
-                return;
-            }
-
-            toast({
-                title: tRoom('copyAgentInstructionsSuccess'),
-                variant: 'success',
-                duration: 1800,
-            });
-        });
-    }, [
-        agentJoinToken,
-        agentJoinTokenPending,
-        isHost,
-        locale,
-        room?.id,
-        sharePassword,
-        tRoom,
-    ]);
 
     return (
         <SettingsSection
@@ -320,9 +204,6 @@ export function RoomSettingsSection({ isRemoteLayout }: RoomSettingsSectionProps
                             ) : null}
                         </SettingsBlock>
 
-                        <RoomLockControls />
-                        <RoomParticipantsRow />
-
                         <SettingsSubheader>{tSections('invite')}</SettingsSubheader>
                         <SettingsBlock>
                             <div className="flex justify-center">
@@ -363,26 +244,9 @@ export function RoomSettingsSection({ isRemoteLayout }: RoomSettingsSectionProps
                                     </Button>
                                 </div>
                             </div>
-                            <div className="space-y-2">
-                                <Button
-                                    type="button"
-                                    variant="secondary"
-                                    className="w-full gap-2"
-                                    onClick={copyAgentInstructions}
-                                    disabled={
-                                        !sharePassword &&
-                                        isHost &&
-                                        agentJoinTokenPending
-                                    }
-                                >
-                                    <Bot className="h-4 w-4 shrink-0" aria-hidden />
-                                    {tRoom('copyAgentInstructions')}
-                                </Button>
-                                <p className="text-xs text-muted-foreground">
-                                    {tRoom('copyAgentInstructionsHint')}
-                                </p>
-                            </div>
                         </SettingsBlock>
+
+                        <RoomParticipantsRow />
 
                         <SettingsRow
                             label={tRoom('showQRInPlayer')}
@@ -402,9 +266,7 @@ export function RoomSettingsSection({ isRemoteLayout }: RoomSettingsSectionProps
                                 </Select>
                             }
                         />
-                        {isHost ? (
-                            <IdleBackgroundSettings key={room.id} settings={room.idleBackground} />
-                        ) : null}
+                        <RoomLockControls />
                     </SettingsGroup>
 
                     <SettingsActions>

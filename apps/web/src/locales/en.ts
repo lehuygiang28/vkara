@@ -24,6 +24,9 @@ export default {
     'settingsSections.roomHint': 'Applies to the TV and everyone connected',
     'settingsSections.invite': 'Invite',
     'settingsSections.createRoom': 'Create new room',
+    'settingsSections.advanced': 'Advanced',
+    'settingsSections.advancedHint': 'Technical options most people never change',
+    'settingsSections.idleBackgroundHint': 'Host only. Background video while the room is idle',
     'settingsSections.connectHint': 'Create or join a room to control the TV together.',
 
     'toast.playNowHandler': 'Play now',
@@ -455,6 +458,7 @@ export default {
     'tvPage.queue': 'Queue',
     'tvPage.settings': 'Settings',
     'tvPage.controls': 'Playback controls',
+    'tvPage.moreSettings': 'More settings',
     'tvPage.close': 'Close',
     'tvPage.queueEmpty': 'Queue is empty. Add songs from your phone.',
     'tvPage.queueCount': '{count} videos',

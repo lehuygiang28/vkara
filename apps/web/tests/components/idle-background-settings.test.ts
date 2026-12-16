@@ -1,10 +1,11 @@
 // @vitest-environment happy-dom
 import { ok } from 'node:assert/strict';
-import React, { act, createElement as h } from 'react';
+import React, { act, createElement as h, Fragment } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { ErrorCode } from '@vkara/room';
+import { AdvancedSettingsSections } from '@/components/settings/advanced-settings-section';
 import { RoomSettingsSection } from '@/components/settings/room-settings-section';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { useWebSocketStore } from '@/store/websocketStore';
@@ -24,6 +25,7 @@ vi.mock('@/locales/client', () => ({
     useCurrentLocale: () => 'en',
 }));
 vi.mock('@/hooks/use-toast', () => ({ toast: (value: unknown) => toast(value) }));
+vi.mock('@/hooks/use-whisper-available', () => ({ useWhisperAvailable: () => ({ checked: true, whisperAvailable: false }) }));
 vi.mock('@/lib/mint-join-token-from-ws', () => ({ mintJoinTokenFromWs: async () => undefined }));
 vi.mock('react-qrcode-logo', () => ({ QRCode: () => null }));
 
@@ -64,7 +66,12 @@ afterEach(() => {
 
 async function render() {
     await act(async () =>
-        root.render(h(TooltipProvider, null, h(RoomSettingsSection, { isRemoteLayout: true }))),
+        root.render(
+            h(TooltipProvider, null, h(Fragment, null,
+                h(RoomSettingsSection, { isRemoteLayout: true }),
+                h(AdvancedSettingsSections),
+            )),
+        ),
     );
 }
 
