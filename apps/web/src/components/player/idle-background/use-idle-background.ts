@@ -5,7 +5,6 @@ import { useIdleSound } from './idle-sound';
 import { idleSourceKey, type IdleSource } from './idle-source';
 import { loadIdleSource } from './idle-source-client';
 import { DEFAULT_IDLE_START_SECONDS } from './idle-playlist-order';
-import { publishIdlePlaybackOptions } from './idle-playback-options';
 import { IDLE_OVERLAY_AUTO_HIDE_MS } from './use-idle-overlay-auto-hide';
 
 // Compare playlist contents across room snapshots, which deserialize fresh objects and arrays.
@@ -37,14 +36,10 @@ export function useIdleBackground(
     muted: boolean;
     toggleMuted: () => void;
     timeoutMs: number;
+    shuffle: boolean;
+    startAtSeconds: number;
 } {
-    const { enabled, defaultMuted, timeoutMs, listId, videoIds } = settings;
-    // The hosts render <IdleBackgroundPlayer> without playback props and live outside this
-    // folder, so publish the room's playback options here for the player to read.
-    publishIdlePlaybackOptions({
-        shuffle: settings.shuffle ?? true,
-        startAtSeconds: settings.startAtSeconds ?? DEFAULT_IDLE_START_SECONDS,
-    });
+    const { enabled, defaultMuted, timeoutMs, listId, videoIds, shuffle, startAtSeconds } = settings;
 
     const [hasBeenIdle, setHasBeenIdle] = useState(idle);
     const [serverSource, setServerSource] = useState<IdleSource | null>(null);
@@ -89,5 +84,7 @@ export function useIdleBackground(
         muted,
         toggleMuted: toggle,
         timeoutMs,
+        shuffle,
+        startAtSeconds,
     };
 }

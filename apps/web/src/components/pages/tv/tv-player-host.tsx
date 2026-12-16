@@ -428,6 +428,8 @@ function TvPlayerHostInner({ onOpenSettingsAction }: TvPlayerHostProps) {
                     onFailure={idleBackground.onFailure}
                     onPlaying={idleBackground.onPlaying}
                     muted={idleBackground.muted}
+                    shuffle={idleBackground.shuffle}
+                    startAtSeconds={idleBackground.startAtSeconds}
                 />
             ) : null}
 

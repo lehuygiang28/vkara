@@ -48,7 +48,12 @@ function IdleScreen() {
     if (!background.active) return null;
     return h(Fragment, null,
         h('button', { onClick: background.toggleMuted }),
-        h(IdleBackgroundPlayer, { source: background.source, muted: background.muted }),
+        h(IdleBackgroundPlayer, {
+            source: background.source,
+            muted: background.muted,
+            shuffle: background.shuffle,
+            startAtSeconds: background.startAtSeconds,
+        }),
     );
 }
 
@@ -506,5 +511,22 @@ describe('room shuffle and start offset reach the player through the host hook',
         ready(second);
         playing(second);
         expect(second.seekTo).toHaveBeenCalledExactlyOnceWith(20, true);
+    });
+});
+
+describe('host wiring', () => {
+    const pagesDir = new NodeURL('../../../../src/components/pages/', import.meta.url);
+    it.each(['tv/tv-player-host.tsx', 'youtube/PlayerColumn.tsx'])(
+        'passes the room shuffle and start offset to the idle player in %s',
+        (file) => {
+            const source = readFileSync(fileURLToPath(new NodeURL(file, pagesDir)), 'utf8');
+            expect(source).toContain('shuffle={idleBackground.shuffle}');
+            expect(source).toContain('startAtSeconds={idleBackground.startAtSeconds}');
+        },
+    );
+
+    it('keeps no module-level playback state in the idle-background folder', () => {
+        const idleDir = new NodeURL('../../../../src/components/player/idle-background/', import.meta.url);
+        expect(readdirSync(idleDir)).not.toContain('idle-playback-options.ts');
     });
 });
