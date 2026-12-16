@@ -68,6 +68,8 @@ export const idleBackgroundSettingsSchema = z
         enabled: z.boolean().nullish(),
         defaultMuted: z.boolean().nullish(),
         autoHideMinutes: z.number().int().min(1).max(60).nullish(),
+        shuffle: z.boolean().nullish(),
+        startAtSeconds: z.number().int().min(0).max(600).nullish(),
     })
     .strict();
 

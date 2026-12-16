@@ -433,3 +433,78 @@ describe('IdleBackgroundPlayer', () => {
         },
     );
 });
+
+describe('room shuffle and start offset reach the player through the host hook', () => {
+    function playbackPlayer(index = 0) {
+        return {
+            ...makePlayer(),
+            getPlaylist: vi.fn(() => ['a', 'b', 'c', 'd']),
+            getPlaylistIndex: vi.fn(() => index),
+            getDuration: vi.fn(() => 120),
+            seekTo: vi.fn(),
+        };
+    }
+    function playing(player: ReturnType<typeof playbackPlayer>) {
+        act(() => youtube.props?.onStateChange?.({ target: player, data: YT_STATE.PLAYING }));
+    }
+    async function mountRoom(idleBackground: Record<string, unknown>) {
+        act(() => useYouTubeStore.setState({ room: createTestPersistedRoom({ idleBackground }) }));
+        await act(async () => root?.render(h(IdleScreen)));
+    }
+
+    afterEach(() => {
+        vi.spyOn(Math, 'random').mockRestore();
+    });
+
+    it('uses the defaults: shuffled order and a 10 second start', async () => {
+        vi.spyOn(Math, 'random').mockReturnValue(0);
+        await mountRoom({});
+        const player = playbackPlayer(0);
+        ready(player);
+        playing(player);
+        expect(player.playVideoAt).toHaveBeenCalledExactlyOnceWith(1);
+        player.getPlaylistIndex.mockReturnValue(1);
+        playing(player);
+        expect(player.seekTo).toHaveBeenCalledExactlyOnceWith(10, true);
+    });
+
+    it('keeps playlist order when the room turns shuffle off', async () => {
+        vi.spyOn(Math, 'random').mockReturnValue(0);
+        await mountRoom({ shuffle: false });
+        const player = playbackPlayer(0);
+        ready(player);
+        playing(player);
+        expect(player.playVideoAt).not.toHaveBeenCalled();
+        act(() => youtube.props?.onStateChange?.({ target: player, data: YT_STATE.ENDED }));
+        expect(player.playVideoAt).toHaveBeenCalledExactlyOnceWith(1);
+    });
+
+    it('starts at the room start offset', async () => {
+        await mountRoom({ shuffle: false, startAtSeconds: 30 });
+        const player = playbackPlayer(0);
+        ready(player);
+        playing(player);
+        expect(player.seekTo).toHaveBeenCalledExactlyOnceWith(30, true);
+    });
+
+    it('never seeks when the room start offset is 0', async () => {
+        await mountRoom({ shuffle: false, startAtSeconds: 0 });
+        const player = playbackPlayer(0);
+        ready(player);
+        playing(player);
+        expect(player.seekTo).not.toHaveBeenCalled();
+    });
+
+    it('applies a changed room offset on remount', async () => {
+        await mountRoom({ shuffle: false, startAtSeconds: 0 });
+        const first = playbackPlayer(0);
+        ready(first);
+        playing(first);
+        expect(first.seekTo).not.toHaveBeenCalled();
+        await mountRoom({ shuffle: false, startAtSeconds: 20 });
+        const second = playbackPlayer(0);
+        ready(second);
+        playing(second);
+        expect(second.seekTo).toHaveBeenCalledExactlyOnceWith(20, true);
+    });
+});

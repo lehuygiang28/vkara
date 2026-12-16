@@ -14,6 +14,9 @@ describe('setIdleBackgroundSettings', () => {
             autoHideMinutes: 60,
         },
         { playlistUrl: null, enabled: null, defaultMuted: null, autoHideMinutes: null },
+        { shuffle: false, startAtSeconds: 0 },
+        { shuffle: true, startAtSeconds: 600 },
+        { shuffle: null, startAtSeconds: null },
         { playlistUrl: '' },
     ])('parses optional settings and resets: %j', (settings) => {
         const message = { ...base, type, settings };
@@ -32,6 +35,13 @@ describe('setIdleBackgroundSettings', () => {
         { autoHideMinutes: 0 },
         { autoHideMinutes: 61 },
         { autoHideMinutes: 1.5 },
+        { shuffle: 'true' },
+        { shuffle: 1 },
+        { startAtSeconds: -1 },
+        { startAtSeconds: 601 },
+        { startAtSeconds: 1.5 },
+        { startAtSeconds: '10' },
+        { startAtSeconds: NaN },
     ])('rejects malformed settings: %j', (settings) => {
         expect(wsClientMessageSchema.safeParse({ ...base, type, settings }).success).toBe(false);
     });

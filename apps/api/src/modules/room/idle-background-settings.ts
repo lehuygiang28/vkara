@@ -17,7 +17,7 @@ export function validateIdleBackgroundSettings(
         );
     }
 
-    const { playlistUrl, enabled, defaultMuted, autoHideMinutes } = parsed.data;
+    const { playlistUrl, enabled, defaultMuted, autoHideMinutes, shuffle, startAtSeconds } = parsed.data;
     const url = playlistUrl?.trim();
     if (url && url.length > 500) {
         throw new RoomError(
@@ -46,5 +46,9 @@ export function validateIdleBackgroundSettings(
     else if (defaultMuted !== undefined) next.defaultMuted = defaultMuted;
     if (autoHideMinutes === null) delete next.autoHideMinutes;
     else if (autoHideMinutes !== undefined) next.autoHideMinutes = autoHideMinutes;
+    if (shuffle === null) delete next.shuffle;
+    else if (shuffle !== undefined) next.shuffle = shuffle;
+    if (startAtSeconds === null) delete next.startAtSeconds;
+    else if (startAtSeconds !== undefined) next.startAtSeconds = startAtSeconds;
     return Object.keys(next).length ? next : undefined;
 }

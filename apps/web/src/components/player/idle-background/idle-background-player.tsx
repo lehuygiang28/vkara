@@ -7,7 +7,7 @@ import { cn } from '@/lib/utils';
 
 import { createIdlePlaylistController } from './idle-playlist-controller';
 import { idleSourceKey, normalizeIdleSource, type IdleSource } from './idle-source';
-import { DEFAULT_IDLE_START_SECONDS } from './idle-playlist-order';
+import { readIdlePlaybackOptions } from './idle-playback-options';
 
 const RETRY_INPUT = ['keydown', 'pointerdown', 'pointermove', 'touchstart', 'wheel'];
 
@@ -16,8 +16,8 @@ export function IdleBackgroundPlayer({
     onFailure,
     onPlaying,
     muted = true,
-    shuffle = true,
-    startAtSeconds = DEFAULT_IDLE_START_SECONDS,
+    shuffle: shuffleProp,
+    startAtSeconds: startAtSecondsProp,
     className,
 }: {
     source: IdleSource | null | undefined;
@@ -29,6 +29,9 @@ export function IdleBackgroundPlayer({
     className?: string;
 }) {
     const normalized = useMemo(() => normalizeIdleSource(source), [source]);
+    const roomOptions = readIdlePlaybackOptions();
+    const shuffle = shuffleProp ?? roomOptions.shuffle;
+    const startAtSeconds = startAtSecondsProp ?? roomOptions.startAtSeconds;
     if (!normalized) return null;
 
     return (

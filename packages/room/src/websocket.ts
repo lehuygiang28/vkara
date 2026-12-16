@@ -49,6 +49,8 @@ export type IdleBackgroundSettings = {
     enabled?: boolean;
     defaultMuted?: boolean;
     autoHideMinutes?: number;
+    shuffle?: boolean;
+    startAtSeconds?: number;
 };
 
 export interface Room {

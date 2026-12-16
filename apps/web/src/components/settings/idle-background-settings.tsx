@@ -5,6 +5,7 @@ import { useEffect, useId, useRef } from 'react';
 import type { IdleBackgroundSettings as RoomIdleSettings, RawClientMessage } from '@vkara/room';
 import { SettingsRow } from '@/components/settings/settings-row';
 import { SettingsBlock, SettingsSubheader } from '@/components/settings/settings-section';
+import { DEFAULT_IDLE_START_SECONDS } from '@/components/player/idle-background/idle-playlist-order';
 import { IDLE_OVERLAY_AUTO_HIDE_MS } from '@/components/player/idle-background/use-idle-overlay-auto-hide';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -55,6 +56,7 @@ export function IdleBackgroundSettings({ settings }: { settings?: RoomIdleSettin
 
     const playlistUrl = settings?.playlistUrl ?? '';
     const autoHideMinutes = settings?.autoHideMinutes ?? IDLE_OVERLAY_AUTO_HIDE_MS / 60_000;
+    const startAtSeconds = settings?.startAtSeconds ?? DEFAULT_IDLE_START_SECONDS;
 
     return (
         <>
@@ -81,7 +83,63 @@ export function IdleBackgroundSettings({ settings }: { settings?: RoomIdleSettin
                     />
                 }
             />
+            <SettingsRow
+                label={t('idleBackgroundShuffle')}
+                htmlFor={`${id}-shuffle`}
+                control={
+                    <Switch
+                        id={`${id}-shuffle`}
+                        checked={settings?.shuffle ?? true}
+                        onCheckedChange={(shuffle) => send({ shuffle })}
+                    />
+                }
+            />
             <SettingsBlock>
+                <form
+                    key={startAtSeconds}
+                    className="space-y-2"
+                    onSubmit={(event) => {
+                        event.preventDefault();
+                        const seconds = Number(
+                            new FormData(event.currentTarget).get('startAtSeconds'),
+                        );
+                        if (Number.isInteger(seconds) && seconds >= 0 && seconds <= 600) {
+                            send({ startAtSeconds: seconds });
+                        }
+                    }}
+                >
+                    <Label htmlFor={`${id}-start`}>{t('idleBackgroundStartAtSeconds')}</Label>
+                    <Input
+                        id={`${id}-start`}
+                        name="startAtSeconds"
+                        type="number"
+                        defaultValue={startAtSeconds}
+                        min={0}
+                        max={600}
+                        step={1}
+                        required
+                    />
+                    <div className="flex flex-wrap gap-2">
+                        <Button
+                            type="submit"
+                            size="sm"
+                            aria-label={t('idleBackgroundSaveStartAt')}
+                        >
+                            {t('idleBackgroundSave')}
+                        </Button>
+                        <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={(event) => {
+                                event.currentTarget.form?.reset();
+                                send({ startAtSeconds: null });
+                            }}
+                        >
+                            {t('idleBackgroundResetStartAt')}
+                        </Button>
+                    </div>
+                </form>
                 <form
                     key={playlistUrl}
                     className="space-y-2"

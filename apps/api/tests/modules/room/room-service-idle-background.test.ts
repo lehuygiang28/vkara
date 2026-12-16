@@ -167,6 +167,68 @@ describe('idle background room updates', () => {
         expect(publish.mock.lastCall?.[1]).not.toHaveProperty('room.idleBackground');
     });
 
+    it('stores shuffle and startAtSeconds and resets each to its default with null', async () => {
+        await act(host, {
+            type: 'setIdleBackgroundSettings',
+            settings: { shuffle: false, startAtSeconds: 30 },
+        });
+        expect(JSON.parse(stored).idleBackground).toEqual({ shuffle: false, startAtSeconds: 30 });
+        expect(publish).toHaveBeenCalledExactlyOnceWith(roomId, {
+            type: 'roomUpdate',
+            room: expect.objectContaining({ idleBackground: { shuffle: false, startAtSeconds: 30 } }),
+        });
+        await act(host, {
+            type: 'setIdleBackgroundSettings',
+            settings: { startAtSeconds: 0 },
+        });
+        expect(JSON.parse(stored).idleBackground).toEqual({ shuffle: false, startAtSeconds: 0 });
+        await act(host, {
+            type: 'setIdleBackgroundSettings',
+            settings: { shuffle: null },
+        });
+        expect(JSON.parse(stored).idleBackground).toEqual({ startAtSeconds: 0 });
+        await act(host, {
+            type: 'setIdleBackgroundSettings',
+            settings: { startAtSeconds: null },
+        });
+        expect(JSON.parse(stored)).not.toHaveProperty('idleBackground');
+    });
+
+    it('rejects shuffle or startAtSeconds changes from a member', async () => {
+        const before = stored;
+        await expect(
+            act(member, {
+                type: 'setIdleBackgroundSettings',
+                settings: { shuffle: false, startAtSeconds: 20 },
+            }),
+        ).rejects.toMatchObject({ code: ErrorCode.NOT_HOST });
+        expect(stored).toBe(before);
+        expect(publish).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        { shuffle: 'false' },
+        { shuffle: 0 },
+        { startAtSeconds: -1 },
+        { startAtSeconds: 601 },
+        { startAtSeconds: 2.5 },
+        { startAtSeconds: '10' },
+    ])('rejects invalid shuffle or startAtSeconds atomically: %j', async (invalid) => {
+        await act(host, { type: 'setIdleBackgroundSettings', settings: { shuffle: false } });
+        publish.mockClear();
+        const before = stored;
+        await expect(
+            service.handleMessage(host, {
+                id: 'request',
+                timestamp: 1,
+                type: 'setIdleBackgroundSettings',
+                settings: { startAtSeconds: 5, ...invalid },
+            } as ClientMessage),
+        ).rejects.toMatchObject({ code: ErrorCode.INVALID_MESSAGE });
+        expect(stored).toBe(before);
+        expect(publish).not.toHaveBeenCalled();
+    });
+
     it('keeps idleBackground absent from existing messages for an unconfigured room', async () => {
         await act(member, { type: 'setShowQRInPlayer', show: false });
         expect(JSON.parse(stored)).not.toHaveProperty('idleBackground');

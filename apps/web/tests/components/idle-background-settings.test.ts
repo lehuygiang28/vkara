@@ -182,3 +182,53 @@ it('shows a toast only for a server error tied to a settings request', async () 
         }),
     );
 });
+
+it('shows shuffle on and start at 10 seconds by default', async () => {
+    await render();
+    expect(control('idleBackgroundShuffle').getAttribute('aria-checked')).toBe('true');
+    expect(control('idleBackgroundStartAtSeconds')).toHaveProperty('value', '10');
+});
+
+it('shows the room shuffle and start offset', async () => {
+    useYouTubeStore.setState({
+        room: { ...room, idleBackground: { shuffle: false, startAtSeconds: 25 } },
+    });
+    await render();
+    expect(control('idleBackgroundShuffle').getAttribute('aria-checked')).toBe('false');
+    expect(control('idleBackgroundStartAtSeconds')).toHaveProperty('value', '25');
+});
+
+it('sends shuffle changes from the switch', async () => {
+    await render();
+    act(() => control('idleBackgroundShuffle').click());
+    expect(send.mock.calls).toEqual([
+        [{ type: 'setIdleBackgroundSettings', settings: { shuffle: false } }],
+    ]);
+});
+
+it('rejects invalid start offsets and can save or reset valid ones', async () => {
+    await render();
+    const save = button('idleBackgroundSaveStartAt');
+    for (const invalid of ['-1', '601', '1.5', '']) {
+        enter('idleBackgroundStartAtSeconds', invalid);
+        act(() => save.click());
+        expect(send).not.toHaveBeenCalled();
+    }
+    enter('idleBackgroundStartAtSeconds', '0');
+    act(() => save.click());
+    enter('idleBackgroundStartAtSeconds', '600');
+    act(() => save.click());
+    act(() => button('idleBackgroundResetStartAt').click());
+    expect(send.mock.calls).toEqual([
+        [{ type: 'setIdleBackgroundSettings', settings: { startAtSeconds: 0 } }],
+        [{ type: 'setIdleBackgroundSettings', settings: { startAtSeconds: 600 } }],
+        [{ type: 'setIdleBackgroundSettings', settings: { startAtSeconds: null } }],
+    ]);
+});
+
+it('hides shuffle and start offset from a non-host', async () => {
+    useYouTubeStore.setState({ participantId: 'guest' });
+    await render();
+    expect(container.textContent).not.toContain('idleBackgroundShuffle');
+    expect(container.textContent).not.toContain('idleBackgroundStartAtSeconds');
+});
