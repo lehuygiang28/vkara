@@ -1,4 +1,4 @@
-import { expect, test, type Browser, type Page } from '@playwright/test';
+import { expect, test, type Browser, type Locator, type Page } from '@playwright/test';
 import type { ServerMessage } from '@vkara/room';
 
 import type { IdleSource } from '@/components/player/idle-background/idle-source';
@@ -317,6 +317,14 @@ function readSavedMutePreference(page: Page) {
 
 async function readSeeks(page: Page) {
     return page.evaluate(() => (window as unknown as { __e2eSeeks?: number[] }).__e2eSeeks ?? []);
+}
+
+/** Opens a collapsible settings section (collapsed by default) by its header. */
+async function expandSection(page: Page | Locator, title: string) {
+    const toggle = page.getByRole('button', { name: title, exact: true });
+    await expect(toggle).toBeVisible({ timeout: PLAYER_TIMEOUT });
+    if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
 }
 
 function idlePlayer(page: Page) {
@@ -641,6 +649,7 @@ test.describe('room idle settings', () => {
         await expect(roomLabel).toBeVisible({ timeout: ROOM_TIMEOUT });
         const roomId = (await roomLabel.innerText()).slice(-4);
         await qrWrapper.getByRole('button', { name: /opens room settings/i }).click();
+        await expandSection(page, settingsHeading);
         await expect(page.getByLabel(playlistLabel)).toBeVisible({ timeout: PLAYER_TIMEOUT });
         return roomId;
     }
@@ -794,32 +803,94 @@ test.describe('room idle settings', () => {
         const hostContext = await browser.newContext({ serviceWorkers: 'block' });
         try {
             // The first remote in a TV-created room becomes a co-host and keeps that seat active.
-            const host = await joinRemoteAndOpenSettings(
-                await hostContext.newPage(),
-                creator,
-                roomId,
-            );
-            await expect(host.getByText(settingsHeading, { exact: true })).toBeVisible();
+            const hostPage = await hostContext.newPage();
+            const host = await joinRemoteAndOpenSettings(hostPage, creator, roomId);
+            // Idle background is its own collapsible section after the room and device sections.
+            await expect(hostPage.getByText(settingsHeading, { exact: true })).toBeVisible();
             await expect(host.getByRole('switch', { name: 'Lock room' })).toBeVisible();
-            await expect(host.getByLabel(playlistLabel)).toBeVisible();
+            await expandSection(hostPage, settingsHeading);
+            await expect(hostPage.getByLabel(playlistLabel)).toBeVisible();
 
             const memberContext = await browser.newContext({ serviceWorkers: 'block' });
             try {
-                const member = await joinRemoteAndOpenSettings(
-                    await memberContext.newPage(),
-                    creator,
-                    roomId,
-                );
+                const memberPage = await memberContext.newPage();
+                const member = await joinRemoteAndOpenSettings(memberPage, creator, roomId);
                 await expect(member.getByRole('button', { name: 'Leave Room' })).toBeVisible();
                 await expect(member.getByRole('switch', { name: 'Lock room' })).toHaveCount(0);
-                await expect(member.getByText(settingsHeading, { exact: true })).toHaveCount(0);
-                await expect(member.getByLabel(playlistLabel)).toHaveCount(0);
-                await expect(host.getByLabel(playlistLabel)).toBeVisible();
+                await expect(memberPage.getByText(settingsHeading, { exact: true })).toHaveCount(0);
+                await expect(memberPage.getByLabel(playlistLabel)).toHaveCount(0);
+                await expect(hostPage.getByLabel(playlistLabel)).toBeVisible();
             } finally {
                 await memberContext.close();
             }
         } finally {
             await hostContext.close();
         }
+    });
+});
+
+test.describe('settings sections', () => {
+    test.use({ viewport: { width: 1280, height: 720 }, serviceWorkers: 'block' });
+
+    test('/ keeps advanced sections collapsed by default and remembers them across reloads', async ({ page }) => {
+        const { qrWrapper } = await openIdleRoom(page, '/en');
+        await qrWrapper.getByRole('button', { name: /opens room settings/i }).click();
+        const idle = page.getByRole('button', { name: 'Idle background', exact: true });
+        const advanced = page.getByRole('button', { name: 'Advanced', exact: true });
+        await expect(idle).toHaveAttribute('aria-expanded', 'false', { timeout: PLAYER_TIMEOUT });
+        await expect(advanced).toHaveAttribute('aria-expanded', 'false');
+        await expect(page.getByLabel('YouTube playlist URL')).toBeHidden();
+        await expect(page.getByRole('button', { name: 'Copy agent instructions' })).toBeHidden();
+
+        const headings = await page.locator('section:visible > div h2').allInnerTexts();
+        expect(headings.map((heading) => heading.trim().toLowerCase())).toEqual([
+            'room',
+            'this device',
+            'idle background',
+            'advanced',
+        ]);
+
+        await advanced.click();
+        await expect(advanced).toHaveAttribute('aria-expanded', 'true');
+        await expect(page.getByRole('button', { name: 'Copy agent instructions' })).toBeVisible();
+        expect(await page.evaluate(() => localStorage.getItem('vkara:settingsSection:advanced'))).toBe('1');
+
+        await page.reload({ waitUntil: 'domcontentloaded' });
+        await idleScreen(page).qrWrapper.getByRole('button', { name: /opens room settings/i }).click({ timeout: ROOM_TIMEOUT });
+        await expect(page.getByRole('button', { name: 'Advanced', exact: true })).toHaveAttribute('aria-expanded', 'true', { timeout: PLAYER_TIMEOUT });
+        await expect(page.getByRole('button', { name: 'Idle background', exact: true })).toHaveAttribute('aria-expanded', 'false');
+    });
+
+    test('/tv opens and closes More settings with the D-pad without losing focus', async ({ page }) => {
+        await openIdleRoom(page, '/en/tv');
+        await page.keyboard.press('Enter');
+        await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible({ timeout: PLAYER_TIMEOUT });
+        const focused = page.locator('.tv-settings-scroll [data-focused="true"]');
+        await expect(focused).toContainText('Show QR on TV');
+
+        const more = page.locator('[data-tv-settings-section]');
+        const expanded = more.locator('[aria-expanded]');
+        for (let step = 0; step < 6 && !(await more.locator('[data-focused="true"]').count()); step++) {
+            await page.keyboard.press('ArrowDown');
+        }
+        await expect(focused).toContainText('More settings');
+        await expect(expanded).toHaveAttribute('aria-expanded', 'false');
+        await expect(page.getByText('Language', { exact: true })).toHaveCount(0);
+
+        await page.keyboard.press('Enter');
+        await expect(expanded).toHaveAttribute('aria-expanded', 'true');
+        await expect(focused).toContainText('More settings');
+        await page.keyboard.press('ArrowDown');
+        await expect(focused).toContainText('Language');
+        await page.keyboard.press('ArrowUp');
+        await expect(focused).toContainText('More settings');
+
+        await page.keyboard.press('Enter');
+        await expect(expanded).toHaveAttribute('aria-expanded', 'false');
+        await expect(focused).toContainText('More settings');
+        await page.keyboard.press('ArrowDown');
+        await expect(focused).toContainText('Leave Room');
+        await page.keyboard.press('ArrowUp');
+        await expect(focused).toContainText('More settings');
     });
 });
