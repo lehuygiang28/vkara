@@ -333,8 +333,14 @@ function SettingsCollapsible({
                         <span className={tvSettingsIconPlate(focused)}>
                             <SlidersHorizontal className="h-6 w-6" strokeWidth={2.5} aria-hidden />
                         </span>
-                        <div className="min-w-0 flex-1 text-left">
-                            <p className={tvSettingsLabel(focused)} aria-expanded={open}>
+                        <div
+                            className="min-w-0 flex-1 text-left"
+                            ref={(node) => {
+                                // aria-expanded belongs on the focusable header (the TvFocusable root).
+                                node?.parentElement?.setAttribute('aria-expanded', String(open));
+                            }}
+                        >
+                            <p className={tvSettingsLabel(focused)}>
                                 {label}
                             </p>
                         </div>

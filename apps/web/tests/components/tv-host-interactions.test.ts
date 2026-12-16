@@ -826,10 +826,12 @@ it('returns focus to Participants when moving up from an empty TV roster', async
     expect(send).not.toHaveBeenCalled();
 });
 
+function moreSettingsHeader() {
+    return container.querySelector('[data-tv-settings-section] [data-focused]');
+}
+
 function moreSettingsExpanded() {
-    return container
-        .querySelector('[data-tv-settings-section] [aria-expanded]')
-        ?.getAttribute('aria-expanded');
+    return moreSettingsHeader()?.getAttribute('aria-expanded');
 }
 
 it('opens and closes More settings with the remote, keeps focus on its header, and remembers the state', async () => {
@@ -847,6 +849,9 @@ it('opens and closes More settings with the remote, keeps focus on its header, a
     expect([...positions].sort((a, b) => a - b)).toEqual(positions);
     expect(moreSettingsExpanded()).toBe('false');
     expect(text).not.toContain('languageEnglish');
+    // aria-expanded sits on the focusable header, not on the label text.
+    expect(moreSettingsHeader()?.contains(container.querySelector('[data-tv-settings-section] [aria-expanded]'))).toBe(true);
+    expect(container.querySelector('[data-tv-settings-section] p[aria-expanded]')).toBeNull();
 
     await remote(13, keys.settingsMore);
     expect(moreSettingsExpanded()).toBe('true');
