@@ -21,6 +21,7 @@ export const TV_FOCUS_KEYS = {
     settingsCloseRoom: 'TV_SETTINGS_CLOSE_ROOM',
     settingsLock: 'TV_SETTINGS_LOCK',
     settingsParticipants: 'TV_SETTINGS_PARTICIPANTS',
+    settingsMore: 'TV_SETTINGS_MORE',
     lobby: 'TV_LOBBY',
     lobbyCreate: 'TV_LOBBY_CREATE',
     lobbySettings: 'TV_LOBBY_SETTINGS',

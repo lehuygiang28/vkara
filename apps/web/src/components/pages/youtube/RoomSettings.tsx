@@ -3,6 +3,7 @@
 import { useEffect } from 'react';
 
 import { CreatorCredit } from '@/components/creator-credit';
+import { AdvancedSettingsSections } from '@/components/settings/advanced-settings-section';
 import { DeviceSettingsSection } from '@/components/settings/device-settings-section';
 import { RoomSettingsSection } from '@/components/settings/room-settings-section';
 import { ScrollArea } from '@/components/ui/scroll-area';
@@ -35,6 +36,7 @@ export function RoomSettings() {
 
                     <RoomSettingsSection isRemoteLayout={isRemoteLayout} />
                     <DeviceSettingsSection />
+                    <AdvancedSettingsSections />
                     <CreatorCredit />
                     <RemoteScrollInsetSpacer />
                 </div>

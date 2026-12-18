@@ -1,5 +1,6 @@
 'use client';
 
+import { useLayoutEffect, useRef } from 'react';
 import { QRCode } from 'react-qrcode-logo';
 import { motion, useReducedMotion } from 'framer-motion';
 
@@ -8,7 +9,42 @@ import { resolveRoomPasswordForShare } from '@vkara/room';
 import { useScopedI18n } from '@/locales/client';
 import { cn } from '@/lib/utils';
 import { TvFocusable } from '@/components/pages/tv/tv-focusable';
+import { IdleSoundToggle } from '@/components/player/idle-background/idle-sound-toggle';
 import { tvDefaultFocusLeaf } from '@/lib/tv-focus-styles';
+
+/**
+ * inert blurs whatever inside the overlay had focus. Remember it before the overlay hides
+ * and give focus back when it is revealed, so the next key activates the control again.
+ */
+function useIdleOverlayFocusRestore(hidden: boolean) {
+    const ref = useRef<HTMLDivElement>(null);
+    const saved = useRef<HTMLElement | null>(null);
+    const wasHidden = useRef(false);
+
+    // Runs during render, before React applies inert and the browser blurs the focused child.
+    if (typeof document !== 'undefined' && hidden && !wasHidden.current) {
+        const active = document.activeElement;
+        saved.current =
+            active instanceof HTMLElement && ref.current?.contains(active) ? active : null;
+    }
+
+    useLayoutEffect(() => {
+        if (hidden) {
+            const active = document.activeElement;
+            if (active instanceof HTMLElement && ref.current?.contains(active)) active.blur();
+        } else if (wasHidden.current && saved.current) {
+            const target = saved.current;
+            saved.current = null;
+            const active = document.activeElement;
+            if (target.isConnected && (active === document.body || active === null)) {
+                target.focus({ preventScroll: true });
+            }
+        }
+        wasHidden.current = hidden;
+    }, [hidden]);
+
+    return ref;
+}
 
 const IDLE_QR_SIZE = 200;
 const IDLE_QR_SIZE_LG = 240;
@@ -21,6 +57,10 @@ type TvPlayerQrZoneProps = {
     locale: 'vi' | 'en';
     showQR: boolean;
     isIdle: boolean;
+    /** Let the video behind the idle QR zone show through. Defaults to false. */
+    transparentBackground?: boolean;
+    overlayHidden?: boolean;
+    soundToggle?: { muted: boolean; onToggle: () => void; focusKey?: string };
     /** Side-by-side “this device” layout: smaller QR, no phone-only steps. */
     compact?: boolean;
     /** Room for sticky mode switch on narrow viewports. */
@@ -56,6 +96,9 @@ export function TvPlayerQrZone({
     locale,
     showQR,
     isIdle,
+    transparentBackground = false,
+    overlayHidden,
+    soundToggle,
     compact = false,
     reserveFooterSpace = false,
     disableLayoutMorph = false,
@@ -67,6 +110,9 @@ export function TvPlayerQrZone({
     const t = useScopedI18n('youtubePage');
     const reduceMotion = useReducedMotion();
     const staticLayout = disableLayoutMorph || reduceMotion;
+    const overlayRef = useIdleOverlayFocusRestore(
+        isIdle && transparentBackground && overlayHidden === true,
+    );
 
     const shareUrl = generateShareableUrl({
         roomId,
@@ -195,6 +241,7 @@ export function TvPlayerQrZone({
     );
 
     if (isIdle) {
+        const hidden = transparentBackground && overlayHidden === true;
         const qrBlock = spatialFocusKey ? (
             <TvFocusable
                 focusKey={spatialFocusKey}
@@ -247,15 +294,24 @@ export function TvPlayerQrZone({
 
         return (
             <div
+                ref={overlayRef}
+                aria-hidden={hidden || undefined}
+                inert={hidden || undefined}
                 className={cn(
-                    'absolute inset-0 z-[5] flex overflow-y-auto overscroll-y-contain bg-background px-4 py-safe-offset sm:px-8',
+                    'absolute inset-0 z-[5] flex overflow-y-auto overscroll-y-contain px-4 py-safe-offset sm:px-8',
+                    transparentBackground
+                        ? 'tv-idle-qr-zone--over-video bg-transparent'
+                        : 'bg-background',
                     compact
                         ? 'items-start justify-center lg:items-center lg:px-10 lg:py-10'
                         : 'items-start justify-center pt-4 sm:items-center sm:justify-center sm:py-8',
                     reserveFooterSpace && 'pb-28',
+                    transparentBackground && overlayHidden !== undefined && (hidden
+                        ? 'pointer-events-none opacity-0 transition-opacity duration-700'
+                        : 'opacity-100'),
                 )}
             >
-                {!staticLayout ? (
+                {!staticLayout && !transparentBackground ? (
                     <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_30%,rgb(39_39_42_/_0.55),transparent_65%)]" />
                 ) : null}
 
@@ -339,6 +395,18 @@ export function TvPlayerQrZone({
                         <div className="flex flex-col items-center">{textBlock}</div>
                     ) : null}
                 </Shell>
+                {soundToggle ? (
+                    <IdleSoundToggle
+                        {...soundToggle}
+                        locale={locale}
+                        className={cn(
+                            'absolute right-safe-offset z-[2]',
+                            reserveFooterSpace
+                                ? 'bottom-[calc(var(--safe-bottom)+7rem)]'
+                                : 'bottom-[calc(var(--safe-bottom)+1rem)]',
+                        )}
+                    />
+                ) : null}
             </div>
         );
     }

@@ -62,6 +62,17 @@ const playbackCommandIdSchema = z.string().refine((id) => parsePlaybackCommandId
 
 export type PlaybackObservation = z.infer<typeof playbackObservationSchema>;
 
+export const idleBackgroundSettingsSchema = z
+    .object({
+        playlistUrl: z.string().nullish(),
+        enabled: z.boolean().nullish(),
+        defaultMuted: z.boolean().nullish(),
+        autoHideMinutes: z.number().int().min(1).max(60).nullish(),
+        shuffle: z.boolean().nullish(),
+        startAtSeconds: z.number().int().min(0).max(600).nullish(),
+    })
+    .strict();
+
 export const wsClientMessageSchema = z.discriminatedUnion('type', [
     withBase({ type: z.literal('ping') }),
     withBase({
@@ -130,6 +141,10 @@ export const wsClientMessageSchema = z.discriminatedUnion('type', [
     withBase({ type: z.literal('setVolume'), volume: z.number() }),
     withBase({ type: z.literal('setShowQRInPlayer'), show: z.boolean() }),
     withBase({ type: z.literal('setCaptionsEnabled'), enabled: z.boolean() }),
+    withBase({
+        type: z.literal('setIdleBackgroundSettings'),
+        settings: idleBackgroundSettingsSchema,
+    }),
     withBase({ type: z.literal('setAutoPlayNext'), enabled: z.boolean() }),
     withBase({
         type: z.literal('setAutoPlayCandidate'),

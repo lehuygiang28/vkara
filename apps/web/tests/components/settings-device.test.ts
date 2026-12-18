@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
-import React, { act, createElement as h } from 'react';
+import React, { act, createElement as h, Fragment } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { beforeEach, afterEach, it, expect, vi } from 'vitest';
+import { AdvancedSettingsSections } from '@/components/settings/advanced-settings-section';
 import { DeviceSettingsSection } from '@/components/settings/device-settings-section';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { useAppSettingsStore } from '@/store/appSettingsStore';
@@ -14,6 +15,7 @@ vi.mock('@/store/personalizationStore', () => ({ usePersonalizationStore: (selec
 vi.mock('@/lib/experiments', () => ({ useExperimentsEnabled: () => experiments, isExperimentsEnabled: () => experiments }));
 vi.mock('@/hooks/use-whisper-available', () => ({ useWhisperAvailable: () => ({ checked: true, whisperAvailable: available }) }));
 vi.mock('next-themes', () => ({ useTheme: () => ({ theme: 'system', resolvedTheme: dark ? 'dark' : 'light', setTheme }) }));
+vi.mock('@/providers/websocket-provider', () => ({ useWebSocket: () => ({ ensureConnectedAndSend: vi.fn(), connectionStatus: 'OPEN' }) }));
 vi.mock('@/hooks/use-change-locale', () => ({ useChangeLocale: () => vi.fn() }));
 vi.mock('@/hooks/use-layout-mode-change', () => ({ useLayoutModeChange: () => ({ selectedChoice: 'auto', changeLayoutMode: vi.fn() }) }));
 vi.mock('@/locales/client', () => ({ useI18n: () => (k: string) => k, useScopedI18n: () => (k: string) => k, useCurrentLocale: () => 'en' }));
@@ -25,7 +27,7 @@ beforeEach(() => {
     root = createRoot(document.body.appendChild(document.createElement('main')));
 });
 afterEach(() => { act(() => root.unmount()); document.body.replaceChildren(); vi.unstubAllGlobals(); });
-function render() { act(() => root.render(h(TooltipProvider, null, h(DeviceSettingsSection)))); }
+function render() { act(() => root.render(h(TooltipProvider, null, h(Fragment, null, h(DeviceSettingsSection), h(AdvancedSettingsSections))))); }
 function click(label: string) {
     const el = [...document.querySelectorAll('button')].find(b => b.textContent === label || b.getAttribute('aria-label') === label);
     if (!el) throw new Error(`Missing button ${label}`); act(() => el.click()); return el;

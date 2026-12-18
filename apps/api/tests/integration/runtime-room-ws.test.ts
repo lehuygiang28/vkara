@@ -221,7 +221,16 @@ function takeUpgrade() {
 
 it('mounts HTTP and WebSocket routes and correlates public protocol errors and acknowledgements', async () => {
     const http = (path: string) => runtime.wsServer.handle(new Request(`http://localhost${path}`));
-    expect((await http('/config')).status).toBe(200);
+    vi.stubEnv('VKARA_IDLE_PLAYLIST_URL', 'https://youtube.com/playlist?list=PL_custom-123456789');
+    try {
+        const config = await http('/config');
+        expect(config.status).toBe(200);
+        expect(await config.json()).toMatchObject({
+            idlePlaylist: { type: 'playlist', listId: 'PL_custom-123456789' },
+        });
+    } finally {
+        vi.unstubAllEnvs();
+    }
     expect((await http('/debug-sentry')).status).toBe(404);
     const commands = await http('/url-commands/session');
     expect(commands.status).toBe(401);

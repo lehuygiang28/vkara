@@ -47,6 +47,12 @@ import { TV_MIN_WIDTH_PX } from '@/lib/layout-mode';
 import { TvIdleLayoutSwitch } from './TvIdleLayoutSwitch';
 import { TvPlayerQrZone } from './TvPlayerQrZone';
 import { TvRoomLobby } from './TvRoomLobby';
+import {
+    IdleBackgroundPlayer,
+    selectIdleBackgroundSettings,
+    useIdleBackground,
+    useIdleOverlayAutoHide,
+} from '@/components/player/idle-background';
 import { PlayerEmbedSurfaceMemo } from '@/components/player/player-embed-surface';
 
 /** Stable fallbacks — `?? []` in selectors creates new refs and loops with useShallow. */
@@ -132,6 +138,9 @@ function PlayerColumnInner({
     const showsPlayer = effectiveLayoutMode === 'player' || effectiveLayoutMode === 'both';
     const isTvPlayerIdle = Boolean(isTvViewport && showsPlayer && !playingNow);
     const isTvIdle = Boolean(isTvPlayerIdle && roomId);
+    const idleSettings = useYouTubeStore(useShallow(selectIdleBackgroundSettings));
+    const idleBackground = useIdleBackground(isTvIdle, idleSettings);
+    const { hidden } = useIdleOverlayAutoHide(idleBackground.playing, idleBackground.timeoutMs);
     const isBothIdleLayout = effectiveLayoutMode === 'both' && isTvIdle;
     const showPlayerSettingsButton =
         effectiveLayoutMode === 'player' && !isTvPlayerIdle && hasFinePointer;
@@ -479,6 +488,17 @@ function PlayerColumnInner({
                 <div className="absolute inset-0 bg-background" aria-hidden />
             )}
 
+            {idleBackground.active ? (
+                <IdleBackgroundPlayer
+                    source={idleBackground.source}
+                    onFailure={idleBackground.onFailure}
+                    onPlaying={idleBackground.onPlaying}
+                    muted={idleBackground.muted}
+                    shuffle={idleBackground.shuffle}
+                    startAtSeconds={idleBackground.startAtSeconds}
+                />
+            ) : null}
+
             {isTvPlayerIdle && !roomId && tvSuppressAutoCreate && (
                 <div className="absolute inset-0 z-[5] flex items-center justify-center bg-background">
                     {!isTvViewport ? (
@@ -506,6 +526,12 @@ function PlayerColumnInner({
                     locale={locale}
                     showQR={showQRInPlayer}
                     isIdle
+                    transparentBackground={idleBackground.active}
+                    overlayHidden={hidden}
+                    soundToggle={idleBackground.active ? {
+                        muted: idleBackground.muted,
+                        onToggle: idleBackground.toggleMuted,
+                    } : undefined}
                     compact={isBothIdleLayout}
                     reserveFooterSpace={showRecoveryModeBar}
                     onOpenSettingsAction={onOpenSettingsAction}

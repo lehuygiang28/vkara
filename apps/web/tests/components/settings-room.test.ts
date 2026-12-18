@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
-import React, { act, createElement as h } from 'react';
+import React, { act, createElement as h, Fragment } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { beforeEach, afterEach, it, expect, vi } from 'vitest';
 import { createTestRoom } from '../../../../packages/room/tests/fixtures/room';
+import { AgentInviteSettings } from '@/components/settings/agent-invite-settings';
 import { RoomSettingsSection } from '@/components/settings/room-settings-section';
 import { ParticipantsPanel } from '@/components/room/participants-panel';
 import { TooltipProvider } from '@/components/ui/tooltip';
@@ -42,7 +43,7 @@ afterEach(() => {
     act(() => root.unmount()); document.body.replaceChildren(); vi.restoreAllMocks(); vi.unstubAllGlobals();
 });
 async function render(isRemoteLayout = false) {
-    await act(async () => root.render(h(TooltipProvider, null, h(RoomSettingsSection, { isRemoteLayout }))));
+    await act(async () => root.render(h(TooltipProvider, null, h(Fragment, null, h(RoomSettingsSection, { isRemoteLayout }), h(AgentInviteSettings)))));
 }
 function button(label: string) {
     const el = [...document.querySelectorAll('button')].find(b => b.textContent === label || b.getAttribute('aria-label') === label);

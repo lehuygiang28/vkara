@@ -31,6 +31,13 @@ import {
     markServerPlaybackCommand,
 } from '@/lib/youtube-playback-sync';
 import { useYouTubeStore } from '@/store/youtubeStore';
+import {
+    IDLE_SOUND_FOCUS_KEY,
+    IdleBackgroundPlayer,
+    selectIdleBackgroundSettings,
+    useIdleBackground,
+    useIdleOverlayAutoHide,
+} from '@/components/player/idle-background';
 import { PlayerEmbedSurfaceMemo } from '@/components/player/player-embed-surface';
 import { TV_FOCUS_KEYS } from '@/lib/tv-spatial-nav';
 
@@ -98,6 +105,9 @@ function TvPlayerHostInner({ onOpenSettingsAction }: TvPlayerHostProps) {
     const [youtubeEmbedMounted, setYoutubeEmbedMounted] = useState(false);
 
     const isTvIdle = Boolean(roomId && !playingNow);
+    const idleSettings = useYouTubeStore(useShallow(selectIdleBackgroundSettings));
+    const idleBackground = useIdleBackground(isTvIdle, idleSettings);
+    const { hidden } = useIdleOverlayAutoHide(idleBackground.playing, idleBackground.timeoutMs);
     const playingNowId = playingNow?.id;
     const isTikTokNow = isTikTokPlayback({ video: playingNow });
 
@@ -412,6 +422,17 @@ function TvPlayerHostInner({ onOpenSettingsAction }: TvPlayerHostProps) {
                 <div className="tv-fill bg-[#0f0f0f]" aria-hidden />
             )}
 
+            {idleBackground.active ? (
+                <IdleBackgroundPlayer
+                    source={idleBackground.source}
+                    onFailure={idleBackground.onFailure}
+                    onPlaying={idleBackground.onPlaying}
+                    muted={idleBackground.muted}
+                    shuffle={idleBackground.shuffle}
+                    startAtSeconds={idleBackground.startAtSeconds}
+                />
+            ) : null}
+
             {isTvIdle && roomId ? (
                 <TvPlayerQrZone
                     roomId={roomId}
@@ -419,6 +440,13 @@ function TvPlayerHostInner({ onOpenSettingsAction }: TvPlayerHostProps) {
                     locale={locale}
                     showQR={showQRInPlayer}
                     isIdle
+                    transparentBackground={idleBackground.active}
+                    overlayHidden={hidden}
+                    soundToggle={idleBackground.active ? {
+                        muted: idleBackground.muted,
+                        onToggle: idleBackground.toggleMuted,
+                        focusKey: IDLE_SOUND_FOCUS_KEY,
+                    } : undefined}
                     disableLayoutMorph
                     spatialFocusKey={TV_FOCUS_KEYS.idleQr}
                     spatialFocusOnMount

@@ -221,6 +221,11 @@
     background: rgb(0 0 0 / 0.28);
 }
 
+/** Idle QR over the idle background video: cheap inset vignette (no gradient, no backdrop-filter). */
+[data-tv-route] .tv-idle-qr-zone--over-video {
+    box-shadow: inset 0 0 18vmin 4vmin rgb(0 0 0 / 0.7);
+}
+
 /** Fixed corner QR — static canvas bitmap; expand via transform only (no filter / resize). */
 [data-tv-route] .tv-player-fixed-qr {
     position: fixed;
