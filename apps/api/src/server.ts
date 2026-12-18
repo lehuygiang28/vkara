@@ -16,7 +16,7 @@ import { createContextLogger } from '@/utils/logger';
 import type { ServerMessage } from '@vkara/room';
 
 import { applyTlsInsecureRuntime, isExperimentsEnabled, parseEnvFlagValue } from '@vkara/env';
-import { resolveCorsConfig } from '@vkara/env/server';
+import { parseApiBindHost, resolveCorsConfig } from '@vkara/env/server';
 import { readSentryEnvironmentFromProcess } from '@vkara/env/sentry';
 
 import { buildPublicConfig } from './modules/public-config';
@@ -27,6 +27,7 @@ import { searchYoutubeiElysia } from './youtubei';
 import { urlCommandsElysia } from '@/plugins/url-commands.plugin';
 
 const serverLogger = createContextLogger('Server');
+const apiBindHost = parseApiBindHost(process.env.API_BIND_HOST);
 
 if (applyTlsInsecureRuntime(env)) {
     serverLogger.warn(
@@ -150,7 +151,7 @@ export const wsServer = Sentry.withElysia(
         }
         throw new Error('Sentry test error — vkara-api');
     })
-    .listen(env.PORT);
+    .listen(apiBindHost ? { port: env.PORT, hostname: apiBindHost } : env.PORT);
 
 ['SIGINT', 'SIGTERM', 'SIGQUIT'].forEach((signal) => {
     process.on(signal, async () => {

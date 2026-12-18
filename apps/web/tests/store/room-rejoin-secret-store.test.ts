@@ -36,10 +36,8 @@ function installBrowserStorage(): void {
 }
 
 function uninstallBrowserStorage(): void {
-  // @ts-expect-error test cleanup
-    delete globalThis.window;
-  // @ts-expect-error test cleanup
-    delete globalThis.localStorage;
+    Reflect.deleteProperty(globalThis, 'window');
+    Reflect.deleteProperty(globalThis, 'localStorage');
 }
 
 beforeEach(() => {

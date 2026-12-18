@@ -1,7 +1,26 @@
 import { describe, expect, it } from 'vitest';
 
 import { parseEnvOriginList } from '../src/base';
-import { isCorsOriginAllowed, resolveCorsConfig, resolveWsUpgradeCorsHeaders } from '../src/server';
+import {
+    isCorsOriginAllowed,
+    parseApiBindHost,
+    resolveCorsConfig,
+    resolveWsUpgradeCorsHeaders,
+} from '../src/server';
+
+describe('API_BIND_HOST', () => {
+    it('leaves the bind address unset by default', () => {
+        expect(parseApiBindHost(undefined)).toBeUndefined();
+    });
+
+    it.each(['127.0.0.1', '::1'])('accepts loopback address %s', (host) => {
+        expect(parseApiBindHost(host)).toBe(host);
+    });
+
+    it.each(['0.0.0.0', '::', '192.0.2.1'])('rejects non-loopback address %s', (host) => {
+        expect(() => parseApiBindHost(host)).toThrow();
+    });
+});
 
 describe('parseEnvOriginList', () => {
     it('returns empty array when unset', () => {

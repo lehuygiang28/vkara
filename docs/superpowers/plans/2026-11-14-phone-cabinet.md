@@ -1,6 +1,6 @@
 # Phone cabinet and watch_videos import Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **Historical plan.** The implementation shipped in [PR #16](https://github.com/lehuygiang28/vkara/pull/16). The checked tasks below record that work. Do not execute them as a current plan.
 
 **Goal:** Save songs on the phone and send them into the room, and accept a YouTube `watch_videos?video_ids=` URL in playlist import.
 
@@ -88,7 +88,7 @@ TikTok videos stay. YouTube videos go through `filterYouTubeVideosByEmbeddabilit
 
 **Files:**
 - Create: `apps/web/src/components/pages/youtube/VideoCabinet.tsx`
-- Create: `apps/web/src/components/pages/youtube/use-cabinet-save-action.ts`
+- Create: `apps/web/src/components/pages/youtube/use-cabinet-save-action.ts` (the plan used `.ts`; the shipped file is [`use-cabinet-save-action.tsx`](../../../apps/web/src/components/pages/youtube/use-cabinet-save-action.tsx))
 - Modify: `apps/web/src/components/pages/youtube/RemoteShell.tsx`
 - Modify: `apps/web/src/components/pages/youtube/MobileBottomNav.tsx`
 - Modify: `apps/web/src/components/pages/youtube/VideoListItem.tsx`

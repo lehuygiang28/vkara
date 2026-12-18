@@ -48,6 +48,7 @@ export function promoteConnectedRemoteHostIfNone(
 
 export interface StoredRoom extends Room {
     playbackCommandLedger?: {
+        legacyOccurrenceId?: string;
         senders: Record<string, { participantId: string; sequence: number }>;
         legacyReplayIds: string[];
     };

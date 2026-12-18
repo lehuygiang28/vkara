@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { isTikTokVideo } from '@vkara/tiktok';
 import type { YouTubeVideo } from '@vkara/youtube';
 import {
@@ -10,6 +11,7 @@ import {
 } from '@vkara/room';
 
 import { publishToRoom } from '@/modules/room/room-broadcast';
+import type { StoredRoom } from '@/modules/room/guest-resume';
 import {
     advanceInFlightByRoom,
     lastPlaybackBroadcastByRoom,
@@ -22,13 +24,13 @@ import {
     checkEmbeddable,
     filterYouTubeVideosByEmbeddability,
 } from '@/modules/youtube/resolve-embed-playability';
-import { mergeQueueAfterAdvance } from '@/modules/room/merge-queue-after-advance';
 import { redis } from '@/redis';
 import { isVideoAlreadyInRoom, mutateRoom, requireRoom } from '@/utils/room-store';
 import { cleanUpRoomField } from '@/utils/common';
 import { createContextLogger } from '@/utils/logger';
 
 const logger = createContextLogger('RoomCommands');
+const MAX_ADVANCE_ATTEMPTS = 12;
 
 function broadcastRoomState(roomId: string, room: Room): void {
     publishToRoom(roomId, { type: 'roomUpdate', room: cleanUpRoomField(room) });
@@ -207,17 +209,41 @@ export async function nextVideoInRoom(
         return loadAfterAdvance(roomId);
     }
 
-    const archiveCurrent = options.archiveCurrent ?? true;
-    const advancePromise = (async () => {
-        const snapshot = await requireRoom(roomId);
-
-        if (!snapshot.playingNow && snapshot.videoQueue.length === 0) {
-            return;
+    const advancePromise = advancePlayback(roomId, options.archiveCurrent ?? true);
+    advanceInFlightByRoom.set(roomId, advancePromise);
+    try {
+        await advancePromise;
+    } finally {
+        if (advanceInFlightByRoom.get(roomId) === advancePromise) {
+            advanceInFlightByRoom.delete(roomId);
         }
+    }
 
-        const snapshotQueue = snapshot.videoQueue;
-        const snapshotIds = new Set(snapshotQueue.map((item) => item.id));
-        const finishedVideoId = snapshot.playingNow?.id ?? null;
+    return loadAfterAdvance(roomId);
+}
+
+function advanceIdentity(room: StoredRoom) {
+    return room.guestSession
+        ? room.guestSession.instanceId
+        : room.playbackCommandLedger?.legacyOccurrenceId;
+}
+
+async function advancePlayback(roomId: string, archiveCurrent: boolean) {
+    let pending = await mutateRoom(roomId, (room) => {
+        if (room.guestSession || (!room.playingNow && !room.videoQueue.length)) return false;
+        // Legacy rooms have no instance ID. Pin the occurrence before any embed checks.
+        const ledger = (room.playbackCommandLedger ??= { senders: {}, legacyReplayIds: [] });
+        if (ledger.legacyOccurrenceId) return false;
+        ledger.legacyOccurrenceId = randomUUID();
+    });
+    const instanceId = advanceIdentity(pending);
+    if (!instanceId || (!pending.playingNow && !pending.videoQueue.length)) return;
+    const playbackEpoch = pending.playbackEpoch ?? 0;
+    const revision = pending.latestPlaybackCommand?.revision ?? 0;
+    const finishedVideoId = pending.playingNow?.id ?? null;
+
+    for (let attempt = 0; attempt < MAX_ADVANCE_ATTEMPTS; attempt++) {
+        const snapshotQueue = pending.videoQueue;
         let { video: nextPlayable, remainingQueue } = await resolveNextEmbeddableFromQueue(
             redis,
             snapshotQueue,
@@ -229,16 +255,36 @@ export async function nextVideoInRoom(
         }
         const snapshotCandidate = nextPlayable
             ? null
-            : autoPlayVideoToPromote(snapshot, finishedVideoId);
+            : autoPlayVideoToPromote(pending, finishedVideoId);
         const autoPlayEmbeddable =
             snapshotCandidate !== null &&
             (await checkEmbeddable(redis, snapshotCandidate.id).catch(() => false));
 
+        const consumed = snapshotQueue.slice(0, snapshotQueue.length - remainingQueue.length);
+        let retry = false;
+        let advanced = false;
         const room = await mutateRoom(roomId, (room) => {
-            if (finishedVideoId && room.playingNow && room.playingNow.id !== finishedVideoId) {
-                reconcileAutoPlay(room);
-                return;
+            advanced = false;
+            if (
+                advanceIdentity(room) !== instanceId ||
+                (room.playbackEpoch ?? 0) !== playbackEpoch ||
+                (room.latestPlaybackCommand?.revision ?? 0) !== revision ||
+                (room.playingNow?.id ?? null) !== finishedVideoId
+            ) {
+                return false;
             }
+
+            // Only the checked prefix can be consumed. The live tail belongs to the room.
+            retry =
+                consumed.some((item, index) => {
+                    const live = room.videoQueue[index];
+                    return (
+                        !live || item.id !== live.id || isTikTokVideo(item) !== isTikTokVideo(live)
+                    );
+                }) ||
+                (!nextPlayable && room.videoQueue.length !== consumed.length);
+            if (retry) return false;
+            advanced = true;
 
             if (archiveCurrent && room.playingNow?.id) {
                 room.historyQueue = [
@@ -247,58 +293,31 @@ export async function nextVideoInRoom(
                 ];
             }
 
-            room.videoQueue = mergeQueueAfterAdvance(
-                snapshotQueue,
-                remainingQueue,
-                room.videoQueue,
-            );
-
+            const selected = nextPlayable ? room.videoQueue[consumed.length - 1] : null;
+            room.videoQueue = room.videoQueue.slice(consumed.length);
             const promoted = autoPlayVideoToPromote(room, finishedVideoId);
             const autoplay =
                 autoPlayEmbeddable && promoted?.id === snapshotCandidate?.id ? promoted : null;
-            let next = nextPlayable ?? autoplay;
-            if (!next && remainingQueue.length === 0) {
-                const queuedDuringResolve = room.videoQueue.find(
-                    (item) => !snapshotIds.has(item.id),
-                );
-                if (queuedDuringResolve) {
-                    next = queuedDuringResolve;
-                    room.videoQueue = room.videoQueue.filter(
-                        (item) => item.id !== queuedDuringResolve.id,
-                    );
-                }
-            }
-            if (next) {
-                room.playingNow = next;
-                room.isPlaying = true;
-                room.currentTime = 0;
-                resetPlaybackOccurrence(room);
-                markCaptionTracksPending(room, next.id);
-            } else {
-                room.playingNow = null;
-                room.isPlaying = false;
-                room.currentTime = 0;
-                resetPlaybackOccurrence(room);
-                markCaptionTracksPending(room, null);
-            }
+            const next = selected ?? autoplay;
+            room.playingNow = next;
+            room.isPlaying = next !== null;
+            room.currentTime = 0;
+            resetPlaybackOccurrence(room);
+            markCaptionTracksPending(room, next?.id ?? null);
 
-            lastPlaybackBroadcastByRoom.delete(roomId);
             reconcileAutoPlay(room);
         });
 
-        broadcastRoomState(roomId, room);
-    })();
-
-    advanceInFlightByRoom.set(roomId, advancePromise);
-    try {
-        await advancePromise;
-    } finally {
-        if (advanceInFlightByRoom.get(roomId) === advancePromise) {
-            advanceInFlightByRoom.delete(roomId);
+        if (retry) {
+            pending = room;
+            continue;
         }
+        if (!advanced) return;
+        lastPlaybackBroadcastByRoom.delete(roomId);
+        broadcastRoomState(roomId, room);
+        return;
     }
-
-    return loadAfterAdvance(roomId);
+    throw new RoomError(ErrorCode.INTERNAL_ERROR, 'Room queue changed repeatedly, please retry');
 }
 
 async function loadAfterAdvance(roomId: string): Promise<Room | null> {
