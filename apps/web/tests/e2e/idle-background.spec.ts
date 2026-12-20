@@ -673,9 +673,7 @@ for (const path of ROUTES) {
             });
         }
 
-        test('skips one failing item and keeps playing the other, with no fallback', async ({
-            page,
-        }) => {
+        test('skips one failing item and keeps playing the other, with no fallback', async ({ page }) => {
             // Start every shuffle from the same seed so the failing item #0 is tried.
             await page.addInitScript(() => {
                 let seed = 7;
@@ -690,13 +688,9 @@ for (const path of ROUTES) {
             await expect(page.locator('html')).toHaveAttribute('data-e2e-yt-errors', /[1-9]/, {
                 timeout: PLAYER_TIMEOUT,
             });
-            await expect(player).toHaveAttribute('data-playing', 'true', {
-                timeout: PLAYER_TIMEOUT,
-            });
+            await expect(player).toHaveAttribute('data-playing', 'true', { timeout: PLAYER_TIMEOUT });
             await expect
-                .poll(() =>
-                    player.getAttribute('data-plays').then((plays) => plays?.split(',').at(-1)),
-                )
+                .poll(() => player.getAttribute('data-plays').then((plays) => plays?.split(',').at(-1)))
                 .toBe('1');
             await page.waitForTimeout(500);
             await expect(room.background).toHaveCount(1);
@@ -720,9 +714,7 @@ for (const path of ROUTES) {
         test('starts the idle video at 10 seconds once', async ({ page }) => {
             await openIdleRoom(page, path);
             const player = idlePlayer(page);
-            await expect(player).toHaveAttribute('data-playing', 'true', {
-                timeout: PLAYER_TIMEOUT,
-            });
+            await expect(player).toHaveAttribute('data-playing', 'true', { timeout: PLAYER_TIMEOUT });
             await expect.poll(() => readSeeks(page)).toEqual([10]);
         });
 
@@ -732,21 +724,15 @@ for (const path of ROUTES) {
             });
             await openIdleRoom(page, path);
             const player = idlePlayer(page);
-            await expect(player).toHaveAttribute('data-playing', 'true', {
-                timeout: PLAYER_TIMEOUT,
-            });
+            await expect(player).toHaveAttribute('data-playing', 'true', { timeout: PLAYER_TIMEOUT });
             await page.waitForTimeout(300);
             expect(await readSeeks(page)).toEqual([]);
         });
 
-        test('moves to another video when the current one ends and seeks it to 10 seconds', async ({
-            page,
-        }) => {
+        test('moves to another video when the current one ends and seeks it to 10 seconds', async ({ page }) => {
             await openIdleRoom(page, path);
             const player = idlePlayer(page);
-            await expect(player).toHaveAttribute('data-playing', 'true', {
-                timeout: PLAYER_TIMEOUT,
-            });
+            await expect(player).toHaveAttribute('data-playing', 'true', { timeout: PLAYER_TIMEOUT });
             await expect.poll(() => readSeeks(page)).toEqual([10]);
             await page.evaluate(() =>
                 (window as unknown as { __e2eIdleEndVideo__: () => void }).__e2eIdleEndVideo__(),
@@ -956,9 +942,7 @@ test.describe('room idle settings', () => {
 test.describe('settings sections', () => {
     test.use({ viewport: { width: 1280, height: 720 }, serviceWorkers: 'block' });
 
-    test('/ keeps advanced sections collapsed by default and remembers them across reloads', async ({
-        page,
-    }) => {
+    test('/ keeps advanced sections collapsed by default and remembers them across reloads', async ({ page }) => {
         const { qrWrapper } = await openIdleRoom(page, '/en');
         await qrWrapper.getByRole('button', { name: /opens room settings/i }).click();
         const idle = page.getByRole('button', { name: 'Idle background', exact: true });
@@ -979,42 +963,24 @@ test.describe('settings sections', () => {
         await advanced.click();
         await expect(advanced).toHaveAttribute('aria-expanded', 'true');
         await expect(page.getByRole('button', { name: 'Copy agent instructions' })).toBeVisible();
-        expect(
-            await page.evaluate(() => localStorage.getItem('vkara:settingsSection:advanced')),
-        ).toBe('1');
+        expect(await page.evaluate(() => localStorage.getItem('vkara:settingsSection:advanced'))).toBe('1');
 
         await page.reload({ waitUntil: 'domcontentloaded' });
-        await idleScreen(page)
-            .qrWrapper.getByRole('button', { name: /opens room settings/i })
-            .click({ timeout: ROOM_TIMEOUT });
-        await expect(page.getByRole('button', { name: 'Advanced', exact: true })).toHaveAttribute(
-            'aria-expanded',
-            'true',
-            { timeout: PLAYER_TIMEOUT },
-        );
-        await expect(
-            page.getByRole('button', { name: 'Idle background', exact: true }),
-        ).toHaveAttribute('aria-expanded', 'false');
+        await idleScreen(page).qrWrapper.getByRole('button', { name: /opens room settings/i }).click({ timeout: ROOM_TIMEOUT });
+        await expect(page.getByRole('button', { name: 'Advanced', exact: true })).toHaveAttribute('aria-expanded', 'true', { timeout: PLAYER_TIMEOUT });
+        await expect(page.getByRole('button', { name: 'Idle background', exact: true })).toHaveAttribute('aria-expanded', 'false');
     });
 
-    test('/tv opens and closes More settings with the D-pad without losing focus', async ({
-        page,
-    }) => {
+    test('/tv opens and closes More settings with the D-pad without losing focus', async ({ page }) => {
         await openIdleRoom(page, '/en/tv');
         await page.keyboard.press('Enter');
-        await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible({
-            timeout: PLAYER_TIMEOUT,
-        });
+        await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible({ timeout: PLAYER_TIMEOUT });
         const focused = page.locator('.tv-settings-scroll [data-focused="true"]');
         await expect(focused).toContainText('Show QR on TV');
 
         const more = page.locator('[data-tv-settings-section]');
         const expanded = more.locator('[aria-expanded]');
-        for (
-            let step = 0;
-            step < 6 && !(await more.locator('[data-focused="true"]').count());
-            step++
-        ) {
+        for (let step = 0; step < 6 && !(await more.locator('[data-focused="true"]').count()); step++) {
             await page.keyboard.press('ArrowDown');
         }
         await expect(focused).toContainText('More settings');

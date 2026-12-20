@@ -152,20 +152,23 @@ function TvPlayerHostInner({ onOpenSettingsAction }: TvPlayerHostProps) {
         });
     }, [roomId, playingNowId, roomIsPlaying, isTikTokNow, playingNow]);
 
-    const syncCaptionTracksFromPlayer = useCallback((player: YT.Player) => {
-        const currentRoom = useYouTubeStore.getState().room;
-        const videoId = currentRoom?.playingNow?.id;
-        if (!currentRoom?.id || !videoId || isTikTokPlayback({ video: currentRoom.playingNow })) {
-            return;
-        }
+    const syncCaptionTracksFromPlayer = useCallback(
+        (player: YT.Player) => {
+            const currentRoom = useYouTubeStore.getState().room;
+            const videoId = currentRoom?.playingNow?.id;
+            if (!currentRoom?.id || !videoId || isTikTokPlayback({ video: currentRoom.playingNow })) {
+                return;
+            }
 
-        const tracks = listYoutubeCaptionTracks(player);
-        ensureConnectedAndSend({
-            type: 'syncCaptionTracks',
-            videoId,
-            tracks,
-        });
-    }, []);
+            const tracks = listYoutubeCaptionTracks(player);
+            ensureConnectedAndSend({
+                type: 'syncCaptionTracks',
+                videoId,
+                tracks,
+            });
+        },
+        [],
+    );
 
     const applyTrackToPlayer = useCallback(
         (player: YT.Player, videoId: string) => {
@@ -277,8 +280,7 @@ function TvPlayerHostInner({ onOpenSettingsAction }: TvPlayerHostProps) {
             }
 
             const serverTime = currentRoom?.currentTime ?? 0;
-            if (
-                !useYouTubeStore.getState().recoverPlaybackCommand() &&
+            if (!useYouTubeStore.getState().recoverPlaybackCommand() &&
                 currentRoom?.playingNow &&
                 serverTime > 0 &&
                 needsPlaybackSeekCorrection(event.target.getCurrentTime(), serverTime)
@@ -298,9 +300,7 @@ function TvPlayerHostInner({ onOpenSettingsAction }: TvPlayerHostProps) {
         (event: YT.PlayerEvent) => {
             const currentRoom = useYouTubeStore.getState().room;
             if (
-                !currentRoom ||
-                currentRoom.id !== roomId ||
-                isTikTokPlayback({ video: currentRoom.playingNow })
+                !currentRoom || currentRoom.id !== roomId || isTikTokPlayback({ video: currentRoom.playingNow })
             ) {
                 return;
             }
@@ -312,11 +312,7 @@ function TvPlayerHostInner({ onOpenSettingsAction }: TvPlayerHostProps) {
                 if (isYoutubePlaybackIntentState(playerState)) {
                     const playing = playerState === YT.PlayerState.PLAYING;
                     if (serverPlaying !== playing) {
-                        ensureConnectedAndSend(
-                            playing
-                                ? { type: 'play' }
-                                : { type: 'pause', observation: observePlayback(currentRoom) },
-                        );
+                        ensureConnectedAndSend(playing ? { type: 'play' } : { type: 'pause', observation: observePlayback(currentRoom) });
                     }
                     setIsPlaying(playing);
                 } else if (isPlayerActuallyPlaying(event.target) !== serverPlaying) {
@@ -324,10 +320,7 @@ function TvPlayerHostInner({ onOpenSettingsAction }: TvPlayerHostProps) {
                     if (playing) {
                         ensureConnectedAndSend({ type: 'play' });
                     } else {
-                        ensureConnectedAndSend({
-                            type: 'pause',
-                            observation: observePlayback(currentRoom),
-                        });
+                        ensureConnectedAndSend({ type: 'pause', observation: observePlayback(currentRoom) });
                     }
                     setIsPlaying(playing);
                 }
@@ -451,21 +444,18 @@ function TvPlayerHostInner({ onOpenSettingsAction }: TvPlayerHostProps) {
                     isIdle
                     transparentBackground={idleBackground.active}
                     overlayHidden={hidden}
-                    soundToggle={
-                        idleBackground.active
-                            ? {
-                                  muted: idleBackground.muted,
-                                  onToggle: idleBackground.toggleMuted,
-                                  focusKey: IDLE_SOUND_FOCUS_KEY,
-                              }
-                            : undefined
-                    }
+                    soundToggle={idleBackground.active ? {
+                        muted: idleBackground.muted,
+                        onToggle: idleBackground.toggleMuted,
+                        focusKey: IDLE_SOUND_FOCUS_KEY,
+                    } : undefined}
                     disableLayoutMorph
                     spatialFocusKey={TV_FOCUS_KEYS.idleQr}
                     spatialFocusOnMount
                     onOpenSettingsAction={onOpenSettingsAction}
                 />
             ) : null}
+
         </div>
     );
 }

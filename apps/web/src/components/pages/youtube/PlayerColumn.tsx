@@ -10,11 +10,7 @@ import { type CaptionTrack } from '@vkara/youtube';
 import { getVideoThumbnailSrcSet, getVideoThumbnailUrl } from '@vkara/tiktok';
 import { useYouTubeStore } from '@/store/youtubeStore';
 import { DEFAULT_CAPTION_LANGUAGE } from '@vkara/youtube';
-import {
-    needsPlaybackSeekCorrection,
-    observePlayback,
-    pendingAutoPlayCandidate,
-} from '@vkara/room';
+import { needsPlaybackSeekCorrection, observePlayback, pendingAutoPlayCandidate } from '@vkara/room';
 import { useCurrentLocale, useScopedI18n } from '@/locales/client';
 import { NEXT_VIDEO_COUNTDOWN_SECONDS, useCountdownStore } from '@/store/countdownTimersStore';
 import { useWebSocket } from '@/providers/websocket-provider';
@@ -206,11 +202,7 @@ function PlayerColumnInner({
         (player: YT.Player) => {
             const currentRoom = useYouTubeStore.getState().room;
             const videoId = currentRoom?.playingNow?.id;
-            if (
-                !currentRoom?.id ||
-                !videoId ||
-                isTikTokPlayback({ video: currentRoom.playingNow })
-            ) {
+            if (!currentRoom?.id || !videoId || isTikTokPlayback({ video: currentRoom.playingNow })) {
                 return;
             }
 
@@ -352,9 +344,7 @@ function PlayerColumnInner({
     const onPlayerStateChange = (event: YT.PlayerEvent) => {
         const currentRoom = useYouTubeStore.getState().room;
         if (
-            !currentRoom ||
-            currentRoom.id !== roomId ||
-            isTikTokPlayback({ video: currentRoom.playingNow })
+            !currentRoom || currentRoom.id !== roomId || isTikTokPlayback({ video: currentRoom.playingNow })
         ) {
             return;
         }
@@ -367,11 +357,7 @@ function PlayerColumnInner({
             if (isYoutubePlaybackIntentState(playerState)) {
                 const playing = playerState === YT.PlayerState.PLAYING;
                 if (serverPlaying !== playing) {
-                    ensureConnectedAndSend(
-                        playing
-                            ? { type: 'play' }
-                            : { type: 'pause', observation: observePlayback(currentRoom) },
-                    );
+                    ensureConnectedAndSend(playing ? { type: 'play' } : { type: 'pause', observation: observePlayback(currentRoom) });
                 }
                 setIsPlaying(playing);
             } else if (isPlayerActuallyPlaying(event.target) !== serverPlaying) {
@@ -379,10 +365,7 @@ function PlayerColumnInner({
                 if (playing) {
                     ensureConnectedAndSend({ type: 'play' });
                 } else {
-                    ensureConnectedAndSend({
-                        type: 'pause',
-                        observation: observePlayback(currentRoom),
-                    });
+                    ensureConnectedAndSend({ type: 'pause', observation: observePlayback(currentRoom) });
                 }
                 setIsPlaying(playing);
             }
@@ -547,14 +530,10 @@ function PlayerColumnInner({
                     isIdle
                     transparentBackground={idleBackground.active}
                     overlayHidden={hidden}
-                    soundToggle={
-                        idleBackground.active
-                            ? {
-                                  muted: idleBackground.muted,
-                                  onToggle: idleBackground.toggleMuted,
-                              }
-                            : undefined
-                    }
+                    soundToggle={idleBackground.active ? {
+                        muted: idleBackground.muted,
+                        onToggle: idleBackground.toggleMuted,
+                    } : undefined}
                     compact={isBothIdleLayout}
                     reserveFooterSpace={showRecoveryModeBar}
                     onOpenSettingsAction={onOpenSettingsAction}
