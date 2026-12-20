@@ -8,9 +8,10 @@ import { PlayerColumn } from '@/components/pages/youtube/PlayerColumn';
 import type { PlayerEmbedSurfaceMemo } from '@/components/player/player-embed-surface';
 import { resetPlaybackSyncForTests } from '@/lib/youtube-playback-sync';
 import { NEXT_VIDEO_COUNTDOWN_SECONDS, useCountdownStore } from '@/store/countdownTimersStore';
+import { useWebSocketStore } from '@/store/websocketStore';
 import { useYouTubeStore } from '@/store/youtubeStore';
 
-const send = vi.fn<(message: RawClientMessage) => void>();
+const send = vi.fn<(message: RawClientMessage) => string>();
 const open = vi.fn();
 const prefetch = vi.fn();
 const room = normalizePersistedRoom({ id: '1234' });
@@ -116,6 +117,7 @@ beforeEach(() => {
     });
     vi.clearAllMocks();
     width = 1920;
+    useWebSocketStore.setState({ connectionStatus: 'OPEN', sendMessage: send });
     useYouTubeStore.setState({ room: { ...room, playingNow: first, showQRInPlayer: false } });
     root = createRoot(document.body.appendChild(document.createElement('main')));
     render();
@@ -124,6 +126,7 @@ afterEach(() => {
     act(() => root.unmount());
     document.body.replaceChildren();
     useYouTubeStore.setState(useYouTubeStore.getInitialState());
+    useWebSocketStore.setState(useWebSocketStore.getInitialState());
     useCountdownStore.getState().reset();
     resetPlaybackSyncForTests();
     vi.useRealTimers();
@@ -220,6 +223,76 @@ it('treats buffering as active but never advances a live stream on an iframe end
     expect(send).toHaveBeenLastCalledWith({ type: 'pause', observation: { playbackEpoch: 0, revision: 0 } });
     expect(useCountdownStore.getState().shouldShowTimer).toBe(false);
     expect(document.body.textContent).not.toContain(next.title);
+});
+
+const finishedMessages = () => send.mock.calls.flat().filter((msg) => msg.type === 'videoFinished');
+
+it.each([false, true])('finishes an empty queue once with autoplay set to %s', (autoPlayNext) => {
+    updateRoom({ autoPlayNext });
+    const player = connectPlayer();
+    player.change(YT.PlayerState.ENDED);
+    if (autoPlayNext) {
+        act(() => vi.advanceTimersByTime(4999));
+        expect(finishedMessages()).toEqual([]);
+        act(() => vi.advanceTimersByTime(1));
+    }
+    expect(finishedMessages()).toEqual([{ type: 'videoFinished' }]);
+
+    player.change(YT.PlayerState.PLAYING);
+    player.change(YT.PlayerState.ENDED);
+    render({ effectiveLayoutMode: 'both' });
+    act(() => vi.advanceTimersByTime(5000));
+    expect(finishedMessages()).toEqual([{ type: 'videoFinished' }]);
+});
+
+it.each(['candidate', 'queued song'])('leaves a late %s to the next-up countdown', (nextSource) => {
+    updateRoom({ autoPlayNext: true });
+    connectPlayer().change(YT.PlayerState.ENDED);
+    act(() => vi.advanceTimersByTime(3000));
+    updateRoom(
+        nextSource === 'candidate'
+            ? { autoPlayCandidate: { video: next, forVideoId: first.id } }
+            : { videoQueue: [next] },
+    );
+    expect(document.body.textContent).toContain(next.title);
+    for (let i = 0; i < NEXT_VIDEO_COUNTDOWN_SECONDS; i++) {
+        expect(finishedMessages()).toEqual([]);
+        act(() => vi.advanceTimersByTime(1000));
+    }
+    expect(finishedMessages()).toEqual([{ type: 'videoFinished' }]);
+});
+
+it('restarts the grace timer when the same song starts a new playback occurrence', () => {
+    updateRoom({ autoPlayNext: true, playbackEpoch: 1 });
+    connectPlayer().change(YT.PlayerState.ENDED);
+    act(() => vi.advanceTimersByTime(3000));
+    updateRoom({ playbackEpoch: 2 });
+    // The old occurrence's timer was cancelled: its 5s deadline passes without a send.
+    act(() => vi.advanceTimersByTime(3000));
+    expect(finishedMessages()).toEqual([]);
+    act(() => vi.advanceTimersByTime(2000));
+    expect(finishedMessages()).toEqual([{ type: 'videoFinished' }]);
+
+    updateRoom({ playingNow: null });
+    act(() => vi.advanceTimersByTime(10_000));
+    expect(finishedMessages()).toEqual([{ type: 'videoFinished' }]);
+});
+
+it('cancels the grace timer when playback resumes', () => {
+    updateRoom({ autoPlayNext: true });
+    const player = connectPlayer();
+    player.change(YT.PlayerState.ENDED);
+    act(() => vi.advanceTimersByTime(3000));
+    player.change(YT.PlayerState.PLAYING);
+    act(() => vi.advanceTimersByTime(5000));
+    expect(finishedMessages()).toEqual([]);
+});
+
+it('does not finish a live embed with an empty queue', () => {
+    updateRoom({ playingNow: { ...tikTok, isLive: true } });
+    act(() => embed.onEndedAction());
+    act(() => vi.advanceTimersByTime(5000));
+    expect(finishedMessages()).toEqual([]);
 });
 
 it('does not advance a replacement song when the previous next-up countdown is superseded', () => {

@@ -13,6 +13,7 @@ import { useTikTokHiddenPlayGuard } from '@/hooks/use-tiktok-hidden-play-guard';
 import { useTikTokPhotoIndexSync } from '@/hooks/use-tiktok-photo-index-sync';
 import { usePublishAutoPlayCandidate } from '@/hooks/use-publish-auto-play-candidate';
 import { ensureConnectedAndSend } from '@/lib/ensure-ws-send';
+import { useSongEndOnEmptyQueue } from '@/lib/song-end-advance';
 import {
     applyYoutubeCaptions,
     listYoutubeCaptionTracks,
@@ -114,6 +115,7 @@ function TvPlayerHostInner({ onOpenSettingsAction }: TvPlayerHostProps) {
     useEffect(() => {
         useCountdownStore.getState().reset();
     }, [playingNowId]);
+    useSongEndOnEmptyQueue();
 
     useEffect(() => {
         skippedUnplayableRef.current = null;

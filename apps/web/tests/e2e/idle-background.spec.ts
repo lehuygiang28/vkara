@@ -1,5 +1,5 @@
 import { expect, test, type Browser, type Locator, type Page } from '@playwright/test';
-import type { ServerMessage } from '@vkara/room';
+import type { RawClientMessage, ServerMessage } from '@vkara/room';
 
 import type { IdleSource } from '@/components/player/idle-background/idle-source';
 
@@ -228,10 +228,15 @@ async function seedLayout(page: Page, layoutMode: 'player' | 'remote') {
     }, layoutMode);
 }
 
-async function openIdleRoom(page: Page, path: HostRoute, mode: YouTubeMode = 'ok') {
+async function openIdleRoom(
+    page: Page,
+    path: HostRoute,
+    mode: YouTubeMode = 'ok',
+    finishedMessages?: RawClientMessage[],
+) {
     await installFakeYouTube(page, mode);
     if (path === '/en') await seedLayout(page, 'player');
-    const announceSong = await routeRoomSocket(page);
+    const announceSong = await routeRoomSocket(page, finishedMessages);
     await page.goto(path, { waitUntil: 'domcontentloaded', timeout: ROOM_TIMEOUT });
 
     const idle = idleScreen(page);
@@ -248,7 +253,7 @@ async function openIdleRoom(page: Page, path: HostRoute, mode: YouTubeMode = 'ok
     }
     await expect(roomLabel).toBeVisible({ timeout: ROOM_TIMEOUT });
 
-    return { ...idle, announceSong };
+    return { ...idle, announceSong, send: announceSong.send };
 }
 
 function idleScreen(page: Page) {
@@ -264,14 +269,24 @@ function idleScreen(page: Page) {
     };
 }
 
-async function routeRoomSocket(page: Page) {
+async function routeRoomSocket(page: Page, finishedMessages?: RawClientMessage[]) {
     type RoomUpdate = Extract<ServerMessage, { type: 'roomUpdate' }>;
     let announceSong: () => void = () => {
         throw new Error('Room WebSocket was not opened');
     };
+    let sendToServer: (wire: string) => void = () => {
+        throw new Error('Room WebSocket was not opened');
+    };
     await page.routeWebSocket(`ws://127.0.0.1:${API_PORT}/ws`, (browser) => {
         const api = browser.connectToServer();
-        browser.onMessage((wire) => api.send(wire));
+        sendToServer = (wire) => api.send(wire);
+        browser.onMessage((wire) => {
+            if (finishedMessages) {
+                const message: RawClientMessage = JSON.parse(String(wire));
+                if (message.type === 'videoFinished') finishedMessages.push(message);
+            }
+            api.send(wire);
+        });
         let latestRoom: RoomUpdate['room'] | undefined;
         api.onMessage((wire) => {
             const message: ServerMessage = JSON.parse(String(wire));
@@ -309,7 +324,12 @@ async function routeRoomSocket(page: Page) {
             browser.send(JSON.stringify(update));
         };
     });
-    return () => announceSong();
+    return Object.assign(() => announceSong(), {
+        send: (message: RawClientMessage) =>
+            sendToServer(
+                JSON.stringify({ ...message, id: crypto.randomUUID(), timestamp: Date.now() }),
+            ),
+    });
 }
 
 async function expectPlainIdleScreen({
@@ -577,6 +597,59 @@ for (const path of ROUTES) {
             ).toBeAttached({
                 timeout: PLAYER_TIMEOUT,
             });
+        });
+
+        test('returns to the idle background and QR after the last song ends', async ({ page }) => {
+            const videoId = '1234567890123456789';
+            await page.route(`https://www.tiktok.com/player/v1/${videoId}?*`, (route) =>
+                route.fulfill({ contentType: 'text/html', body: '<title>Test song</title>' }),
+            );
+            const finishedMessages: RawClientMessage[] = [];
+            const { background, qrCanvas, qrWrapper, send } = await openIdleRoom(
+                page,
+                path,
+                'ok',
+                finishedMessages,
+            );
+            const playlist = background.locator(`${FAKE_IFRAME}[data-list="${PLAYLIST_ID}"]`);
+            await expect(playlist).toBeAttached({ timeout: PLAYER_TIMEOUT });
+            await expect(qrWrapper).toHaveClass(OVER_VIDEO);
+
+            // A real server-side song (TikTok skips the YouTube embeddability lookup).
+            send({
+                type: 'addVideo',
+                video: {
+                    id: videoId,
+                    source: 'tiktok',
+                    title: 'Idle background test song',
+                    url: `https://www.tiktok.com/@karaoke/video/${videoId}`,
+                    type: 'video',
+                    duration: 120,
+                    duration_formatted: '2:00',
+                    uploadedAt: '',
+                    views: 0,
+                    channels: [{ name: 'Protocol test', verified: false }],
+                    thumbnails: [],
+                },
+            });
+            const song = page.locator(`iframe[title="TikTok video ${videoId}"]`);
+            await expect(song).toBeVisible({ timeout: PLAYER_TIMEOUT });
+            await expect(background).toHaveCount(0, { timeout: PLAYER_TIMEOUT });
+
+            await song
+                .contentFrame()
+                .locator('html')
+                .evaluate(() => {
+                    window.parent.postMessage(
+                        { 'x-tiktok-player': true, type: 'onStateChange', value: 0 },
+                        '*',
+                    );
+                });
+            await expect(song).toHaveCount(0, { timeout: PLAYER_TIMEOUT });
+            await expect(playlist).toBeAttached({ timeout: PLAYER_TIMEOUT });
+            await expect(qrCanvas).toBeVisible({ timeout: PLAYER_TIMEOUT });
+            await expect(qrWrapper).toHaveClass(OVER_VIDEO);
+            expect(finishedMessages).toHaveLength(1);
         });
 
         for (const [title, status, idlePlaylist] of [

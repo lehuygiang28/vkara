@@ -516,6 +516,27 @@ it.each(['back', 'replay', 'play next', 'countdown'])(
     },
 );
 
+const finishedMessages = () => send.mock.calls.flat().filter((msg) => msg.type === 'videoFinished');
+
+it.each([false, true])('finishes an empty queue once with autoplay set to %s', async (autoPlayNext) => {
+    await mount();
+    const player = connectPlayer();
+    roomUpdate({ videoQueue: [], autoPlayNext });
+    player.updateState(YT.PlayerState.ENDED);
+    if (autoPlayNext) {
+        act(() => vi.advanceTimersByTime(4999));
+        expect(finishedMessages()).toEqual([]);
+        act(() => vi.advanceTimersByTime(1));
+    }
+    expect(finishedMessages()).toEqual([{ type: 'videoFinished' }]);
+
+    player.updateState(YT.PlayerState.PLAYING);
+    player.updateState(YT.PlayerState.ENDED);
+    roomUpdate({ currentTime: 0 });
+    act(() => vi.advanceTimersByTime(5000));
+    expect(finishedMessages()).toEqual([{ type: 'videoFinished' }]);
+});
+
 it('only offers autoplay when the recommendation belongs to the song that ended', async () => {
     await mount();
     const player = connectPlayer();
@@ -530,11 +551,23 @@ it('only offers autoplay when the recommendation belongs to the song that ended'
     expect(overlay()).toBeNull();
     expect(qrButton()).not.toBeNull();
 
+    act(() => vi.advanceTimersByTime(3000));
     roomUpdate({ autoPlayCandidate: { video: next, forVideoId: current.id } });
     await settle();
     expect(overlay()?.querySelector('h2')?.textContent).toBe(next.title);
+    act(() => vi.advanceTimersByTime(2000));
+    expect(finishedMessages()).toEqual([]);
     await remote(13);
-    expect(send).toHaveBeenCalledWith({ type: 'videoFinished' });
+    expect(finishedMessages()).toEqual([{ type: 'videoFinished' }]);
+});
+
+it('does not finish a live embed with an empty queue', async () => {
+    await mount();
+    roomUpdate({ playingNow: { ...tikTok, isLive: true }, videoQueue: [] });
+    await settle();
+    act(() => tiktokEmbed.onEndedAction?.());
+    act(() => vi.advanceTimersByTime(5000));
+    expect(finishedMessages()).toEqual([]);
 });
 
 it('sends Play Next once even when the room update arrives after the countdown', async () => {

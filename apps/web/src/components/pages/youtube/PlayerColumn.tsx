@@ -14,6 +14,7 @@ import { needsPlaybackSeekCorrection, observePlayback, pendingAutoPlayCandidate 
 import { useCurrentLocale, useScopedI18n } from '@/locales/client';
 import { NEXT_VIDEO_COUNTDOWN_SECONDS, useCountdownStore } from '@/store/countdownTimersStore';
 import { useWebSocket } from '@/providers/websocket-provider';
+import { useSongEndOnEmptyQueue } from '@/lib/song-end-advance';
 import { usePublishAutoPlayCandidate } from '@/hooks/use-publish-auto-play-candidate';
 import {
     applyYoutubeCaptions,
@@ -157,6 +158,7 @@ function PlayerColumnInner({
         resetCountdown();
         endedForVideoIdRef.current = null;
     }, [playingNow?.id, resetCountdown]);
+    useSongEndOnEmptyQueue();
 
     useEffect(() => {
         skippedUnplayableRef.current = null;
