@@ -6,7 +6,6 @@ import {
     ErrorCode,
     normalizePersistedRoom,
     isPlaybackPositionForActiveVideo,
-    matchesPlaybackObservation,
     type PlaybackCommand,
     type Room,
     type ServerMessage,
@@ -27,16 +26,19 @@ import {
     syncTikTokPhotoIndex,
 } from '@/lib/active-playback';
 import {
-    acknowledgeStalePlaybackCommand,
-    cancelDeferredPlaybackCommand,
     clearPlaybackBroadcastSuppression,
-    finishPlaybackRejoin,
-    getDeferredPlaybackCommand,
-    hasPendingPlaybackCommand,
     markServerPlaybackCommand,
     markPlaybackTrackChange,
+    readPlaybackIntent,
     receivePlaybackCommand,
+    setPendingPlaybackIntent,
 } from '@/lib/youtube-playback-sync';
+import {
+    acceptsPlaybackObservation,
+    recoverablePlaybackCommand,
+    transitionPlaybackJoin,
+    transitionPlaybackUpdate,
+} from '@/lib/playback-transition';
 import { shouldApplyRemoteVolumeChange } from '@/lib/remote-gesture-sync';
 import { useRoomSettingsStore } from '@/store/roomSettingsStore';
 import { useRoomRejoinSecretStore } from '@/store/roomRejoinSecretStore';
@@ -113,31 +115,6 @@ interface YouTubeState {
     ) => void;
 }
 
-function isCommandForRoom(command: PlaybackCommand, room: NonNullable<YouTubeState['room']>): boolean {
-    return (
-        command.roomId === room.id &&
-        command.videoId === room.playingNow?.id &&
-        typeof command.commandId === 'string' &&
-        command.commandId.length > 0 &&
-        Number.isSafeInteger(command.playbackEpoch) &&
-        command.playbackEpoch >= 0 &&
-        Number.isSafeInteger(command.revision) &&
-        command.revision > 0 &&
-        Number.isFinite(command.currentTime) &&
-        (command.kind === 'seek'
-            ? command.currentTime >= 0
-            : command.kind === 'replay' && command.currentTime === 0)
-    );
-}
-
-function hasSeenCommand(seen: PlaybackCommand | null, command: PlaybackCommand): boolean {
-    return (
-        seen?.roomId === command.roomId &&
-        (seen.playbackEpoch > command.playbackEpoch ||
-            (seen.playbackEpoch === command.playbackEpoch && seen.revision >= command.revision))
-    );
-}
-
 function applyCommandSeek(state: YouTubeState, room: NonNullable<YouTubeState['room']>, command: PlaybackCommand) {
     markServerPlaybackCommand();
     const applied = applyPlaybackSeek({ video: room.playingNow, youtubePlayer: state.player, seconds: command.currentTime });
@@ -170,10 +147,9 @@ export const useYouTubeStore = create(
             recoverPlaybackCommand: () => {
                 const state = get();
                 const { room } = state;
-                const latest = room?.latestPlaybackCommand;
-                if (!room || !latest || !isCommandForRoom(latest, room) ||
-                    latest.playbackEpoch !== room.playbackEpoch || hasSeenCommand(state.playbackCommandSeen, latest) ||
-                    hasPendingPlaybackCommand() || !applyCommandSeek(state, room, latest)) return false;
+                if (!room) return false;
+                const latest = recoverablePlaybackCommand(room, state.playbackCommandSeen, readPlaybackIntent().pending);
+                if (!latest || !applyCommandSeek(state, room, latest)) return false;
                 set({ playbackCommandSeen: latest });
                 return true;
             },
@@ -287,19 +263,19 @@ export const useYouTubeStore = create(
                         useRoomSettingsStore.getState().resetJoinFormState();
                         setTvLobbyBanner(null);
                         set((state) => {
-                            const sameRoom = state.room?.id === joinedRoom?.id &&
-                                state.room?.creatorId === joinedRoom?.creatorId;
-                            const retainedVideo = sameRoom && joinedRoom?.playingNow &&
-                                state.room?.playingNow?.id === joinedRoom.playingNow.id;
-                            const sameOccurrence = retainedVideo &&
-                                (state.room?.playbackEpoch ?? 0) === (joinedRoom?.playbackEpoch ?? 0);
                             const participantId = message.yourParticipantId ?? null;
-                            if (!sameOccurrence) markPlaybackTrackChange();
-                            else if (state.participantId !== participantId) cancelDeferredPlaybackCommand();
-                            const latest = joinedRoom?.latestPlaybackCommand;
-                            let playbackCommandSeen = sameRoom ? state.playbackCommandSeen : null;
-                            let room = joinedRoom;
-                            if (joinedRoom && retainedVideo && !sameOccurrence) {
+                            const decision = transitionPlaybackJoin({
+                                previous: state.room,
+                                joined: joinedRoom,
+                                seen: state.playbackCommandSeen,
+                                intent: readPlaybackIntent(),
+                                participantChanged: state.participantId !== participantId,
+                            });
+                            const { room } = decision;
+                            let { playbackCommandSeen } = decision;
+                            if (decision.resetTrack) markPlaybackTrackChange();
+                            setPendingPlaybackIntent(decision.pendingDuringSeek);
+                            if (joinedRoom && decision.seekSnapshot) {
                                 markServerPlaybackCommand();
                                 applyPlaybackSeek({ video: joinedRoom.playingNow, youtubePlayer: state.player, seconds: joinedRoom.currentTime });
                                 if (isTikTokPhotoPost({ video: joinedRoom.playingNow })) {
@@ -307,39 +283,17 @@ export const useYouTubeStore = create(
                                 }
                                 clearPlaybackBroadcastSuppression();
                             }
-                            if (
-                                joinedRoom && latest && isCommandForRoom(latest, joinedRoom) &&
-                                latest.playbackEpoch === joinedRoom.playbackEpoch &&
-                                !hasSeenCommand(playbackCommandSeen, latest)
-                            ) {
-                                if (!sameOccurrence) {
-                                    playbackCommandSeen = latest;
-                                } else {
-                                    const result = receivePlaybackCommand(latest.commandId, { rejoining: true, kind: latest.kind });
-                                    if (result === 'acknowledged' ||
-                                        (result === 'apply' && applyCommandSeek(state, joinedRoom, latest))) {
-                                        playbackCommandSeen = latest;
-                                    }
-                                    if (result === 'apply') room = { ...joinedRoom, currentTime: latest.currentTime };
-                                }
+                            if (joinedRoom && decision.seekCommand && applyCommandSeek(state, joinedRoom, decision.seekCommand)) {
+                                playbackCommandSeen = decision.seekCommand;
                             }
-                            const deferred = getDeferredPlaybackCommand();
-                            if (room && deferred) {
-                                room = {
-                                    ...room,
-                                    currentTime: deferred.seconds,
-                                    isPlaying: room.isPlaying || deferred.kind === 'replay' || Boolean(deferred.priorReplayId),
-                                };
-                            }
-                            const unconfirmed = finishPlaybackRejoin();
-                            if (unconfirmed?.appliedLocally && room && (!latest || hasSeenCommand(state.playbackCommandSeen, latest))) {
+                            setPendingPlaybackIntent(decision.pending);
+                            if (room && decision.restoreAnchor) {
                                 // The snapshot does not confirm the optimistic position. Restore it locally, never resend.
                                 markServerPlaybackCommand();
                                 applyPlaybackSeek({ video: room.playingNow, youtubePlayer: state.player, seconds: room.currentTime });
                                 clearPlaybackBroadcastSuppression();
                             }
-                            if (unconfirmed?.appliedReplayId && unconfirmed.appliedReplayId !== latest?.commandId &&
-                                room && isTikTokPhotoPost({ video: room.playingNow })) {
+                            if (room && decision.restorePhoto && isTikTokPhotoPost({ video: room.playingNow })) {
                                 // The optimistic navigation can still be in flight, even if the reported slide matches.
                                 navigateTikTokPhotoTo(room.tiktokPhotoIndex ?? 0);
                             }
@@ -361,46 +315,19 @@ export const useYouTubeStore = create(
                     }
                     case 'roomUpdate':
                         set((state) => {
-                            const updatedRoom = normalizePersistedRoom(message.room);
-                            if (!state.room || !updatedRoom || state.room.id !== updatedRoom.id) {
-                                return state;
-                            }
-                            if ((updatedRoom.playbackEpoch ?? 0) < (state.room.playbackEpoch ?? 0)) {
-                                return state;
-                            }
-                            const prevPlayingId = state.room?.playingNow?.id ?? null;
-                            const nextPlayingId = updatedRoom?.playingNow?.id ?? null;
-                            const prevPlaying = state.room.isPlaying;
-                            const sameOccurrence = prevPlayingId === nextPlayingId &&
-                                (state.room.playbackEpoch ?? 0) === (updatedRoom.playbackEpoch ?? 0);
-                            if (!sameOccurrence) {
-                                markPlaybackTrackChange();
-                            } else {
-                                const previous = state.room.latestPlaybackCommand;
-                                if (previous && previous.revision > (updatedRoom.latestPlaybackCommand?.revision ?? 0)) {
-                                    updatedRoom.latestPlaybackCommand = previous;
-                                    updatedRoom.currentTime = state.room.currentTime;
-                                    updatedRoom.isPlaying = prevPlaying;
-                                    updatedRoom.tiktokPhotoIndex = state.room.tiktokPhotoIndex;
-                                    updatedRoom.tiktokPhotoMaxIndex = state.room.tiktokPhotoMaxIndex;
-                                } else if (hasPendingPlaybackCommand()) {
-                                    updatedRoom.currentTime = state.room.currentTime;
-                                }
-                                const deferred = getDeferredPlaybackCommand();
-                                if (deferred?.kind === 'replay' || deferred?.priorReplayId) updatedRoom.isPlaying = true;
-                            }
-                            const nextPlaying = updatedRoom.isPlaying;
-                            const updatedPlaying = updatedRoom?.playingNow;
+                            if (!state.room) return state;
+                            const decision = transitionPlaybackUpdate(state.room, normalizePersistedRoom(message.room), readPlaybackIntent().pending);
+                            if (!decision) return state;
+                            const { room: updatedRoom } = decision;
+                            if (decision.resetTrack) markPlaybackTrackChange();
                             if (
-                                updatedPlaying &&
-                                prevPlayingId === nextPlayingId &&
-                                 prevPlaying !== nextPlaying &&
-                                 !(nextPlaying && hasPendingTikTokEmbedPause(updatedRoom))
+                                updatedRoom.playingNow && decision.applyPlayState &&
+                                !(updatedRoom.isPlaying && hasPendingTikTokEmbedPause(updatedRoom))
                             ) {
                                 applyPlaybackIntent({
-                                    video: updatedPlaying,
+                                    video: updatedRoom.playingNow,
                                     youtubePlayer: state.player,
-                                    isPlaying: nextPlaying ?? false,
+                                    isPlaying: updatedRoom.isPlaying,
                                 });
                             }
                             confirmPendingQueueAdd(state.room, updatedRoom);
@@ -485,9 +412,8 @@ export const useYouTubeStore = create(
                         set((state) => {
                             const { room } = state;
                             if (
-                                 !room ||
-                                 hasPendingPlaybackCommand() ||
-                                 !matchesPlaybackObservation(room, message.observation) ||
+                                !room ||
+                                !acceptsPlaybackObservation(room, message.observation, readPlaybackIntent().pending) ||
                                 !isPlaybackPositionForActiveVideo(
                                     room.playingNow?.id,
                                     message.videoId,
@@ -504,30 +430,15 @@ export const useYouTubeStore = create(
                     case 'replay':
                         set((state) => {
                             const { room } = state;
-                            if (!room?.playingNow) return state;
-                            const { command } = message;
-                            const isReplay = message.type === 'replay';
-                            if (!command || command.kind !== (isReplay ? 'replay' : 'seek') ||
-                                !isCommandForRoom(command, room) || command.playbackEpoch !== (room.playbackEpoch ?? 0)) return state;
-                            if (
-                                (room.latestPlaybackCommand?.playbackEpoch === command.playbackEpoch &&
-                                    room.latestPlaybackCommand.revision > command.revision) ||
-                                hasSeenCommand(state.playbackCommandSeen, command)
-                            ) {
-                                return acknowledgeStalePlaybackCommand(command.commandId) ? { room } : state;
-                            }
-
-                            const result = receivePlaybackCommand(command.commandId, { kind: command.kind });
-                            const nextRoom = {
-                                ...room,
-                                latestPlaybackCommand: command,
-                                ...(isReplay ? { isPlaying: true, tiktokPhotoIndex: 0 } : {}),
-                                currentTime: result === 'superseded' ? room.currentTime : command.currentTime,
-                            };
-                            const applied = result === 'acknowledged' ||
-                                (result === 'apply' && applyCommandSeek(state, nextRoom, command));
-                            if (isReplay) {
-                                const iframeNeedsReplayResume = result === 'apply' &&
+                            if (!room) return state;
+                            const decision = receivePlaybackCommand({ room, seen: state.playbackCommandSeen, message });
+                            if (!decision) return state;
+                            if (decision.kind === 'stale-ack') return { room };
+                            const { outcome, command, room: nextRoom } = decision;
+                            const applied = outcome === 'acknowledged' ||
+                                (outcome === 'apply' && applyCommandSeek(state, nextRoom, command));
+                            if (command.kind === 'replay') {
+                                const iframeNeedsReplayResume = outcome === 'apply' &&
                                     isTikTokPlayback({ video: room.playingNow }) && getTikTokEmbedIsPaused();
                                 if ((!room.isPlaying || iframeNeedsReplayResume) && !hasPendingTikTokEmbedPause(nextRoom)) {
                                     applyPlaybackIntent({
@@ -599,7 +510,7 @@ export const useYouTubeStore = create(
                                  const activeVideoId = room?.playingNow?.id ?? null;
                                  if (
                                      !room ||
-                                     (message.observation && (hasPendingPlaybackCommand() || !matchesPlaybackObservation(room, message.observation))) ||
+                                     (message.observation && !acceptsPlaybackObservation(room, message.observation, readPlaybackIntent().pending)) ||
                                      (message.videoId != null && message.videoId !== activeVideoId)
                                 ) {
                                     return state;

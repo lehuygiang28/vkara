@@ -3,6 +3,12 @@ import { z } from 'zod';
 
 import { envSkipValidation, parseEnvOriginList } from './base';
 
+const apiBindHostSchema = z.enum(['127.0.0.1', '::1']).optional();
+
+export function parseApiBindHost(value: string | undefined) {
+    return apiBindHostSchema.parse(value);
+}
+
 export function serverEnv() {
     return createEnv({
         server: {

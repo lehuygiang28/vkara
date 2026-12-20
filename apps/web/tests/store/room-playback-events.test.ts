@@ -121,6 +121,98 @@ it('acknowledges only the latest of 30, 31, 30 without moving the TV again', () 
     expect(shouldSuppressPlaybackBroadcast()).toBe(false);
 });
 
+const orderingSeed = 0x51ced004;
+
+function* orderingCases() {
+    let seed = orderingSeed;
+    const next = (bound: number) => {
+        seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+        return (seed >>> 16) % bound;
+    };
+    for (let run = 0; run < 32; run++) {
+        yield {
+            label: `seed=0x${orderingSeed.toString(16)} run=${run}`,
+            epoch: 2 + next(50),
+            revision: 2 + next(50),
+            target: 31 + next(28),
+            noise: Array.from({ length: 8 }, () => next(4)),
+        };
+    }
+}
+
+it.each([...orderingCases()])('keeps the latest optimistic seek through delayed replay and stale traffic ($label)', ({ epoch, revision, target, noise }) => {
+    const { player, active } = setupRetainedPlayer();
+    state().setRoom({ ...active, playbackEpoch: epoch, currentTime: target });
+    const firstId = markLocalPlaybackCommand('replay', 0, true);
+    markPlaybackCommandSent(firstId);
+    const lastId = markLocalPlaybackCommand('seek', target, true);
+    markPlaybackCommandSent(lastId);
+    const replay: PlaybackCommand = { ...seek(firstId, revision - 1, 0, epoch), kind: 'replay' };
+    const latest = seek(lastId, revision, target, epoch);
+    const staleTraffic = [
+        // Even an exact local ID and a higher revision cannot acknowledge the wrong occurrence.
+        () => echo(seek(lastId, revision + 1, 1, epoch - 1)),
+        () => receive({ type: 'roomUpdate', room: { ...active, playbackEpoch: epoch - 1, currentTime: 1 } }),
+        () => receive({ type: 'currentTimeChanged', videoId: song.id, currentTime: target + 1, observation: { playbackEpoch: epoch - 1, revision } }),
+        () => receive({ type: 'replay', command: replay }),
+    ];
+
+    receive({ type: 'roomUpdate', room: { ...active, playbackEpoch: epoch, currentTime: 0, latestPlaybackCommand: replay } });
+    receive({ type: 'replay', command: replay });
+    for (const index of noise) {
+        staleTraffic[index]();
+        expect(state().room).toMatchObject({ playbackEpoch: epoch, currentTime: target });
+        expect(shouldSuppressPlaybackBroadcast()).toBe(true);
+    }
+    // Same-occurrence observations are blocked while there is a local command in flight.
+    receive({ type: 'currentTimeChanged', videoId: song.id, currentTime: target + 1, observation: { playbackEpoch: epoch, revision: revision - 1 } });
+    expect(state().room?.currentTime).toBe(target);
+    echo(latest);
+    expect(shouldSuppressPlaybackBroadcast()).toBe(false);
+    for (const index of noise) staleTraffic[index]();
+    echo(latest);
+    expect(state().room).toMatchObject({ playbackEpoch: epoch, latestPlaybackCommand: latest, currentTime: target });
+    expect(player.seekTo).not.toHaveBeenCalled();
+    receive({ type: 'currentTimeChanged', videoId: song.id, currentTime: target + 1, observation: { playbackEpoch: epoch, revision } });
+    expect(state().room?.currentTime).toBe(target + 1);
+});
+
+it.each([...orderingCases()])('reconciles an interrupted seek on rejoin and rejects duplicate revisions ($label)', ({ epoch, revision, target, noise }) => {
+    const { player, active } = setupRetainedPlayer();
+    const occurrence = { ...active, playbackEpoch: epoch };
+    const latest = seek('remote-latest', revision, target, epoch);
+    state().setRoom({ ...occurrence, currentTime: target - 1 });
+    receive({ type: 'roomJoined', room: occurrence, yourId: 'ws-1', yourParticipantId: 'before' });
+    // A session change cancels an optimistic but unsent seek and restores the snapshot anchor.
+    markLocalPlaybackCommand('seek', target - 1, true, 'before');
+    receive({ type: 'roomJoined', room: occurrence, yourId: 'ws-2', yourParticipantId: 'after' });
+    expect(player.seekTo.mock.calls).toEqual([[occurrence.currentTime, true]]);
+    expect(shouldSuppressPlaybackBroadcast()).toBe(false);
+
+    state().setPlayer(null);
+    receive({ type: 'roomJoined', room: { ...occurrence, latestPlaybackCommand: latest }, yourId: 'ws-3', yourParticipantId: 'after' });
+    state().setPlayer(player as unknown as YT.Player);
+    expect(state().recoverPlaybackCommand()).toBe(true);
+    expect(state().recoverPlaybackCommand()).toBe(false);
+    const noiseEvents = [
+        () => echo(latest),
+        () => echo(seek('old-revision', revision - 1, 1, epoch)),
+        () => echo(seek('old-occurrence', revision + 1, 1, epoch - 1)),
+        () => receive({ type: 'roomUpdate', room: { ...occurrence, currentTime: 1 } }),
+    ];
+    for (const index of noise) noiseEvents[index]();
+    expect(state().room?.currentTime).toBe(target);
+    expect(player.seekTo.mock.calls).toEqual([[occurrence.currentTime, true], [target, true]]);
+
+    const pending = markLocalPlaybackCommand('seek', target + 1, true, 'after');
+    markPlaybackCommandSent(pending);
+    receive({ type: 'roomUpdate', room: { ...occurrence, playbackEpoch: epoch + 1, currentTime: 0 } });
+    echo(seek(pending, revision + 1, target + 1, epoch));
+    expect(shouldSuppressPlaybackBroadcast()).toBe(false);
+    expect(state().room).toMatchObject({ playbackEpoch: epoch + 1, currentTime: 0 });
+    expect(player.seekTo.mock.calls).toEqual([[occurrence.currentTime, true], [target, true]]);
+});
+
 it('does not drop remote seeks while a local seek is pending', () => {
     const { player } = setupRetainedPlayer();
     const local = sentLocalCommand();

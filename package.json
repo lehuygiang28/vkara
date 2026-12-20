@@ -31,6 +31,7 @@
         "dev": "turbo run dev --filter='@vkara/web' --filter='@vkara/api'",
         "dev:redis": "docker compose --profile dev up -d --wait redis",
         "test:e2e": "bun run --cwd apps/web playwright test -c tests/e2e/playwright.config.ts",
+        "verify:room": "node scripts/verify-room.mjs",
         "test:e2e:nightly": "bun run test:e2e --repeat-each=3",
         "format": "prettier --write .",
         "format:check": "prettier --check .",
