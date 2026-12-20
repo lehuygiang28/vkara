@@ -297,7 +297,6 @@ it('reconciles buffering and ending against the room without echoing a server pa
     expect(send).toHaveBeenCalledExactlyOnceWith({ type: 'play' });
     expect(useYouTubeStore.getState().room?.isPlaying).toBe(true);
     api.change(YT.PlayerState.ENDED);
-    expect(send).toHaveBeenLastCalledWith({ type: 'pause', observation: { playbackEpoch: 0, revision: 0 } });
     expect(useYouTubeStore.getState().room?.isPlaying).toBe(false);
 
     setRoom({ currentTime: 0, isPlaying: true });
@@ -306,7 +305,11 @@ it('reconciles buffering and ending against the room without echoing a server pa
     setRoom({ currentTime: 0, isPlaying: false });
     expect(api.pauseVideo).toHaveBeenCalledOnce();
     api.change(YT.PlayerState.PAUSED);
-    expect(send.mock.calls.flat()).toEqual([{ type: 'play' }, { type: 'pause', observation: { playbackEpoch: 0, revision: 0 } }]);
+    expect(send.mock.calls.flat()).toEqual([
+        { type: 'play' },
+        { type: 'pause', observation: { playbackEpoch: 0, revision: 0 } },
+        { type: 'videoFinished' },
+    ]);
 });
 
 it('ignores late iframe state and error events after the room is cleared', async () => {

@@ -1,5 +1,5 @@
 import { expect, test, type Browser, type Locator, type Page } from '@playwright/test';
-import type { ServerMessage } from '@vkara/room';
+import type { RawClientMessage, ServerMessage } from '@vkara/room';
 
 import type { IdleSource } from '@/components/player/idle-background/idle-source';
 
@@ -228,10 +228,15 @@ async function seedLayout(page: Page, layoutMode: 'player' | 'remote') {
     }, layoutMode);
 }
 
-async function openIdleRoom(page: Page, path: HostRoute, mode: YouTubeMode = 'ok') {
+async function openIdleRoom(
+    page: Page,
+    path: HostRoute,
+    mode: YouTubeMode = 'ok',
+    finishedMessages?: RawClientMessage[],
+) {
     await installFakeYouTube(page, mode);
     if (path === '/en') await seedLayout(page, 'player');
-    const announceSong = await routeRoomSocket(page);
+    const announceSong = await routeRoomSocket(page, finishedMessages);
     await page.goto(path, { waitUntil: 'domcontentloaded', timeout: ROOM_TIMEOUT });
 
     const idle = idleScreen(page);
@@ -248,7 +253,7 @@ async function openIdleRoom(page: Page, path: HostRoute, mode: YouTubeMode = 'ok
     }
     await expect(roomLabel).toBeVisible({ timeout: ROOM_TIMEOUT });
 
-    return { ...idle, announceSong };
+    return { ...idle, announceSong, send: announceSong.send };
 }
 
 function idleScreen(page: Page) {
@@ -264,14 +269,24 @@ function idleScreen(page: Page) {
     };
 }
 
-async function routeRoomSocket(page: Page) {
+async function routeRoomSocket(page: Page, finishedMessages?: RawClientMessage[]) {
     type RoomUpdate = Extract<ServerMessage, { type: 'roomUpdate' }>;
     let announceSong: () => void = () => {
         throw new Error('Room WebSocket was not opened');
     };
+    let sendToServer: (wire: string) => void = () => {
+        throw new Error('Room WebSocket was not opened');
+    };
     await page.routeWebSocket(`ws://127.0.0.1:${API_PORT}/ws`, (browser) => {
         const api = browser.connectToServer();
-        browser.onMessage((wire) => api.send(wire));
+        sendToServer = (wire) => api.send(wire);
+        browser.onMessage((wire) => {
+            if (finishedMessages) {
+                const message: RawClientMessage = JSON.parse(String(wire));
+                if (message.type === 'videoFinished') finishedMessages.push(message);
+            }
+            api.send(wire);
+        });
         let latestRoom: RoomUpdate['room'] | undefined;
         api.onMessage((wire) => {
             const message: ServerMessage = JSON.parse(String(wire));
@@ -309,7 +324,12 @@ async function routeRoomSocket(page: Page) {
             browser.send(JSON.stringify(update));
         };
     });
-    return () => announceSong();
+    return Object.assign(() => announceSong(), {
+        send: (message: RawClientMessage) =>
+            sendToServer(
+                JSON.stringify({ ...message, id: crypto.randomUUID(), timestamp: Date.now() }),
+            ),
+    });
 }
 
 async function expectPlainIdleScreen({
@@ -579,6 +599,59 @@ for (const path of ROUTES) {
             });
         });
 
+        test('returns to the idle background and QR after the last song ends', async ({ page }) => {
+            const videoId = '1234567890123456789';
+            await page.route(`https://www.tiktok.com/player/v1/${videoId}?*`, (route) =>
+                route.fulfill({ contentType: 'text/html', body: '<title>Test song</title>' }),
+            );
+            const finishedMessages: RawClientMessage[] = [];
+            const { background, qrCanvas, qrWrapper, send } = await openIdleRoom(
+                page,
+                path,
+                'ok',
+                finishedMessages,
+            );
+            const playlist = background.locator(`${FAKE_IFRAME}[data-list="${PLAYLIST_ID}"]`);
+            await expect(playlist).toBeAttached({ timeout: PLAYER_TIMEOUT });
+            await expect(qrWrapper).toHaveClass(OVER_VIDEO);
+
+            // A real server-side song (TikTok skips the YouTube embeddability lookup).
+            send({
+                type: 'addVideo',
+                video: {
+                    id: videoId,
+                    source: 'tiktok',
+                    title: 'Idle background test song',
+                    url: `https://www.tiktok.com/@karaoke/video/${videoId}`,
+                    type: 'video',
+                    duration: 120,
+                    duration_formatted: '2:00',
+                    uploadedAt: '',
+                    views: 0,
+                    channels: [{ name: 'Protocol test', verified: false }],
+                    thumbnails: [],
+                },
+            });
+            const song = page.locator(`iframe[title="TikTok video ${videoId}"]`);
+            await expect(song).toBeVisible({ timeout: PLAYER_TIMEOUT });
+            await expect(background).toHaveCount(0, { timeout: PLAYER_TIMEOUT });
+
+            await song
+                .contentFrame()
+                .locator('html')
+                .evaluate(() => {
+                    window.parent.postMessage(
+                        { 'x-tiktok-player': true, type: 'onStateChange', value: 0 },
+                        '*',
+                    );
+                });
+            await expect(song).toHaveCount(0, { timeout: PLAYER_TIMEOUT });
+            await expect(playlist).toBeAttached({ timeout: PLAYER_TIMEOUT });
+            await expect(qrCanvas).toBeVisible({ timeout: PLAYER_TIMEOUT });
+            await expect(qrWrapper).toHaveClass(OVER_VIDEO);
+            expect(finishedMessages).toHaveLength(1);
+        });
+
         for (const [title, status, idlePlaylist] of [
             ['no playlist is configured', 200, null],
             ['the config request fails', 500, { type: 'playlist', listId: PLAYLIST_ID }],
@@ -600,7 +673,9 @@ for (const path of ROUTES) {
             });
         }
 
-        test('skips one failing item and keeps playing the other, with no fallback', async ({ page }) => {
+        test('skips one failing item and keeps playing the other, with no fallback', async ({
+            page,
+        }) => {
             // Start every shuffle from the same seed so the failing item #0 is tried.
             await page.addInitScript(() => {
                 let seed = 7;
@@ -615,9 +690,13 @@ for (const path of ROUTES) {
             await expect(page.locator('html')).toHaveAttribute('data-e2e-yt-errors', /[1-9]/, {
                 timeout: PLAYER_TIMEOUT,
             });
-            await expect(player).toHaveAttribute('data-playing', 'true', { timeout: PLAYER_TIMEOUT });
+            await expect(player).toHaveAttribute('data-playing', 'true', {
+                timeout: PLAYER_TIMEOUT,
+            });
             await expect
-                .poll(() => player.getAttribute('data-plays').then((plays) => plays?.split(',').at(-1)))
+                .poll(() =>
+                    player.getAttribute('data-plays').then((plays) => plays?.split(',').at(-1)),
+                )
                 .toBe('1');
             await page.waitForTimeout(500);
             await expect(room.background).toHaveCount(1);
@@ -641,7 +720,9 @@ for (const path of ROUTES) {
         test('starts the idle video at 10 seconds once', async ({ page }) => {
             await openIdleRoom(page, path);
             const player = idlePlayer(page);
-            await expect(player).toHaveAttribute('data-playing', 'true', { timeout: PLAYER_TIMEOUT });
+            await expect(player).toHaveAttribute('data-playing', 'true', {
+                timeout: PLAYER_TIMEOUT,
+            });
             await expect.poll(() => readSeeks(page)).toEqual([10]);
         });
 
@@ -651,15 +732,21 @@ for (const path of ROUTES) {
             });
             await openIdleRoom(page, path);
             const player = idlePlayer(page);
-            await expect(player).toHaveAttribute('data-playing', 'true', { timeout: PLAYER_TIMEOUT });
+            await expect(player).toHaveAttribute('data-playing', 'true', {
+                timeout: PLAYER_TIMEOUT,
+            });
             await page.waitForTimeout(300);
             expect(await readSeeks(page)).toEqual([]);
         });
 
-        test('moves to another video when the current one ends and seeks it to 10 seconds', async ({ page }) => {
+        test('moves to another video when the current one ends and seeks it to 10 seconds', async ({
+            page,
+        }) => {
             await openIdleRoom(page, path);
             const player = idlePlayer(page);
-            await expect(player).toHaveAttribute('data-playing', 'true', { timeout: PLAYER_TIMEOUT });
+            await expect(player).toHaveAttribute('data-playing', 'true', {
+                timeout: PLAYER_TIMEOUT,
+            });
             await expect.poll(() => readSeeks(page)).toEqual([10]);
             await page.evaluate(() =>
                 (window as unknown as { __e2eIdleEndVideo__: () => void }).__e2eIdleEndVideo__(),
@@ -869,7 +956,9 @@ test.describe('room idle settings', () => {
 test.describe('settings sections', () => {
     test.use({ viewport: { width: 1280, height: 720 }, serviceWorkers: 'block' });
 
-    test('/ keeps advanced sections collapsed by default and remembers them across reloads', async ({ page }) => {
+    test('/ keeps advanced sections collapsed by default and remembers them across reloads', async ({
+        page,
+    }) => {
         const { qrWrapper } = await openIdleRoom(page, '/en');
         await qrWrapper.getByRole('button', { name: /opens room settings/i }).click();
         const idle = page.getByRole('button', { name: 'Idle background', exact: true });
@@ -890,24 +979,42 @@ test.describe('settings sections', () => {
         await advanced.click();
         await expect(advanced).toHaveAttribute('aria-expanded', 'true');
         await expect(page.getByRole('button', { name: 'Copy agent instructions' })).toBeVisible();
-        expect(await page.evaluate(() => localStorage.getItem('vkara:settingsSection:advanced'))).toBe('1');
+        expect(
+            await page.evaluate(() => localStorage.getItem('vkara:settingsSection:advanced')),
+        ).toBe('1');
 
         await page.reload({ waitUntil: 'domcontentloaded' });
-        await idleScreen(page).qrWrapper.getByRole('button', { name: /opens room settings/i }).click({ timeout: ROOM_TIMEOUT });
-        await expect(page.getByRole('button', { name: 'Advanced', exact: true })).toHaveAttribute('aria-expanded', 'true', { timeout: PLAYER_TIMEOUT });
-        await expect(page.getByRole('button', { name: 'Idle background', exact: true })).toHaveAttribute('aria-expanded', 'false');
+        await idleScreen(page)
+            .qrWrapper.getByRole('button', { name: /opens room settings/i })
+            .click({ timeout: ROOM_TIMEOUT });
+        await expect(page.getByRole('button', { name: 'Advanced', exact: true })).toHaveAttribute(
+            'aria-expanded',
+            'true',
+            { timeout: PLAYER_TIMEOUT },
+        );
+        await expect(
+            page.getByRole('button', { name: 'Idle background', exact: true }),
+        ).toHaveAttribute('aria-expanded', 'false');
     });
 
-    test('/tv opens and closes More settings with the D-pad without losing focus', async ({ page }) => {
+    test('/tv opens and closes More settings with the D-pad without losing focus', async ({
+        page,
+    }) => {
         await openIdleRoom(page, '/en/tv');
         await page.keyboard.press('Enter');
-        await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible({ timeout: PLAYER_TIMEOUT });
+        await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible({
+            timeout: PLAYER_TIMEOUT,
+        });
         const focused = page.locator('.tv-settings-scroll [data-focused="true"]');
         await expect(focused).toContainText('Show QR on TV');
 
         const more = page.locator('[data-tv-settings-section]');
         const expanded = more.locator('[aria-expanded]');
-        for (let step = 0; step < 6 && !(await more.locator('[data-focused="true"]').count()); step++) {
+        for (
+            let step = 0;
+            step < 6 && !(await more.locator('[data-focused="true"]').count());
+            step++
+        ) {
             await page.keyboard.press('ArrowDown');
         }
         await expect(focused).toContainText('More settings');
