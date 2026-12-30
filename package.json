@@ -36,6 +36,7 @@
         "format": "prettier --write .",
         "format:check": "prettier --check .",
         "test": "vitest run --config vitest.config.mts",
+        "test:stt": "docker compose --profile stt-test up --build --abort-on-container-exit --exit-code-from stt-test",
         "openspec:validate": "bun run --bun openspec validate --changes --strict",
         "test:guest-room-reconnect:ci": "bun run openspec:validate && bun run --cwd apps/api test:guest-room-reconnect:integration && bun run ci",
         "test:watch": "vitest --config vitest.config.mts",

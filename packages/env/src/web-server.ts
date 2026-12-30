@@ -7,7 +7,8 @@ import { envSkipValidation } from './base';
 export function webServerEnv() {
     return createEnv({
         server: {
-            WHISPER_URL: z.string().url().optional(),
+            STT_URL: z.string().url().optional(),
+            STT_API_KEY: z.string().min(1).optional(),
             HF_TOKEN: z.string().optional(),
             VKARA_AIO: z.string().optional(),
             GOOGLE_SITE_VERIFICATION: z.string().optional(),
@@ -27,7 +28,8 @@ export function webServerEnv() {
             SENTRY_PROJECT: z.string().optional(),
         },
         runtimeEnv: {
-            WHISPER_URL: process.env.WHISPER_URL,
+            STT_URL: process.env.STT_URL,
+            STT_API_KEY: process.env.STT_API_KEY,
             HF_TOKEN: process.env.HF_TOKEN,
             VKARA_AIO: process.env.VKARA_AIO,
             GOOGLE_SITE_VERIFICATION: process.env.GOOGLE_SITE_VERIFICATION,

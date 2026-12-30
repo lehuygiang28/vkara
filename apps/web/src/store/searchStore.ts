@@ -14,6 +14,7 @@ import {
 } from '@/lib/search-providers';
 import { getPersonalizationProfile, usePersonalizationStore } from '@/store/personalizationStore';
 import { useCuratedStore } from '@/store/curatedStore';
+import { rerankSearchResultsForVoice } from '@/lib/voice-query-match';
 
 const MIN_SUGGESTION_QUERY_LENGTH = 2;
 
@@ -39,7 +40,11 @@ interface SearchState {
 
     setSearchQuery: (query: string) => void;
     setIsKaraoke: (isKaraoke: boolean, queryOverride?: string) => void;
-    performSearch: (query: string, token?: string | null) => Promise<void>;
+    performSearch: (
+        query: string,
+        token?: string | null,
+        voiceMatchVideoId?: string | null,
+    ) => Promise<void>;
     loadMore: () => Promise<void>;
     retryLoadMore: () => Promise<void>;
     refreshSearch: () => Promise<void>;
@@ -88,7 +93,7 @@ export const useSearchStore = create(
                 set({ suggestions: [], isLoadingSuggestions: false });
             },
 
-            performSearch: async (query, token) => {
+            performSearch: async (query, token, voiceMatchVideoId) => {
                 const trimmed = query.trim();
                 const { isKaraoke } = get();
 
@@ -139,7 +144,10 @@ export const useSearchStore = create(
                         usePersonalizationStore.getState().recordSearch(trimmed, isKaraoke);
 
                         set({
-                            searchResults: result.items,
+                            searchResults: rerankSearchResultsForVoice(
+                                result.items,
+                                voiceMatchVideoId ?? null,
+                            ),
                             nextToken: result.continuation,
                             tiktokSearchId: result.searchId,
                         });

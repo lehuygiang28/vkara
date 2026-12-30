@@ -25,7 +25,7 @@ vi.mock('@/locales/client', () => ({
     useCurrentLocale: () => 'en',
 }));
 vi.mock('@/hooks/use-toast', () => ({ toast: (value: unknown) => toast(value) }));
-vi.mock('@/hooks/use-whisper-available', () => ({ useWhisperAvailable: () => ({ checked: true, whisperAvailable: false }) }));
+vi.mock('@/hooks/use-stt-available', () => ({ useSttAvailable: () => ({ checked: true, sttAvailable: false }) }));
 vi.mock('@/lib/mint-join-token-from-ws', () => ({ mintJoinTokenFromWs: async () => undefined }));
 vi.mock('react-qrcode-logo', () => ({ QRCode: () => null }));
 

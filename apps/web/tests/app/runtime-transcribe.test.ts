@@ -3,54 +3,60 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { POST } from '@/app/api/speech/transcribe/route';
 import { GET as speechStatus } from '@/app/api/speech/status/route';
 
-const env = vi.hoisted(() => ({ WHISPER_URL: undefined as string | undefined, HF_TOKEN: '' }));
+const env = vi.hoisted(() => ({
+    STT_URL: undefined as string | undefined,
+    STT_API_KEY: undefined as string | undefined,
+    HF_TOKEN: '',
+}));
 vi.mock('@/env', () => ({ env }));
 
 const upstream = vi.fn<typeof fetch>();
 
 beforeEach(() => {
-    env.WHISPER_URL = 'https://whisper.invalid/';
+    env.STT_URL = 'https://stt.invalid/';
+    env.STT_API_KEY = '';
     env.HF_TOKEN = '';
     upstream.mockReset();
     vi.stubGlobal('fetch', upstream);
 });
 afterEach(() => vi.unstubAllGlobals());
 
-function upload(file?: File | string, language?: string) {
+function upload(file?: File | string, language?: string, prompt?: string) {
     const body = new FormData();
     if (file !== undefined) body.set('file', file);
     if (language !== undefined) body.set('language', language);
+    if (prompt !== undefined) body.set('prompt', prompt);
     return new Request('http://localhost/api/speech/transcribe', { method: 'POST', body });
 }
 
 const audio = () => new File(['audio bytes'], 'voice.webm', { type: 'audio/webm' });
 
-it.each([undefined, '  ', ' https://whisper.invalid/ '])(
+it.each([undefined, '  ', ' https://stt.invalid/ '])(
     'advertises only a configured speech backend (%s)',
     async (url) => {
-        env.WHISPER_URL = url;
+        env.STT_URL = url;
         const response = speechStatus();
         expect(response.status).toBe(200);
-        expect(await response.json()).toEqual({ whisperAvailable: Boolean(url?.trim()) });
+        expect(await response.json()).toEqual({ sttAvailable: Boolean(url?.trim()) });
         expect(upstream).not.toHaveBeenCalled();
     },
 );
 
 it('returns 503 before reading the request when transcription is not configured', async () => {
-    env.WHISPER_URL = '  ';
+    env.STT_URL = '  ';
     const request = new Request('http://localhost/api/speech/transcribe', {
         method: 'POST',
         body: 'not multipart',
     });
     const response = await POST(request);
     expect(response.status).toBe(503);
-    expect(await response.json()).toEqual({ error: 'Whisper is not configured' });
+    expect(await response.json()).toEqual({ error: 'Server STT is not configured' });
     expect(request.bodyUsed).toBe(false);
     expect(upstream).not.toHaveBeenCalled();
 });
 
 it.each(['absent', 'text field', 'empty file'])(
-    'rejects an %s upload without contacting Whisper',
+    'rejects an %s upload without contacting the STT service',
     async (kind) => {
         const file =
             kind === 'absent'
@@ -65,7 +71,7 @@ it.each(['absent', 'text field', 'empty file'])(
     },
 );
 
-it('rejects an upload one byte over the 12 MiB limit before contacting Whisper', async () => {
+it('rejects an upload one byte over the 12 MiB limit before contacting the STT service', async () => {
     const response = await POST(
         upload(new File([new Uint8Array(12 * 1024 * 1024 + 1)], 'large.webm')),
     );
@@ -76,24 +82,29 @@ it('rejects an upload one byte over the 12 MiB limit before contacting Whisper',
 
 it.each([
     {
-        url: ' https://whisper.invalid/ ',
-        token: ' test-token ',
+        url: ' https://stt.invalid/ ',
+        sttApiKey: ' test-stt-key ',
+        hfToken: ' test-token ',
         language: ' vi ',
-        auth: 'Bearer test-token',
+        sttAuth: 'test-stt-key',
+        hfAuth: 'Bearer test-token',
         sentLanguage: 'vi',
     },
     {
-        url: 'https://whisper.invalid/v1/audio/transcriptions/',
-        token: '  ',
+        url: 'https://stt.invalid/v1/audio/transcriptions/',
+        sttApiKey: '  ',
+        hfToken: '  ',
         language: '  ',
-        auth: null,
+        sttAuth: null,
+        hfAuth: null,
         sentLanguage: null,
     },
 ])(
     'forwards multipart audio to the transcription endpoint ($url)',
-    async ({ url, token, language, auth, sentLanguage }) => {
-        env.WHISPER_URL = url;
-        env.HF_TOKEN = token;
+    async ({ url, sttApiKey, hfToken, language, sttAuth, hfAuth, sentLanguage }) => {
+        env.STT_URL = url;
+        env.STT_API_KEY = sttApiKey;
+        env.HF_TOKEN = hfToken;
         upstream.mockResolvedValue(Response.json({ text: 'hello karaoke' }));
 
         const response = await POST(upload(audio(), language));
@@ -103,9 +114,10 @@ it.each([
         const call = upstream.mock.calls[0];
         if (!call) throw new Error('Expected a transcription request');
         const forwarded = new Request(...call);
-        expect(forwarded.url).toBe('https://whisper.invalid/v1/audio/transcriptions');
+        expect(forwarded.url).toBe('https://stt.invalid/v1/audio/transcriptions');
         expect(forwarded.method).toBe('POST');
-        expect(forwarded.headers.get('Authorization')).toBe(auth);
+        expect(forwarded.headers.get('X-STT-API-Key')).toBe(sttAuth);
+        expect(forwarded.headers.get('Authorization')).toBe(hfAuth);
         const form = await forwarded.formData();
         expect(form.get('language')).toBe(sentLanguage);
         const file = form.get('file');
@@ -115,6 +127,28 @@ it.each([
         expect(await file.text()).toBe('audio bytes');
     },
 );
+
+it('rejects prompts larger than 4 KiB before contacting the STT service', async () => {
+    const response = await POST(upload(audio(), 'en', 'x'.repeat(4 * 1024 + 1)));
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: 'Prompt is too long' });
+    expect(upstream).not.toHaveBeenCalled();
+});
+
+it('forwards and normalizes prompt phrases to the STT service', async () => {
+    upstream.mockResolvedValue(Response.json({ text: 'ok' }));
+    const prompt = ['  Blue Moon  ', 'duplicate', 'duplicate'].join('\n');
+    const response = await POST(upload(audio(), 'vi', prompt));
+    expect(response.status).toBe(200);
+    const call = upstream.mock.calls[0];
+    if (!call) throw new Error('Expected a transcription request');
+    const form = await new Request(...call).formData();
+    const forwardedPrompt = form.get('prompt');
+    expect(typeof forwardedPrompt).toBe('string');
+    expect(String(forwardedPrompt).replaceAll('\r\n', '\n')).toBe(
+        ['Blue Moon', 'duplicate', 'duplicate'].join('\n'),
+    );
+});
 
 it.each([
     {
@@ -139,7 +173,7 @@ it.each([
         error: 'Invalid upstream response',
     },
 ])(
-    'returns $status for Whisper $upstreamStatus ($error)',
+    'returns $status for STT upstream $upstreamStatus ($error)',
     async ({ body, upstreamStatus, statusText, status, error }) => {
         upstream.mockResolvedValue(new Response(body, { status: upstreamStatus, statusText }));
         const response = await POST(upload(audio()));

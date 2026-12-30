@@ -13,7 +13,7 @@ export type VoiceSearchOverlayProps = {
     isRecording: boolean;
     isProcessing: boolean;
     liveTranscript: string;
-    useWhisperEngine: boolean;
+    useServerEngine: boolean;
     onCloseAction: () => void;
     onMicPressAction: () => void;
 };
@@ -23,7 +23,7 @@ export function VoiceSearchOverlay({
     isRecording,
     isProcessing,
     liveTranscript,
-    useWhisperEngine,
+    useServerEngine,
     onCloseAction: onClose,
     onMicPressAction: onMicPress,
 }: VoiceSearchOverlayProps) {
@@ -58,7 +58,7 @@ export function VoiceSearchOverlay({
 
     const headline = (() => {
         if (isProcessing) {
-            return hasLiveText && useWhisperEngine ? trimmedTranscript : t('voiceProcessing');
+            return hasLiveText && useServerEngine ? trimmedTranscript : t('voiceProcessing');
         }
         if (hasLiveText) {
             return liveTranscript;
@@ -130,9 +130,9 @@ export function VoiceSearchOverlay({
                 >
                     {headline}
                 </h1>
-                {useWhisperEngine && isRecording && !isProcessing && !hasLiveText ? (
+                {useServerEngine && isRecording && !isProcessing && !hasLiveText ? (
                     <p className="mt-3 max-w-xl text-sm text-muted-foreground">
-                        {t('voiceWhisperListening')}
+                        {t('voiceServerListening')}
                     </p>
                 ) : null}
             </div>

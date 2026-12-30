@@ -14,7 +14,7 @@ import { useYouTubeStore } from '@/store/youtubeStore';
 import { createTestPersistedRoom } from '../../../../packages/room/tests/fixtures/room';
 
 const send = vi.fn(() => 'request');
-let whisperAvailable = false;
+let sttAvailable = false;
 let experiments = false;
 let searchHistory: string[] = [];
 vi.mock('@/providers/websocket-provider', () => ({
@@ -29,8 +29,8 @@ vi.mock('@/locales/client', () => ({
 vi.mock('@/hooks/use-toast', () => ({ toast: vi.fn() }));
 vi.mock('@/lib/mint-join-token-from-ws', () => ({ mintJoinTokenFromWs: async () => undefined }));
 vi.mock('react-qrcode-logo', () => ({ QRCode: () => null }));
-vi.mock('@/hooks/use-whisper-available', () => ({
-    useWhisperAvailable: () => ({ checked: true, whisperAvailable }),
+vi.mock('@/hooks/use-stt-available', () => ({
+    useSttAvailable: () => ({ checked: true, sttAvailable }),
 }));
 vi.mock('@/lib/experiments', () => ({
     useExperimentsEnabled: () => experiments,
@@ -72,7 +72,7 @@ beforeEach(() => {
     vi.stubGlobal('React', React);
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     vi.clearAllMocks();
-    whisperAvailable = false;
+    sttAvailable = false;
     experiments = false;
     searchHistory = [];
     window.localStorage.clear();
@@ -158,7 +158,7 @@ describe('settings order', () => {
     });
 
     it('keeps the device essentials in their own section and moves technical rows to Advanced', async () => {
-        whisperAvailable = true;
+        sttAvailable = true;
         experiments = true;
         searchHistory = ['duet'];
         await render();
@@ -168,9 +168,14 @@ describe('settings order', () => {
         ok(device);
         expect(device.querySelector('#selectLayoutMode')).not.toBeNull();
         expect(device.textContent).toContain('title');
-        expect(device.textContent).not.toMatch(/useWhisper|clearAll|videoProvider/);
+        expect(device.textContent).not.toMatch(/useServerStt|clearAll|videoProvider/);
         const advanced = contentOf('advanced').textContent ?? '';
-        const positions = textOrder(contentOf('advanced'), ['copyAgentInstructions', 'useWhisper', 'clearAll', 'videoProvider']);
+        const positions = textOrder(contentOf('advanced'), [
+            'copyAgentInstructions',
+            'useServerStt',
+            'clearAll',
+            'videoProvider',
+        ]);
         expect(positions.every((position) => position >= 0)).toBe(true);
         expect([...positions].sort((a, b) => a - b)).toEqual(positions);
         expect(advanced).toContain('sectionTitle');

@@ -20,7 +20,8 @@ export const env = createEnv({
         NEXT_PUBLIC_SENTRY_REPLAYS_ON_ERROR_SAMPLE_RATE:
             process.env.NEXT_PUBLIC_SENTRY_REPLAYS_ON_ERROR_SAMPLE_RATE,
         NEXT_PUBLIC_SENTRY_ENABLED: process.env.NEXT_PUBLIC_SENTRY_ENABLED,
-        WHISPER_URL: process.env.WHISPER_URL,
+        STT_URL: process.env.STT_URL,
+        STT_API_KEY: process.env.STT_API_KEY,
         HF_TOKEN: process.env.HF_TOKEN,
         VKARA_AIO: process.env.VKARA_AIO,
         GOOGLE_SITE_VERIFICATION: process.env.GOOGLE_SITE_VERIFICATION,

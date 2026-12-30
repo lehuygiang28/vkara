@@ -3,7 +3,12 @@ import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-import { useWhisperRecording } from '@/hooks/use-whisper-recording';
+import { useSttRecording } from '@/hooks/use-stt-recording';
+
+vi.mock('@/lib/voice-search-candidates', () => ({
+    collectVoiceContextPhrases: () =>
+        Array.from({ length: 40 }, (_, index) => `phrase number ${index} `.repeat(8)),
+}));
 
 class Recorder {
     static instance: Recorder;
@@ -38,10 +43,10 @@ const fetchAudio = vi.fn<typeof fetch>();
 const onTranscript = vi.fn();
 const onError = vi.fn();
 let root: Root;
-let recording: ReturnType<typeof useWhisperRecording>;
+let recording: ReturnType<typeof useSttRecording>;
 
 function Probe({ enabled = true }: { enabled?: boolean }) {
-    recording = useWhisperRecording({ locale: 'vi', enabled, onTranscript, onError });
+    recording = useSttRecording({ locale: 'vi', enabled, onTranscript, onError });
     return null;
 }
 
@@ -88,6 +93,7 @@ it('auto-stops at 15 seconds, uploads the MP4, and does not restart while transc
     expect(request?.method).toBe('POST');
     if (!(request?.body instanceof FormData)) throw new Error('Expected a multipart audio upload');
     expect(request.body.get('language')).toBe('vi');
+    expect(String(request.body.get('prompt') ?? '').length).toBeLessThanOrEqual(4 * 1024);
     const file = request.body.get('file');
     if (!(file instanceof Blob)) throw new Error('Expected an audio file');
     expect(file.type).toBe('audio/mp4');

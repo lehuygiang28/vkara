@@ -1,8 +1,9 @@
-# Profiles: api | web | bundle | aio | whisper | dev
+# Profiles: api | web | bundle | aio | stt | stt-test | test | dev
 # Examples:
 #   docker compose --profile api up
 #   docker compose --profile aio up
 #   docker compose --profile dev up -d redis
+#   docker compose --profile stt-test up --build --abort-on-container-exit
 
 services:
     vkara_api:
@@ -88,20 +89,69 @@ services:
             - ${AIO_PORT:-3000}:3000
         restart: unless-stopped
 
-    whisper_stt:
-        container_name: vkara-whisper-stt
-        hostname: vkara-whisper-stt
+    stt:
+        container_name: vkara-stt
+        hostname: vkara-stt
         profiles:
-            - whisper
+            - stt
+            - stt-test
         build:
-            context: ./containers/whisper-stt
+            context: ./containers/stt
             dockerfile: Dockerfile
-        image: vkara-whisper-stt:${COMPOSE_TAG:-latest}
+        image: vkara-stt:${COMPOSE_TAG:-latest}
+        environment:
+            STT_THREADS: ${STT_THREADS:-2}
+            STT_API_KEY: ${STT_API_KEY:-test-stt-key}
         ports:
-            - ${WHISPER_PORT:-7860}:7860
-        volumes:
-            - whisper_stt_cache:/data
+            - 127.0.0.1:${STT_PORT:-7860}:7860
+        networks:
+            - vkara_net
+        deploy:
+            resources:
+                limits:
+                    cpus: '2'
+                    memory: 768M
+        healthcheck:
+            test: ['CMD', 'curl', '-fsS', 'http://127.0.0.1:7860/health']
+            interval: 5s
+            timeout: 3s
+            retries: 30
+            start_period: 120s
         restart: unless-stopped
+
+    stt-test:
+        container_name: vkara-stt-test
+        profiles:
+            - stt-test
+        build:
+            context: ./containers/stt/tests
+            dockerfile: Dockerfile
+        image: vkara-stt-test:${COMPOSE_TAG:-latest}
+        environment:
+            STT_BASE_URL: http://127.0.0.1:7860
+            STT_API_KEY: ${STT_API_KEY:-test-stt-key}
+        network_mode: service:stt
+        depends_on:
+            stt:
+                condition: service_healthy
+
+    web-test:
+        container_name: vkara-web-test
+        profiles:
+            - test
+        image: oven/bun:1.4.4
+        working_dir: /repo
+        volumes:
+            - .:/repo:ro
+            - vkara_web_test_node_modules:/repo/node_modules
+            - vkara_web_test_bun:/root/.bun
+        command:
+            - bash
+            - -lc
+            - |
+                set -euo pipefail
+                bun install --frozen-lockfile
+                bun run coverage:repo
 
     redis:
         container_name: vkara-redis-dev
@@ -124,4 +174,5 @@ networks:
     vkara_net:
 
 volumes:
-    whisper_stt_cache:
+    vkara_web_test_node_modules:
+    vkara_web_test_bun:

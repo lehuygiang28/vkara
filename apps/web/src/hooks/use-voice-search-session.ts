@@ -2,14 +2,21 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import type { UiLocale } from '@vkara/curated-playlists';
+
 import { toast } from '@/hooks/use-toast';
 import type { SpeechRecognitionErrorCode } from '@/hooks/use-speech-recognition';
 import { useVoiceSearch } from '@/hooks/use-voice-search';
 import { useScopedI18n } from '@/locales/client';
+import {
+    collectVoiceSearchCandidates,
+    prefetchCuratedVoiceCandidates,
+} from '@/lib/voice-search-candidates';
+import { resolveVoiceSearchQuery } from '@/lib/voice-query-match';
 
 type UseVoiceSearchSessionOptions = {
     locale: string;
-    onSearchAction: (query: string) => void;
+    onSearchAction: (query: string, voiceMatchVideoId?: string | null) => void;
     onClearSuggestionsAction?: () => void;
     /** Stop capture when parent UI is busy (e.g. search in flight). */
     suspendWhen?: boolean;
@@ -26,15 +33,17 @@ export function useVoiceSearchSession({
     const [overlayTranscript, setOverlayTranscript] = useState('');
 
     const overlayTranscriptRef = useRef('');
-    const useWhisperEngineRef = useRef(false);
+    const useServerEngineRef = useRef(false);
     const searchCommittedRef = useRef(false);
     const manualStopPendingRef = useRef(false);
     const cancelPendingRef = useRef(false);
+    const cancelRecordingRef = useRef(false);
 
     const resetSessionFlags = useCallback(() => {
         searchCommittedRef.current = false;
         manualStopPendingRef.current = false;
         cancelPendingRef.current = false;
+        cancelRecordingRef.current = false;
     }, []);
 
     const handleSpeechError = useCallback(
@@ -64,15 +73,22 @@ export function useVoiceSearchSession({
                 return;
             }
 
+            const resolution = resolveVoiceSearchQuery(trimmed, collectVoiceSearchCandidates());
+            if (!resolution.searchQuery) {
+                handleSpeechError('no-speech');
+                return;
+            }
+
             searchCommittedRef.current = true;
             manualStopPendingRef.current = false;
             onClearSuggestionsAction?.();
             setVoiceOverlayOpen(false);
             setOverlayTranscript('');
             overlayTranscriptRef.current = '';
-            onSearchAction(trimmed);
+
+            onSearchAction(resolution.searchQuery, resolution.matchedVideoId);
         },
-        [onClearSuggestionsAction, onSearchAction],
+        [handleSpeechError, onClearSuggestionsAction, onSearchAction],
     );
 
     const handleSpeechTranscript = useCallback(
@@ -81,7 +97,7 @@ export function useVoiceSearchSession({
             setOverlayTranscript(transcript);
             overlayTranscriptRef.current = transcript;
 
-            if (useWhisperEngineRef.current) {
+            if (useServerEngineRef.current) {
                 if (!trimmed) {
                     return;
                 }
@@ -100,7 +116,7 @@ export function useVoiceSearchSession({
 
     const handleListeningEnd = useCallback(
         (transcript: string) => {
-            if (useWhisperEngineRef.current) {
+            if (useServerEngineRef.current) {
                 return;
             }
 
@@ -136,23 +152,33 @@ export function useVoiceSearchSession({
         [finishWithSearch, handleSpeechError, resetSessionFlags],
     );
 
+    const handleServerFallback = useCallback(() => {
+        toast({
+            id: 'voice-search-fallback',
+            title: t('voiceServerFallback'),
+            variant: 'default',
+        });
+    }, [t]);
+
     const {
         isVoiceSupported,
         isRecording,
         isProcessing,
         toggleListening,
         stopListening,
-        useWhisperEngine,
+        useServerEngine,
     } = useVoiceSearch({
         locale,
         onTranscriptAction: handleSpeechTranscript,
         onListeningEndAction: handleListeningEnd,
         onErrorAction: handleSpeechError,
+        onServerFallbackAction: handleServerFallback,
+        cancelRecordingRef,
     });
 
     useEffect(() => {
-        useWhisperEngineRef.current = useWhisperEngine;
-    }, [useWhisperEngine]);
+        useServerEngineRef.current = useServerEngine;
+    }, [useServerEngine]);
 
     useEffect(() => {
         overlayTranscriptRef.current = overlayTranscript;
@@ -160,6 +186,7 @@ export function useVoiceSearchSession({
 
     const closeVoiceOverlay = useCallback(() => {
         cancelPendingRef.current = true;
+        cancelRecordingRef.current = true;
         setVoiceOverlayOpen(false);
         setOverlayTranscript('');
         overlayTranscriptRef.current = '';
@@ -171,10 +198,12 @@ export function useVoiceSearchSession({
         setOverlayTranscript('');
         overlayTranscriptRef.current = '';
         setVoiceOverlayOpen(true);
+        const uiLocale: UiLocale = locale === 'en' ? 'en' : 'vi';
+        void prefetchCuratedVoiceCandidates(uiLocale);
         if (!isRecording && !isProcessing) {
             toggleListening();
         }
-    }, [isProcessing, isRecording, resetSessionFlags, toggleListening]);
+    }, [isProcessing, isRecording, locale, resetSessionFlags, toggleListening]);
 
     const handleVoiceMicPress = useCallback(() => {
         if (isProcessing) {
@@ -208,6 +237,7 @@ export function useVoiceSearchSession({
         }
 
         cancelPendingRef.current = true;
+        cancelRecordingRef.current = true;
         setVoiceOverlayOpen(false);
         setOverlayTranscript('');
         overlayTranscriptRef.current = '';
@@ -226,7 +256,7 @@ export function useVoiceSearchSession({
         isProcessing,
         voiceOverlayOpen,
         overlayTranscript,
-        useWhisperEngine,
+        useServerEngine,
         startVoiceSession,
         closeVoiceOverlay,
         handleVoiceMicPress,

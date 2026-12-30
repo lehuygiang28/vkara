@@ -58,6 +58,15 @@ jobs:
                   NEXT_PUBLIC_API_URL: https://api.example.com
                   NEXT_PUBLIC_TIKTOK_API_URL: https://api.example.com
 
+    stt:
+        runs-on: ubuntu-latest
+        steps:
+            - name: Checkout code
+              uses: actions/checkout@v7
+
+            - name: Run STT container contract tests
+              run: bun run test:stt
+
     runtime-images:
         runs-on: ubuntu-latest
         steps:

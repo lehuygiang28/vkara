@@ -76,5 +76,5 @@ After Wave 2, `apps/api` and `apps/web` production source MUST NOT read `process
 #### Scenario: Web speech route uses env
 
 - **WHEN** `apps/web/src/app/api/speech/*` runs
-- **THEN** `WHISPER_URL` and `HF_TOKEN` MUST come from web `env` server schema
+- **THEN** `STT_URL`, `STT_API_KEY`, and `HF_TOKEN` MUST come from web `env` server schema
 

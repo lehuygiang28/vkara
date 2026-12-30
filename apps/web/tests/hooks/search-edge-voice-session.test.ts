@@ -17,7 +17,7 @@ const controls = {
     isVoiceSupported: true,
     isRecording: false,
     isProcessing: false,
-    useWhisperEngine: false,
+    useServerEngine: false,
     toggleListening: vi.fn(),
     stopListening: vi.fn(),
 };
@@ -51,13 +51,15 @@ function speech() {
 beforeEach(() => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     vi.clearAllMocks();
-    Object.assign(controls, { isRecording: false, isProcessing: false, useWhisperEngine: false });
+    Object.assign(controls, { isRecording: false, isProcessing: false, useServerEngine: false });
     vi.mocked(useVoiceSearch).mockImplementation(() => ({
         ...controls,
         isListening: controls.isRecording,
-        voiceEngine: controls.useWhisperEngine ? 'whisper' : 'webspeech',
-        whisperAvailable: true,
+        voiceEngine: controls.useServerEngine ? 'server-stt' : 'webspeech',
+        sttAvailable: true,
         webSpeechSupported: true,
+        startListening: controls.toggleListening,
+        serverFallbackActive: false,
     }));
     root = createRoot(document.createElement('div'));
 });
@@ -84,7 +86,7 @@ it('shows interim speech and commits trimmed browser results only once', () => {
         speech().onTranscriptAction?.('another result', true);
         speech().onListeningEndAction?.('tinh ca');
     });
-    expect(search).toHaveBeenCalledExactlyOnceWith('tinh ca');
+    expect(search).toHaveBeenCalledExactlyOnceWith('tinh ca karaoke', null);
     expect(clearSuggestions).toHaveBeenCalledOnce();
     expect(session.voiceOverlayOpen).toBe(false);
 });
@@ -99,7 +101,7 @@ it('stops from the mic and falls back to the displayed interim result', () => {
     expect(controls.stopListening).toHaveBeenCalledOnce();
     expect(session.voiceOverlayOpen).toBe(true);
     act(() => speech().onListeningEndAction?.('   '));
-    expect(search).toHaveBeenCalledExactlyOnceWith('autumn leaves');
+    expect(search).toHaveBeenCalledExactlyOnceWith('autumn leaves karaoke', null);
     expect(session.overlayTranscript).toBe('');
     expect(clearSuggestions).not.toHaveBeenCalled();
 });
@@ -160,15 +162,23 @@ it.each(['close', 'suspend'])(
         render();
         act(() => session.startVoiceSession());
         act(() => speech().onListeningEndAction?.('  new query  '));
-        expect(search).toHaveBeenCalledExactlyOnceWith('new query');
+        expect(search).toHaveBeenCalledExactlyOnceWith('new query karaoke', null);
         act(() => root.render(null));
         expect(controls.stopListening).toHaveBeenCalledTimes(2);
     },
 );
 
-it('keeps Whisper busy until a transcript has been visible for 450 ms', () => {
+it('shows a repeat prompt when Web Speech falls back to server STT', () => {
+    render();
+    act(() => speech().onServerFallbackAction?.());
+    expect(toast).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'voice-search-fallback', title: 'voiceServerFallback' }),
+    );
+});
+
+it('keeps server STT busy until a transcript has been visible for 450 ms', () => {
     vi.useFakeTimers();
-    controls.useWhisperEngine = true;
+    controls.useServerEngine = true;
     controls.isProcessing = true;
     render();
     act(() => session.startVoiceSession());
@@ -181,7 +191,7 @@ it('keeps Whisper busy until a transcript has been visible for 450 ms', () => {
     act(() => session.handleVoiceMicPress());
     expect(controls.toggleListening).toHaveBeenCalledOnce();
     act(() => {
-        speech().onListeningEndAction?.('not the Whisper transcript');
+        speech().onListeningEndAction?.('not the server transcript');
         speech().onTranscriptAction?.('   ', true);
         vi.advanceTimersByTime(450);
     });
@@ -191,7 +201,7 @@ it('keeps Whisper busy until a transcript has been visible for 450 ms', () => {
     act(() => vi.advanceTimersByTime(449));
     expect(search).not.toHaveBeenCalled();
     act(() => vi.advanceTimersByTime(1));
-    expect(search).toHaveBeenCalledExactlyOnceWith('blue moon');
+    expect(search).toHaveBeenCalledExactlyOnceWith('blue moon karaoke', null);
     expect(session.voiceOverlayOpen).toBe(false);
     expect(toast).not.toHaveBeenCalled();
 });

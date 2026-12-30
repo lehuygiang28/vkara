@@ -34,7 +34,7 @@ beforeEach(() => {
     vi.clearAllMocks();
     fetchStatus.mockReset();
     localStorage.clear();
-    useAppSettingsStore.getState().setUseWhisperVoiceSearch(false);
+    useAppSettingsStore.getState().setUseServerSttVoiceSearch(false);
     usePersonalizationStore.getState().clearPersonalization();
     root = createRoot(document.body.appendChild(document.createElement('main')));
 });
@@ -130,9 +130,9 @@ it('keeps search history on cancel and clears only that history after confirmati
     expect(document.querySelector('button[aria-label=clearAll]')).toBeNull();
 });
 
-function whisperSwitch() {
+function serverSttSwitch() {
     const control = document.querySelector<HTMLButtonElement>('button[role=switch]');
-    if (!control) throw new Error('Missing Whisper switch');
+    if (!control) throw new Error('Missing server STT switch');
     return control;
 }
 
@@ -140,36 +140,36 @@ it.each([
     { failure: 'offline', respond: () => Promise.reject(new TypeError('offline')) },
     { failure: 'HTTP error', respond: async () => new Response('', { status: 503 }) },
     { failure: 'invalid JSON', respond: async () => new Response('not JSON') },
-    { failure: 'unavailable', respond: async () => Response.json({ whisperAvailable: false }) },
-])('does not offer Whisper when the status check is $failure', async ({ respond }) => {
+    { failure: 'unavailable', respond: async () => Response.json({ sttAvailable: false }) },
+])('does not offer server STT when the status check is $failure', async ({ respond }) => {
     fetchStatus.mockImplementation(respond);
     await act(async () => root.render(h(VoiceSearchSettingsRow)));
-    expect(fetchStatus).toHaveBeenCalledWith('/api/speech/status');
+    expect(fetchStatus).toHaveBeenCalledWith('/api/speech/status', { cache: 'no-store' });
     expect(document.querySelector('[role=switch]')).toBeNull();
 });
 
-it('waits for the status check before allowing a choice between browser and Whisper recognition', async () => {
+it('waits for the status check before allowing a choice between browser and server recognition', async () => {
     vi.stubGlobal('SpeechRecognition', class {});
     const response = Promise.withResolvers<Response>();
     fetchStatus.mockReturnValue(response.promise);
     act(() => root.render(h(VoiceSearchSettingsRow)));
     expect(document.querySelector('[role=switch]')).toBeNull();
 
-    await act(async () => response.resolve(Response.json({ whisperAvailable: true })));
-    expect(whisperSwitch().getAttribute('aria-checked')).toBe('false');
-    act(() => whisperSwitch().click());
-    expect(whisperSwitch().getAttribute('aria-checked')).toBe('true');
-    expect(useAppSettingsStore.getState().useWhisperVoiceSearch).toBe(true);
-    act(() => whisperSwitch().click());
-    expect(useAppSettingsStore.getState().useWhisperVoiceSearch).toBe(false);
+    await act(async () => response.resolve(Response.json({ sttAvailable: true })));
+    expect(serverSttSwitch().getAttribute('aria-checked')).toBe('false');
+    act(() => serverSttSwitch().click());
+    expect(serverSttSwitch().getAttribute('aria-checked')).toBe('true');
+    expect(useAppSettingsStore.getState().useServerSttVoiceSearch).toBe(true);
+    act(() => serverSttSwitch().click());
+    expect(useAppSettingsStore.getState().useServerSttVoiceSearch).toBe(false);
 });
 
-it('shows Whisper as always on when the browser has no alternative', async () => {
-    fetchStatus.mockResolvedValue(Response.json({ whisperAvailable: true }));
+it('shows server STT as always on when the browser has no alternative', async () => {
+    fetchStatus.mockResolvedValue(Response.json({ sttAvailable: true }));
     await act(async () => root.render(h(VoiceSearchSettingsRow)));
 
-    expect(whisperSwitch().getAttribute('aria-checked')).toBe('true');
-    expect(whisperSwitch().disabled).toBe(true);
-    act(() => whisperSwitch().click());
-    expect(useAppSettingsStore.getState().useWhisperVoiceSearch).toBe(false);
+    expect(serverSttSwitch().getAttribute('aria-checked')).toBe('true');
+    expect(serverSttSwitch().disabled).toBe(true);
+    act(() => serverSttSwitch().click());
+    expect(useAppSettingsStore.getState().useServerSttVoiceSearch).toBe(false);
 });

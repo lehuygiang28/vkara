@@ -101,6 +101,25 @@ function migrateStoreState(name: string, state: unknown): unknown {
                 player: null,
             };
         }
+        case PERSIST_STORE_KEYS.appSettings: {
+            const settings = state as {
+                useServerSttVoiceSearch?: unknown;
+                useWhisperVoiceSearch?: unknown;
+                videoProvider?: unknown;
+            };
+            const videoProvider =
+                settings.videoProvider === 'tiktok' || settings.videoProvider === 'youtube'
+                    ? settings.videoProvider
+                    : 'youtube';
+            let useServerSttVoiceSearch = settings.useServerSttVoiceSearch;
+            if (typeof useServerSttVoiceSearch !== 'boolean') {
+                useServerSttVoiceSearch = Boolean(settings.useWhisperVoiceSearch);
+            }
+            return {
+                useServerSttVoiceSearch,
+                videoProvider,
+            };
+        }
         case PERSIST_STORE_KEYS.personalization: {
             const personalization = state as {
                 searchHistory?: unknown;
@@ -139,12 +158,17 @@ function migrateStoreState(name: string, state: unknown): unknown {
 }
 
 const YOUTUBE_PERSIST_VERSION = 2;
+const APP_SETTINGS_PERSIST_VERSION = 3;
 
 function migrateEnvelope(name: string, envelope: PersistEnvelope): PersistEnvelope {
     const version = typeof envelope.version === 'number' ? envelope.version : 0;
     const migratedState = migrateStoreState(name, envelope.state);
     const targetVersion =
-        name === PERSIST_STORE_KEYS.youtube ? YOUTUBE_PERSIST_VERSION : Math.max(version, 1);
+        name === PERSIST_STORE_KEYS.youtube
+            ? YOUTUBE_PERSIST_VERSION
+            : name === PERSIST_STORE_KEYS.appSettings
+              ? APP_SETTINGS_PERSIST_VERSION
+              : Math.max(version, 1);
 
     if (version >= targetVersion && migratedState === envelope.state) {
         return envelope;

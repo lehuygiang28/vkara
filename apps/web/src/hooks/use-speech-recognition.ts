@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 
 import {
     getSpeechRecognitionConstructor,
@@ -17,6 +17,7 @@ type UseSpeechRecognitionOptions = {
     onListeningEndAction?: (transcript: string) => void;
     onErrorAction?: (error: SpeechRecognitionErrorCode) => void;
     enabled?: boolean;
+    suppressOnEndRef?: RefObject<boolean>;
 };
 
 function collectTranscript(results: SpeechRecognitionResultList): {
@@ -43,6 +44,7 @@ export function useSpeechRecognition({
     onListeningEndAction: onListeningEnd,
     onErrorAction: onError,
     enabled = true,
+    suppressOnEndRef,
 }: UseSpeechRecognitionOptions) {
     const [isSupported, setIsSupported] = useState(false);
     const [isListening, setIsListening] = useState(false);
@@ -92,6 +94,10 @@ export function useSpeechRecognition({
 
         recognition.onend = () => {
             setIsListening(false);
+            if (suppressOnEndRef?.current) {
+                suppressOnEndRef.current = false;
+                return;
+            }
             onListeningEndRef.current?.(latestTranscriptRef.current);
         };
 
@@ -121,7 +127,7 @@ export function useSpeechRecognition({
             recognition.abort();
             recognitionRef.current = null;
         };
-    }, [enabled, lang]);
+    }, [enabled, lang, suppressOnEndRef]);
 
     const stopListening = useCallback(() => {
         recognitionRef.current?.stop();

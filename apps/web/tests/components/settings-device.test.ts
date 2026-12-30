@@ -13,7 +13,7 @@ let experiments: boolean, available: boolean, dark: boolean;
 vi.mock('@/store/searchStore', () => ({ useSearchStore: { getState: () => search } }));
 vi.mock('@/store/personalizationStore', () => ({ usePersonalizationStore: (select: (s: unknown) => unknown) => select({ searchHistory: ['duet'], clearSearchHistory: clearHistory }) }));
 vi.mock('@/lib/experiments', () => ({ useExperimentsEnabled: () => experiments, isExperimentsEnabled: () => experiments }));
-vi.mock('@/hooks/use-whisper-available', () => ({ useWhisperAvailable: () => ({ checked: true, whisperAvailable: available }) }));
+vi.mock('@/hooks/use-stt-available', () => ({ useSttAvailable: () => ({ checked: true, sttAvailable: available }) }));
 vi.mock('next-themes', () => ({ useTheme: () => ({ theme: 'system', resolvedTheme: dark ? 'dark' : 'light', setTheme }) }));
 vi.mock('@/providers/websocket-provider', () => ({ useWebSocket: () => ({ ensureConnectedAndSend: vi.fn(), connectionStatus: 'OPEN' }) }));
 vi.mock('@/hooks/use-change-locale', () => ({ useChangeLocale: () => vi.fn() }));
@@ -23,7 +23,7 @@ let root: Root;
 beforeEach(() => {
     vi.stubGlobal('React', React); vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     vi.clearAllMocks(); experiments = available = true; dark = false; search.searchQuery = '  duet  ';
-    useAppSettingsStore.setState({ videoProvider: 'youtube', useWhisperVoiceSearch: false });
+    useAppSettingsStore.setState({ videoProvider: 'youtube', useServerSttVoiceSearch: false });
     root = createRoot(document.body.appendChild(document.createElement('main')));
 });
 afterEach(() => { act(() => root.unmount()); document.body.replaceChildren(); vi.unstubAllGlobals(); });
@@ -42,7 +42,7 @@ it('hides unsupported features, enables voice search when available, and confirm
     vi.stubGlobal('SpeechRecognition', class {});
     experiments = available = false; render(); expect(document.querySelector('[aria-label=videoProviderGroup]')).toBeNull(); expect(document.querySelector('[role=switch]')).toBeNull();
     available = true; render(); act(() => document.querySelector<HTMLElement>('[role=switch]')?.click());
-    expect(useAppSettingsStore.getState().useWhisperVoiceSearch).toBe(true);
+    expect(useAppSettingsStore.getState().useServerSttVoiceSearch).toBe(true);
     click('clearAll'); click('cancel'); expect(clearHistory).not.toHaveBeenCalled();
     click('clearAll'); click('confirm'); expect(clearHistory).toHaveBeenCalledOnce();
     click('dark'); expect(setTheme).toHaveBeenCalledWith('dark');
