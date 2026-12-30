@@ -29,6 +29,10 @@ describe('stripVoiceFillers', () => {
     it('returns empty for blank input', () => {
         expect(stripVoiceFillers('   ')).toBe('');
     });
+
+    it('does not strip fillers that only share a prefix with real words', () => {
+        expect(stripVoiceFillers('playful lyrics')).toBe('playful lyrics');
+    });
 });
 
 describe('foldForVoiceMatch', () => {
@@ -47,22 +51,31 @@ describe('resolveVoiceSearchQuery', () => {
         candidate('v2', 'Blue Moon', ['Frank Sinatra Karaoke']),
     ];
 
-    it('builds a karaoke query with channel when confident', () => {
-        const result = resolveVoiceSearchQuery('mở bài mỹ tâm ước gì', library);
+    it('builds from matched title and channel without extra karaoke when karaoke mode is on', () => {
+        const result = resolveVoiceSearchQuery('mở bài mỹ tâm ước gì', library, { isKaraoke: true });
         expect(result.matchedVideoId).toBe('v1');
         expect(result.confidence).toBeGreaterThanOrEqual(0.55);
-        expect(result.searchQuery.toLowerCase()).toContain('karaoke');
-        expect(result.searchQuery.toLowerCase()).not.toMatch(/karaoke\s+karaoke/);
+        expect(result.searchQuery).toContain('Mỹ Tâm');
+        expect(result.searchQuery.toLowerCase()).not.toContain('karaoke');
     });
 
     it('matches English titles when confidence is high enough', () => {
-        const result = resolveVoiceSearchQuery('play blue moon', library);
+        const result = resolveVoiceSearchQuery('play blue moon', library, { isKaraoke: true });
         expect(result.matchedVideoId).toBe('v2');
-        expect(result.searchQuery.toLowerCase()).toContain('blue moon');
+        expect(result.searchQuery).toBe('Blue Moon');
     });
 
-    it('does not duplicate karaoke when the cleaned transcript already includes it', () => {
-        const result = resolveVoiceSearchQuery('random words karaoke', library);
+    it('suffixes karaoke on fallback only when karaoke mode is off', () => {
+        expect(resolveVoiceSearchQuery('random words', library, { isKaraoke: true }).searchQuery).toBe(
+            'random words',
+        );
+        expect(resolveVoiceSearchQuery('random words', library, { isKaraoke: false }).searchQuery).toBe(
+            'random words karaoke',
+        );
+    });
+
+    it('does not duplicate karaoke when the cleaned transcript already includes it and mode is off', () => {
+        const result = resolveVoiceSearchQuery('random words karaoke', library, { isKaraoke: false });
         expect(result.searchQuery).toBe('random words karaoke');
     });
 
@@ -73,10 +86,10 @@ describe('resolveVoiceSearchQuery', () => {
         expect(result.searchQuery.toLowerCase()).not.toMatch(/official karaoke/);
     });
 
-    it('falls back to cleaned transcript plus karaoke when no confident match', () => {
-        const result = resolveVoiceSearchQuery('random words', library);
+    it('falls back to cleaned transcript without karaoke suffix when karaoke mode is on', () => {
+        const result = resolveVoiceSearchQuery('random words', library, { isKaraoke: true });
         expect(result.matchedVideoId).toBeNull();
-        expect(result.searchQuery).toBe('random words karaoke');
+        expect(result.searchQuery).toBe('random words');
     });
 
     it('returns empty search when fillers leave nothing', () => {

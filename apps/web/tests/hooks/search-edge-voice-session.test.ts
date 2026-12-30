@@ -86,7 +86,7 @@ it('shows interim speech and commits trimmed browser results only once', () => {
         speech().onTranscriptAction?.('another result', true);
         speech().onListeningEndAction?.('tinh ca');
     });
-    expect(search).toHaveBeenCalledExactlyOnceWith('tinh ca karaoke', null);
+    expect(search).toHaveBeenCalledExactlyOnceWith('tinh ca', null);
     expect(clearSuggestions).toHaveBeenCalledOnce();
     expect(session.voiceOverlayOpen).toBe(false);
 });
@@ -101,7 +101,7 @@ it('stops from the mic and falls back to the displayed interim result', () => {
     expect(controls.stopListening).toHaveBeenCalledOnce();
     expect(session.voiceOverlayOpen).toBe(true);
     act(() => speech().onListeningEndAction?.('   '));
-    expect(search).toHaveBeenCalledExactlyOnceWith('autumn leaves karaoke', null);
+    expect(search).toHaveBeenCalledExactlyOnceWith('autumn leaves', null);
     expect(session.overlayTranscript).toBe('');
     expect(clearSuggestions).not.toHaveBeenCalled();
 });
@@ -162,7 +162,7 @@ it.each(['close', 'suspend'])(
         render();
         act(() => session.startVoiceSession());
         act(() => speech().onListeningEndAction?.('  new query  '));
-        expect(search).toHaveBeenCalledExactlyOnceWith('new query karaoke', null);
+        expect(search).toHaveBeenCalledExactlyOnceWith('new query', null);
         act(() => root.render(null));
         expect(controls.stopListening).toHaveBeenCalledTimes(2);
     },
@@ -213,7 +213,7 @@ it('keeps server STT busy until a transcript has been visible for 450 ms', () =>
     act(() => vi.advanceTimersByTime(449));
     expect(search).not.toHaveBeenCalled();
     act(() => vi.advanceTimersByTime(1));
-    expect(search).toHaveBeenCalledExactlyOnceWith('blue moon karaoke', null);
+    expect(search).toHaveBeenCalledExactlyOnceWith('blue moon', null);
     expect(session.voiceOverlayOpen).toBe(false);
     expect(toast).not.toHaveBeenCalled();
 });

@@ -42,6 +42,19 @@ it.each([undefined, '  ', ' https://stt.invalid/ '])(
     },
 );
 
+it('returns 400 when the request body is not valid multipart', async () => {
+    env.STT_URL = 'https://stt.invalid/';
+    const request = new Request('http://localhost/api/speech/transcribe', {
+        method: 'POST',
+        body: 'not multipart',
+        headers: { 'Content-Type': 'multipart/form-data; boundary=bad' },
+    });
+    const response = await POST(request);
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: 'Invalid multipart body' });
+    expect(upstream).not.toHaveBeenCalled();
+});
+
 it('returns 503 before reading the request when transcription is not configured', async () => {
     env.STT_URL = '  ';
     const request = new Request('http://localhost/api/speech/transcribe', {

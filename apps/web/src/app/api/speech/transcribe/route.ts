@@ -23,7 +23,12 @@ export async function POST(request: Request) {
         return NextResponse.json({ error: 'Server STT is not configured' }, { status: 503 });
     }
 
-    const incoming = await request.formData();
+    let incoming: FormData;
+    try {
+        incoming = await request.formData();
+    } catch {
+        return NextResponse.json({ error: 'Invalid multipart body' }, { status: 400 });
+    }
     const file = incoming.get('file');
     if (!(file instanceof File) || file.size === 0) {
         return NextResponse.json({ error: 'Missing audio file' }, { status: 400 });
@@ -43,7 +48,7 @@ export async function POST(request: Request) {
     }
     if (typeof prompt === 'string' && prompt.trim()) {
         const trimmed = prompt.trim();
-        if (trimmed.length > STT_MAX_PROMPT_BYTES) {
+        if (new TextEncoder().encode(trimmed).length > STT_MAX_PROMPT_BYTES) {
             return NextResponse.json({ error: 'Prompt is too long' }, { status: 400 });
         }
         const phrases = splitPromptPhrases(trimmed);

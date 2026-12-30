@@ -47,30 +47,24 @@ export const useAppSettingsStore = create<AppSettingsState>()(
             }),
             migrate: (persisted, version) => {
                 const state = persisted as LegacyAppSettingsState;
-                const videoProvider = state.videoProvider ?? 'youtube';
-                let useServerSttVoiceSearch = state.useServerSttVoiceSearch;
+                const { useWhisperVoiceSearch, ...rest } = state;
+                const videoProvider = rest.videoProvider ?? 'youtube';
+                let useServerSttVoiceSearch = rest.useServerSttVoiceSearch;
                 if (typeof useServerSttVoiceSearch !== 'boolean') {
-                    useServerSttVoiceSearch = Boolean(state.useWhisperVoiceSearch);
+                    useServerSttVoiceSearch = Boolean(useWhisperVoiceSearch);
                 }
-                if (version < 2) {
-                    return {
-                        ...state,
-                        useServerSttVoiceSearch,
-                        videoProvider,
-                    } as AppSettingsState;
-                }
-                if (version < 3) {
-                    return {
-                        ...state,
-                        useServerSttVoiceSearch,
-                        videoProvider,
-                    } as AppSettingsState;
-                }
-                return {
-                    ...state,
+                const migrated = {
+                    ...rest,
                     useServerSttVoiceSearch,
                     videoProvider,
                 } as AppSettingsState;
+                if (version < 2) {
+                    return migrated;
+                }
+                if (version < 3) {
+                    return migrated;
+                }
+                return migrated;
             },
         },
     ),

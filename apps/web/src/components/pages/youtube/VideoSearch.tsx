@@ -85,6 +85,7 @@ export function VideoSearch() {
 
     const voiceSession = useVoiceSearchSession({
         locale,
+        isKaraoke,
         onSearchAction: handleSearch,
         onClearSuggestionsAction: clearSuggestions,
         suspendWhen: isLoading,

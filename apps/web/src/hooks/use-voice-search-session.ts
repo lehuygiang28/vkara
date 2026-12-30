@@ -16,6 +16,7 @@ import { resolveVoiceSearchQuery } from '@/lib/voice-query-match';
 
 type UseVoiceSearchSessionOptions = {
     locale: string;
+    isKaraoke?: boolean;
     onSearchAction: (query: string, voiceMatchVideoId?: string | null) => void;
     onClearSuggestionsAction?: () => void;
     /** Stop capture when parent UI is busy (e.g. search in flight). */
@@ -24,6 +25,7 @@ type UseVoiceSearchSessionOptions = {
 
 export function useVoiceSearchSession({
     locale,
+    isKaraoke = true,
     onSearchAction,
     onClearSuggestionsAction,
     suspendWhen = false,
@@ -38,11 +40,12 @@ export function useVoiceSearchSession({
     const manualStopPendingRef = useRef(false);
     const cancelPendingRef = useRef(false);
     const cancelRecordingRef = useRef(false);
-    const serverFinishTimerRef = useRef<ReturnType<typeof window.setTimeout> | null>(null);
+    const serverFinishTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const isKaraokeRef = useRef(isKaraoke);
 
     const clearDeferredServerSearch = useCallback(() => {
         if (serverFinishTimerRef.current !== null) {
-            window.clearTimeout(serverFinishTimerRef.current);
+            clearTimeout(serverFinishTimerRef.current);
             serverFinishTimerRef.current = null;
         }
     }, []);
@@ -82,7 +85,9 @@ export function useVoiceSearchSession({
                 return;
             }
 
-            const resolution = resolveVoiceSearchQuery(trimmed, collectVoiceSearchCandidates());
+            const resolution = resolveVoiceSearchQuery(trimmed, collectVoiceSearchCandidates(), {
+                isKaraoke: isKaraokeRef.current,
+            });
             if (!resolution.searchQuery) {
                 handleSpeechError('no-speech');
                 return;
@@ -111,7 +116,7 @@ export function useVoiceSearchSession({
                     return;
                 }
                 clearDeferredServerSearch();
-                serverFinishTimerRef.current = window.setTimeout(() => {
+                serverFinishTimerRef.current = setTimeout(() => {
                     serverFinishTimerRef.current = null;
                     finishWithSearch(trimmed);
                 }, 450);
@@ -190,6 +195,10 @@ export function useVoiceSearchSession({
     useEffect(() => {
         useServerEngineRef.current = useServerEngine;
     }, [useServerEngine]);
+
+    useEffect(() => {
+        isKaraokeRef.current = isKaraoke;
+    }, [isKaraoke]);
 
     useEffect(() => {
         overlayTranscriptRef.current = overlayTranscript;

@@ -6,10 +6,12 @@ from __future__ import annotations
 import json
 import os
 import subprocess
-import time
 import sys
+import threading
+import time
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 BASE = os.environ.get("STT_BASE_URL", "http://stt:7860").rstrip("/")
@@ -23,13 +25,41 @@ def run(cmd: list[str]) -> None:
     subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
+VI_ESPEAK_TEXT = (
+    "một hai ba bốn năm sáu bảy tám chín mười tìm bài karaoke hát"
+)
+EN_ESPEAK_TEXT = (
+    "one two three four five six seven eight nine ten hello blue moon karaoke sing"
+)
+
+
 def ensure_fixtures() -> None:
     vi_wav = FIXTURES / "vi-short.wav"
     en_wav = FIXTURES / "en-short.wav"
-    if not vi_wav.exists():
-        run(["espeak-ng", "-v", "vi", "tìm bài karaoke", "-w", str(vi_wav)])
-    if not en_wav.exists():
-        run(["espeak-ng", "-v", "en", "play blue moon karaoke", "-w", str(en_wav)])
+    run(
+        [
+            "espeak-ng",
+            "-v",
+            "vi",
+            "-s",
+            "100",
+            VI_ESPEAK_TEXT,
+            "-w",
+            str(vi_wav),
+        ]
+    )
+    run(
+        [
+            "espeak-ng",
+            "-v",
+            "en",
+            "-s",
+            "100",
+            EN_ESPEAK_TEXT,
+            "-w",
+            str(en_wav),
+        ]
+    )
 
     pairs = [
         (vi_wav, FIXTURES / "vi-short.webm", ["-c:a", "libopus"]),
@@ -38,8 +68,6 @@ def ensure_fixtures() -> None:
         (en_wav, FIXTURES / "en-short.m4a", ["-c:a", "aac"]),
     ]
     for src, dest, codec in pairs:
-        if dest.exists():
-            continue
         run(
             [
                 "ffmpeg",
@@ -128,6 +156,8 @@ def post_transcribe(
     if prompt:
         fields["prompt"] = prompt
     content_type = "audio/webm" if path.suffix == ".webm" else "audio/mp4"
+    if path.suffix == ".wav":
+        content_type = "audio/wav"
     body, boundary = multipart(
         fields,
         file_field="file",
@@ -149,6 +179,15 @@ def assert_ok(cond: bool, message: str) -> None:
         sys.exit(1)
 
 
+def read_health_rss() -> int | None:
+    status, _, payload = request("GET", "/health")
+    if status != 200:
+        return None
+    health = json.loads(payload.decode())
+    value = health.get("vm_rss_kib")
+    return int(value) if value is not None else None
+
+
 def wait_for_health(timeout_sec: int = 180) -> None:
     deadline = time.time() + timeout_sec
     while time.time() < deadline:
@@ -162,9 +201,33 @@ def wait_for_health(timeout_sec: int = 180) -> None:
     assert_ok(False, f"STT service did not become healthy within {timeout_sec}s")
 
 
+def test_concurrency_cap() -> None:
+    barrier = threading.Barrier(6)
+    clip = FIXTURES / "vi-short.webm"
+
+    def worker() -> tuple[int, dict]:
+        barrier.wait(timeout=60)
+        return post_transcribe(clip, language="vi")
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        results = list(pool.map(lambda _: worker(), range(6)))
+
+    statuses = [status for status, _ in results]
+    assert_ok(503 in statuses, f"expected 503 when queue is full, got {statuses}")
+    throttled = [data for status, data in results if status == 503]
+    assert_ok(
+        all(data.get("_headers", {}).get("retry-after") for data in throttled),
+        "503 responses must include Retry-After",
+    )
+    assert_ok(sum(1 for s in statuses if s == 200) >= 1, "expected at least one 200")
+
+
 def main() -> None:
     ensure_fixtures()
     wait_for_health()
+
+    rss_loaded = read_health_rss()
+    print(f"VmRSS after models loaded: {rss_loaded} KiB" if rss_loaded else "VmRSS after models loaded: unavailable")
 
     status, _, payload = request("GET", "/health")
     assert_ok(status == 200, f"health status {status}")
@@ -180,25 +243,20 @@ def main() -> None:
         status, _ = post_transcribe(FIXTURES / "vi-short.webm", language="vi", api_key="wrong")
         assert_ok(status == 401, f"wrong key expected 401, got {status}")
 
-    cases = [
+    speech_cases = [
         (FIXTURES / "vi-short.webm", "vi"),
         (FIXTURES / "vi-short.m4a", "vi"),
+        (FIXTURES / "vi-short.wav", "vi"),
         (FIXTURES / "en-short.webm", "en"),
         (FIXTURES / "en-short.m4a", "en"),
+        (FIXTURES / "en-short.wav", "en"),
     ]
-    saw_non_empty = False
-    for clip, lang in cases:
+    for clip, lang in speech_cases:
         status, data = post_transcribe(clip, language=lang)
         assert_ok(status == 200, f"{clip.name} status {status} {data}")
         text = (data.get("text") or "").strip()
-        if text:
-            saw_non_empty = True
-    # Synthetic eSpeak fixtures often decode to empty; still exercise decode + inference paths above.
-    if not saw_non_empty:
-        print(
-            "note: all eSpeak fixtures returned empty text; API wiring is verified, "
-            "but consider adding licensed speech samples for semantic assertions.",
-        )
+        print(f"transcript {clip.name} ({lang}): {text!r}")
+        assert_ok(bool(text), f"expected non-empty transcript for {clip.name} ({lang})")
 
     status, data = post_transcribe(FIXTURES / "vi-short.webm", language="fr")
     assert_ok(status == 400, f"unsupported language expected 400, got {status}")
@@ -211,12 +269,22 @@ def main() -> None:
     status, _ = post_transcribe(corrupt, language="vi")
     assert_ok(status == 400, f"corrupt audio expected 400, got {status}")
 
+    oversized = FIXTURES / "oversized.webm"
+    oversized.write_bytes(b"0" * (12 * 1024 * 1024 + 1))
+    status, _ = post_transcribe(oversized, language="vi")
+    assert_ok(status == 413, f"oversized upload expected 413, got {status}")
+
     status, data = post_transcribe(
         FIXTURES / "vi-short.webm",
         language="vi",
         prompt="karaoke\nblue moon",
     )
     assert_ok(status == 200, f"prompt handling failed {data}")
+
+    test_concurrency_cap()
+
+    rss_after = read_health_rss()
+    print(f"VmRSS after vi+en transcriptions: {rss_after} KiB" if rss_after else "VmRSS after traffic: unavailable")
 
     print("All STT contract checks passed.")
 

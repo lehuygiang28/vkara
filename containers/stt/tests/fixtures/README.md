@@ -2,10 +2,10 @@
 
 Audio used by `containers/stt/tests/test_contract.py` is generated at test time with **eSpeak NG** (software synthesizer, permissive licensing) so we do not redistribute third-party speech recordings.
 
-During `stt-test`:
+During `stt-test`, eSpeak regenerates:
 
-- `fixtures/vi-short.wav` — Vietnamese phrase *"tìm bài karaoke"* (used to build WebM/Opus and MP4/AAC).
-- `fixtures/en-short.wav` — English phrase *"play blue moon karaoke"*.
+- `vi-short.wav` — Vietnamese counting phrase plus *tìm bài karaoke hát* (long enough for TinyASR to return non-empty text).
+- `en-short.wav` — English counting phrase plus *hello blue moon karaoke sing*.
 
 WAV sources are converted with **ffmpeg** to exercise browser-like containers:
 
@@ -16,4 +16,4 @@ WAV sources are converted with **ffmpeg** to exercise browser-like containers:
 | `en-short.webm` | WebM + Opus |
 | `en-short.m4a` | MP4 + AAC |
 
-Silence-only clips are synthesized with ffmpeg `anullsrc` for empty-transcript checks.
+`silence.wav` is synthesized with ffmpeg `anullsrc` for decode-only checks (transcript may be empty).

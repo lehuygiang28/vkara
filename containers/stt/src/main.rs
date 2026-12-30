@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use axum::extract::multipart::MultipartError;
 use axum::extract::{DefaultBodyLimit, State};
 use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -11,10 +12,12 @@ use serde::Serialize;
 use tinyasr::{Models, Transcription, Word};
 use tokio::io::AsyncReadExt;
 use tokio::process::Command;
-use tokio::sync::Semaphore;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tracing::{error, info};
 
 const MAX_UPLOAD_BYTES: usize = 12 * 1024 * 1024;
+const MULTIPART_BODY_LIMIT: usize = MAX_UPLOAD_BYTES + 1024 * 1024;
+const MAX_IN_FLIGHT_REQUESTS: usize = 5;
 const MAX_AUDIO_SECONDS: f32 = 20.0;
 const DECODE_TIMEOUT_SECS: u64 = 10;
 const MAX_PROMPT_BYTES: usize = 4 * 1024;
@@ -33,18 +36,43 @@ struct LangModels {
 struct AppState {
     models: LangModels,
     api_key: Option<Arc<[u8]>>,
-    inference_slots: Arc<Semaphore>,
+    admission: Arc<Semaphore>,
+    inference: Arc<Semaphore>,
 }
 
 #[derive(Serialize)]
 struct HealthResponse {
     status: &'static str,
     languages: Vec<&'static str>,
+    vm_rss_kib: Option<u64>,
 }
 
 #[derive(Serialize)]
 struct TranscribeResponse {
     text: String,
+}
+
+struct TempAudioFiles {
+    input: PathBuf,
+    output: PathBuf,
+}
+
+impl TempAudioFiles {
+    fn new(request_id: uuid::Uuid, suffix: &str) -> Self {
+        let dir = std::env::temp_dir();
+        let stem = format!("vkara-stt-{request_id}");
+        Self {
+            input: dir.join(format!("{stem}-input.{suffix}")),
+            output: dir.join(format!("{stem}-output.pcm")),
+        }
+    }
+}
+
+impl Drop for TempAudioFiles {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.input);
+        let _ = std::fs::remove_file(&self.output);
+    }
 }
 
 fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
@@ -56,6 +84,28 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
         diff |= x ^ y;
     }
     diff == 0
+}
+
+fn read_vm_rss_kib() -> Option<u64> {
+    let status = std::fs::read_to_string("/proc/self/status").ok()?;
+    status
+        .lines()
+        .find(|line| line.starts_with("VmRSS:"))
+        .and_then(|line| line.split_whitespace().nth(1))
+        .and_then(|value| value.parse().ok())
+}
+
+fn sanitize_upload_suffix(raw: &str) -> String {
+    let cleaned: String = raw
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .take(8)
+        .collect();
+    if cleaned.is_empty() {
+        "webm".to_string()
+    } else {
+        cleaned
+    }
 }
 
 fn authorize(state: &AppState, headers: &axum::http::HeaderMap) -> Result<(), StatusCode> {
@@ -99,12 +149,14 @@ fn parse_context_phrases(prompt: Option<&str>) -> Vec<String> {
         .collect()
 }
 
-async fn decode_audio_to_pcm(input_path: &Path) -> Result<Vec<f32>, StatusCode> {
-    let output_path = input_path.with_extension("pcm");
+fn response_from_multipart_error(err: MultipartError) -> Response {
+    err.status().into_response()
+}
+
+async fn decode_audio_to_pcm(input_path: &Path, output_path: &Path) -> Result<Vec<f32>, StatusCode> {
     let output_str = output_path
         .to_str()
         .ok_or(StatusCode::INTERNAL_SERVER_ERROR)?;
-
     let input_str = input_path
         .to_str()
         .ok_or(StatusCode::INTERNAL_SERVER_ERROR)?;
@@ -131,24 +183,31 @@ async fn decode_audio_to_pcm(input_path: &Path) -> Result<Vec<f32>, StatusCode> 
         ])
         .kill_on_drop(true);
 
-    let status = tokio::time::timeout(Duration::from_secs(DECODE_TIMEOUT_SECS), child.status())
-        .await
-        .map_err(|_| StatusCode::REQUEST_TIMEOUT)?
+    let mut child = child
+        .spawn()
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
+    let status = match tokio::time::timeout(Duration::from_secs(DECODE_TIMEOUT_SECS), child.wait()).await
+    {
+        Ok(Ok(status)) => status,
+        Ok(Err(_)) => return Err(StatusCode::INTERNAL_SERVER_ERROR),
+        Err(_) => {
+            let _ = child.kill().await;
+            return Err(StatusCode::REQUEST_TIMEOUT);
+        }
+    };
+
     if !status.success() {
-        let _ = tokio::fs::remove_file(&output_path).await;
         return Err(StatusCode::BAD_REQUEST);
     }
 
     let mut bytes = Vec::new();
-    let mut file = tokio::fs::File::open(&output_path)
+    let mut file = tokio::fs::File::open(output_path)
         .await
         .map_err(|_| StatusCode::BAD_REQUEST)?;
     file.read_to_end(&mut bytes)
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    let _ = tokio::fs::remove_file(&output_path).await;
 
     if bytes.len() % 4 != 0 {
         return Err(StatusCode::BAD_REQUEST);
@@ -206,6 +265,7 @@ async fn health(State(state): State<AppState>) -> Json<HealthResponse> {
     Json(HealthResponse {
         status: "ok",
         languages: vec![MODEL_VI, MODEL_EN],
+        vm_rss_kib: read_vm_rss_kib(),
     })
 }
 
@@ -230,7 +290,9 @@ async fn transcribe(
         return status_response(StatusCode::UNAUTHORIZED);
     }
 
-    let Ok(permit) = state.inference_slots.clone().try_acquire_owned() else {
+    let Ok(_admission): Result<OwnedSemaphorePermit, _> =
+        state.admission.clone().try_acquire_owned()
+    else {
         return busy_response();
     };
 
@@ -241,7 +303,7 @@ async fn transcribe(
 
     while let Some(field) = match multipart.next_field().await {
         Ok(f) => f,
-        Err(_) => return status_response(StatusCode::BAD_REQUEST),
+        Err(err) => return response_from_multipart_error(err),
     } {
         let name = field.name().unwrap_or_default().to_string();
         match name.as_str() {
@@ -249,7 +311,7 @@ async fn transcribe(
                 filename = field.file_name().unwrap_or("upload.webm").to_string();
                 let data = match field.bytes().await {
                     Ok(d) => d,
-                    Err(_) => return status_response(StatusCode::BAD_REQUEST),
+                    Err(err) => return response_from_multipart_error(err),
                 };
                 if data.is_empty() {
                     return status_response(StatusCode::BAD_REQUEST);
@@ -262,14 +324,14 @@ async fn transcribe(
             "language" => {
                 let text = match field.text().await {
                     Ok(t) => t,
-                    Err(_) => return status_response(StatusCode::BAD_REQUEST),
+                    Err(err) => return response_from_multipart_error(err),
                 };
                 language = Some(text);
             }
             "prompt" => {
                 let text = match field.text().await {
                     Ok(t) => t,
-                    Err(_) => return status_response(StatusCode::BAD_REQUEST),
+                    Err(err) => return response_from_multipart_error(err),
                 };
                 prompt = Some(text);
             }
@@ -286,27 +348,23 @@ async fn transcribe(
     };
     let phrases = parse_context_phrases(prompt.as_deref());
 
-    let suffix = Path::new(&filename)
-        .extension()
-        .and_then(|s| s.to_str())
-        .unwrap_or("webm");
+    let suffix = sanitize_upload_suffix(
+        Path::new(&filename)
+            .extension()
+            .and_then(|s| s.to_str())
+            .unwrap_or("webm"),
+    );
     let request_id = uuid::Uuid::new_v4();
-    let input_path = std::env::temp_dir().join(format!(
-        "vkara-stt-{request_id}-input.{suffix}"
-    ));
+    let temp_files = TempAudioFiles::new(request_id, &suffix);
 
-    if tokio::fs::write(&input_path, &bytes).await.is_err() {
+    if tokio::fs::write(&temp_files.input, &bytes).await.is_err() {
         return status_response(StatusCode::INTERNAL_SERVER_ERROR);
     }
 
-    let pcm = match decode_audio_to_pcm(&input_path).await {
+    let pcm = match decode_audio_to_pcm(&temp_files.input, &temp_files.output).await {
         Ok(p) => p,
-        Err(code) => {
-            let _ = tokio::fs::remove_file(&input_path).await;
-            return status_response(code);
-        }
+        Err(code) => return status_response(code),
     };
-    let _ = tokio::fs::remove_file(&input_path).await;
 
     let models = match lang {
         MODEL_VI => state.models.vi.clone(),
@@ -314,11 +372,25 @@ async fn transcribe(
         _ => return status_response(StatusCode::BAD_REQUEST),
     };
 
-    let text = match transcribe_pcm(&models, lang, &pcm, &phrases) {
-        Ok(t) => t,
-        Err(code) => return status_response(code),
+    let inference_guard = match state.inference.acquire().await {
+        Ok(guard) => guard,
+        Err(_) => return status_response(StatusCode::INTERNAL_SERVER_ERROR),
     };
-    drop(permit);
+
+    let lang_owned = lang.to_string();
+    let phrases_owned = phrases.clone();
+    let text_result = tokio::task::spawn_blocking(move || {
+        transcribe_pcm(&models, &lang_owned, &pcm, &phrases_owned)
+    })
+    .await;
+
+    drop(inference_guard);
+
+    let text = match text_result {
+        Ok(Ok(t)) => t,
+        Ok(Err(code)) => return status_response(code),
+        Err(_) => return status_response(StatusCode::INTERNAL_SERVER_ERROR),
+    };
 
     Json(TranscribeResponse { text }).into_response()
 }
@@ -374,13 +446,14 @@ async fn main() {
     let state = AppState {
         models,
         api_key,
-        inference_slots: Arc::new(Semaphore::new(5)),
+        admission: Arc::new(Semaphore::new(MAX_IN_FLIGHT_REQUESTS)),
+        inference: Arc::new(Semaphore::new(1)),
     };
 
     let app = Router::new()
         .route("/health", get(health))
         .route("/v1/audio/transcriptions", post(transcribe))
-        .layer(DefaultBodyLimit::max(MAX_UPLOAD_BYTES))
+        .layer(DefaultBodyLimit::max(MULTIPART_BODY_LIMIT))
         .with_state(state);
 
     let addr = format!("0.0.0.0:{bind_port}");

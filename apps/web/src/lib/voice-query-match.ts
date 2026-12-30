@@ -40,6 +40,13 @@ export function foldForVoiceMatch(text: string): string {
         .toLowerCase();
 }
 
+function fillerMatchesAtStart(folded: string, filler: string): boolean {
+    if (folded === filler) {
+        return true;
+    }
+    return folded.startsWith(`${filler} `);
+}
+
 export function stripVoiceFillers(transcript: string): string {
     let working = transcript.trim();
     if (!working) {
@@ -53,7 +60,7 @@ export function stripVoiceFillers(transcript: string): string {
         changed = false;
         const folded = foldForVoiceMatch(working);
         for (const filler of fillers) {
-            if (!folded.startsWith(filler)) {
+            if (!fillerMatchesAtStart(folded, filler)) {
                 continue;
             }
             const parts = working.split(/\s+/);
@@ -106,10 +113,28 @@ export type VoiceQueryResolution = {
 
 const MATCH_THRESHOLD = 0.55;
 
+export type VoiceQueryOptions = {
+    /** When true, YouTube search prefixes `karaoke ` — do not also suffix karaoke on the query. */
+    isKaraoke?: boolean;
+};
+
+function appendKaraokeSuffixIfNeeded(query: string, isKaraoke: boolean): string {
+    const trimmed = query.replace(/\s+/g, ' ').trim();
+    if (!trimmed) {
+        return trimmed;
+    }
+    if (isKaraoke || /\bkaraoke\b/i.test(trimmed)) {
+        return trimmed;
+    }
+    return `${trimmed} karaoke`;
+}
+
 export function resolveVoiceSearchQuery(
     transcript: string,
     candidates: VoiceMatchCandidate[],
+    options: VoiceQueryOptions = {},
 ): VoiceQueryResolution {
+    const isKaraoke = options.isKaraoke ?? true;
     const cleaned = stripVoiceFillers(transcript);
     if (!cleaned) {
         return { searchQuery: '', matchedVideoId: null, confidence: 0 };
@@ -125,22 +150,23 @@ export function resolveVoiceSearchQuery(
 
     if (best && best.score >= MATCH_THRESHOLD) {
         const channel = best.channels.find((c) => c && !GENERIC_CHANNEL_RE.test(c));
-        const parts = [cleaned.replace(/\bkaraoke\b/gi, '').trim() || best.title];
+        const parts = [best.title.trim()];
         if (channel && !foldForVoiceMatch(parts.join(' ')).includes(foldForVoiceMatch(channel))) {
             parts.push(channel);
         }
-        if (!/\bkaraoke\b/i.test(parts.join(' '))) {
-            parts.push('karaoke');
-        }
+        const searchQuery = appendKaraokeSuffixIfNeeded(parts.join(' '), isKaraoke);
         return {
-            searchQuery: parts.join(' ').replace(/\s+/g, ' ').trim(),
+            searchQuery,
             matchedVideoId: best.id,
             confidence: best.score,
         };
     }
 
-    const fallback = /\bkaraoke\b/i.test(cleaned) ? cleaned : `${cleaned} karaoke`;
-    return { searchQuery: fallback, matchedVideoId: null, confidence: best?.score ?? 0 };
+    return {
+        searchQuery: appendKaraokeSuffixIfNeeded(cleaned, isKaraoke),
+        matchedVideoId: null,
+        confidence: best?.score ?? 0,
+    };
 }
 
 export function rerankSearchResultsForVoice(
