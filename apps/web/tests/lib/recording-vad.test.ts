@@ -21,6 +21,7 @@ class FakeAnalyser {
 let analyser: FakeAnalyser;
 let now = 0;
 let pendingFrame: FrameRequestCallback | null = null;
+let cancelAnimationFrameMock: ReturnType<typeof vi.fn>;
 
 function runFrames(timeMs: number, count: number) {
     now = timeMs;
@@ -42,7 +43,8 @@ beforeEach(() => {
         pendingFrame = callback;
         return 1;
     });
-    vi.stubGlobal('cancelAnimationFrame', vi.fn());
+    cancelAnimationFrameMock = vi.fn();
+    vi.stubGlobal('cancelAnimationFrame', cancelAnimationFrameMock);
     vi.stubGlobal(
         'AudioContext',
         class {
@@ -115,6 +117,26 @@ describe('createRecordingVad', () => {
         runFrames(10, 1);
         expect(onSpeech).toHaveBeenCalledOnce();
         vad.dispose();
+    });
+
+    it('ignores a second attach on the same controller', () => {
+        const vad = createRecordingVad();
+        if (!vad) throw new Error('Expected VAD');
+        const stream = {} as MediaStream;
+        vad.attach(stream);
+        const firstAnalyser = analyser;
+        vad.attach(stream);
+        expect(analyser).toBe(firstAnalyser);
+        vad.dispose();
+    });
+
+    it('cancels the animation frame loop on dispose', () => {
+        const vad = createRecordingVad();
+        if (!vad) throw new Error('Expected VAD');
+        vad.attach({} as MediaStream);
+        expect(cancelAnimationFrameMock).not.toHaveBeenCalled();
+        vad.dispose();
+        expect(cancelAnimationFrameMock).toHaveBeenCalledWith(1);
     });
 
     it('fires onSilenceAfterSpeech once speech stops', () => {

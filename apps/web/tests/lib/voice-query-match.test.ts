@@ -98,6 +98,16 @@ describe('scoreVoiceCandidate', () => {
         const target = candidate('x', 'Blue Moon', ['Studio Karaoke']);
         expect(scoreVoiceCandidate('', target)).toBeLessThan(0.55);
     });
+
+    it('uses only the title when every channel name is generic karaoke labeling', () => {
+        const target = candidate('x', 'My Track', ['Official Karaoke', 'Lyrics MV']);
+        expect(scoreVoiceCandidate('my track', target)).toBeGreaterThan(0.9);
+    });
+
+    it('adds an NFC substring bonus when diacritics differ but text matches', () => {
+        const target = candidate('x', 'Mỹ Tâm', ['V-pop']);
+        expect(scoreVoiceCandidate('my tam', target)).toBeGreaterThan(0.55);
+    });
 });
 
 describe('rerankSearchResultsForVoice', () => {
@@ -138,5 +148,9 @@ describe('rerankSearchResultsForVoice', () => {
 
     it('does not reorder when the match is already first', () => {
         expect(rerankSearchResultsForVoice(results, 'a').map((v) => v.id)).toEqual(['a', 'b']);
+    });
+
+    it('leaves ordering unchanged when the match id is absent from results', () => {
+        expect(rerankSearchResultsForVoice(results, 'missing').map((v) => v.id)).toEqual(['a', 'b']);
     });
 });
