@@ -65,7 +65,9 @@ jobs:
               uses: actions/checkout@v7
 
             - name: Run STT container contract tests
-              run: bun run test:stt
+              run: docker compose --profile stt-test up --build --abort-on-container-exit --exit-code-from stt-test
+              env:
+                  STT_API_KEY: test-stt-key
 
     runtime-images:
         runs-on: ubuntu-latest
