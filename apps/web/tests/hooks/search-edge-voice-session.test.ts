@@ -176,6 +176,18 @@ it('shows a repeat prompt when Web Speech falls back to server STT', () => {
     );
 });
 
+it('does not search after dismiss when server STT defers finishWithSearch', () => {
+    vi.useFakeTimers();
+    controls.useServerEngine = true;
+    render();
+    act(() => session.startVoiceSession());
+    act(() => speech().onTranscriptAction?.('  blue moon  ', true));
+    act(() => session.closeVoiceOverlay());
+    act(() => vi.advanceTimersByTime(500));
+    expect(search).not.toHaveBeenCalled();
+    vi.useRealTimers();
+});
+
 it('keeps server STT busy until a transcript has been visible for 450 ms', () => {
     vi.useFakeTimers();
     controls.useServerEngine = true;

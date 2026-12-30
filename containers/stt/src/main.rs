@@ -290,10 +290,9 @@ async fn transcribe(
         .extension()
         .and_then(|s| s.to_str())
         .unwrap_or("webm");
+    let request_id = uuid::Uuid::new_v4();
     let input_path = std::env::temp_dir().join(format!(
-        "vkara-stt-{}-input.{}",
-        std::process::id(),
-        suffix
+        "vkara-stt-{request_id}-input.{suffix}"
     ));
 
     if tokio::fs::write(&input_path, &bytes).await.is_err() {

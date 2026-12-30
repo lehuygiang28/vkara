@@ -22,7 +22,7 @@ export function VoiceSearchSettingsRow() {
     const webSpeechSupported = isWebSpeechRecognitionSupported();
 
     return (
-        <div className="flex items-center justify-between gap-4">
+        <div className="flex items-center justify-between gap-4 px-4 py-3.5">
             <div className="space-y-1">
                 <Label htmlFor="use-server-stt-voice-search" className="text-sm font-medium">
                     {t('useServerStt')}

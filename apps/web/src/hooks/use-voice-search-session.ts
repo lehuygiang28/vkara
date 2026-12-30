@@ -38,13 +38,22 @@ export function useVoiceSearchSession({
     const manualStopPendingRef = useRef(false);
     const cancelPendingRef = useRef(false);
     const cancelRecordingRef = useRef(false);
+    const serverFinishTimerRef = useRef<ReturnType<typeof window.setTimeout> | null>(null);
+
+    const clearDeferredServerSearch = useCallback(() => {
+        if (serverFinishTimerRef.current !== null) {
+            window.clearTimeout(serverFinishTimerRef.current);
+            serverFinishTimerRef.current = null;
+        }
+    }, []);
 
     const resetSessionFlags = useCallback(() => {
+        clearDeferredServerSearch();
         searchCommittedRef.current = false;
         manualStopPendingRef.current = false;
         cancelPendingRef.current = false;
         cancelRecordingRef.current = false;
-    }, []);
+    }, [clearDeferredServerSearch]);
 
     const handleSpeechError = useCallback(
         (error: SpeechRecognitionErrorCode | string) => {
@@ -69,7 +78,7 @@ export function useVoiceSearchSession({
 
     const finishWithSearch = useCallback(
         (trimmed: string) => {
-            if (searchCommittedRef.current || !trimmed) {
+            if (cancelPendingRef.current || searchCommittedRef.current || !trimmed) {
                 return;
             }
 
@@ -101,7 +110,9 @@ export function useVoiceSearchSession({
                 if (!trimmed) {
                     return;
                 }
-                window.setTimeout(() => {
+                clearDeferredServerSearch();
+                serverFinishTimerRef.current = window.setTimeout(() => {
+                    serverFinishTimerRef.current = null;
                     finishWithSearch(trimmed);
                 }, 450);
                 return;
@@ -111,7 +122,7 @@ export function useVoiceSearchSession({
                 finishWithSearch(trimmed);
             }
         },
-        [finishWithSearch],
+        [clearDeferredServerSearch, finishWithSearch],
     );
 
     const handleListeningEnd = useCallback(
@@ -185,13 +196,14 @@ export function useVoiceSearchSession({
     }, [overlayTranscript]);
 
     const closeVoiceOverlay = useCallback(() => {
+        clearDeferredServerSearch();
         cancelPendingRef.current = true;
         cancelRecordingRef.current = true;
         setVoiceOverlayOpen(false);
         setOverlayTranscript('');
         overlayTranscriptRef.current = '';
         stopListening();
-    }, [stopListening]);
+    }, [clearDeferredServerSearch, stopListening]);
 
     const startVoiceSession = useCallback(() => {
         resetSessionFlags();
@@ -236,19 +248,21 @@ export function useVoiceSearchSession({
             return;
         }
 
+        clearDeferredServerSearch();
         cancelPendingRef.current = true;
         cancelRecordingRef.current = true;
         setVoiceOverlayOpen(false);
         setOverlayTranscript('');
         overlayTranscriptRef.current = '';
         stopListening();
-    }, [stopListening, suspendWhen]);
+    }, [clearDeferredServerSearch, stopListening, suspendWhen]);
 
     useEffect(() => {
         return () => {
+            clearDeferredServerSearch();
             stopListening();
         };
-    }, [stopListening]);
+    }, [clearDeferredServerSearch, stopListening]);
 
     return {
         isVoiceSupported,

@@ -12,3 +12,4 @@ tinyasr = { git = "https://github.com/dkaraush/tinyasr", rev = "c2e03f26442ab2e4
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "process", "time", "fs", "io-util"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+uuid = { version = "1", features = ["v4"] }
