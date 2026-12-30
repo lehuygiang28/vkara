@@ -102,6 +102,8 @@ services:
         environment:
             STT_THREADS: ${STT_THREADS:-2}
             STT_API_KEY: ${STT_API_KEY:-test-stt-key}
+            STT_PACKS: ${STT_PACKS:-vi,en-es-it-pt}
+            STT_LID_MIN_PROB: ${STT_LID_MIN_PROB:-0.5}
         ports:
             - 127.0.0.1:${STT_PORT:-7860}:7860
         networks:

@@ -16,6 +16,7 @@ from pathlib import Path
 
 BASE = os.environ.get("STT_BASE_URL", "http://stt:7860").rstrip("/")
 API_KEY = os.environ.get("STT_API_KEY", "")
+LID_MIN_PROB = float(os.environ.get("STT_LID_MIN_PROB", "0.5"))
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 FIXTURES.mkdir(parents=True, exist_ok=True)
@@ -31,11 +32,15 @@ VI_ESPEAK_TEXT = (
 EN_ESPEAK_TEXT = (
     "one two three four five six seven eight nine ten hello blue moon karaoke sing"
 )
+ES_ESPEAK_TEXT = (
+    "uno dos tres cuatro cinco seis siete ocho nueve diez hola karaoke cantar"
+)
 
 
 def ensure_fixtures() -> None:
     vi_wav = FIXTURES / "vi-short.wav"
     en_wav = FIXTURES / "en-short.wav"
+    es_wav = FIXTURES / "es-short.wav"
     run(
         [
             "espeak-ng",
@@ -60,12 +65,26 @@ def ensure_fixtures() -> None:
             str(en_wav),
         ]
     )
+    run(
+        [
+            "espeak-ng",
+            "-v",
+            "es",
+            "-s",
+            "100",
+            ES_ESPEAK_TEXT,
+            "-w",
+            str(es_wav),
+        ]
+    )
 
     pairs = [
         (vi_wav, FIXTURES / "vi-short.webm", ["-c:a", "libopus"]),
         (vi_wav, FIXTURES / "vi-short.m4a", ["-c:a", "aac"]),
         (en_wav, FIXTURES / "en-short.webm", ["-c:a", "libopus"]),
         (en_wav, FIXTURES / "en-short.m4a", ["-c:a", "aac"]),
+        (es_wav, FIXTURES / "es-short.webm", ["-c:a", "libopus"]),
+        (es_wav, FIXTURES / "es-short.m4a", ["-c:a", "aac"]),
     ]
     for src, dest, codec in pairs:
         run(
@@ -79,6 +98,9 @@ def ensure_fixtures() -> None:
                 str(dest),
             ]
         )
+
+    if not (FIXTURES / "es-short.wav").exists():
+        run(["cp", str(es_wav), str(FIXTURES / "es-short.wav")])
 
     silence = FIXTURES / "silence.wav"
     if not silence.exists():
@@ -232,7 +254,10 @@ def main() -> None:
     status, _, payload = request("GET", "/health")
     assert_ok(status == 200, f"health status {status}")
     health = json.loads(payload.decode())
-    assert_ok(health.get("languages") == ["vi", "en"], f"languages {health}")
+    assert_ok(
+        set(health.get("languages") or []) == {"vi", "en", "es", "it", "pt"},
+        f"languages {health.get('languages')}",
+    )
 
     _, cors_headers, _ = request("GET", "/health")
     assert_ok("access-control-allow-origin" not in cors_headers, "unexpected CORS header")
@@ -255,11 +280,53 @@ def main() -> None:
         status, data = post_transcribe(clip, language=lang)
         assert_ok(status == 200, f"{clip.name} status {status} {data}")
         text = (data.get("text") or "").strip()
-        print(f"transcript {clip.name} ({lang}): {text!r}")
+        print(
+            f"transcript {clip.name} ({lang}): {text!r} "
+            f"[used={data.get('language')!r}, lidProb={data.get('lidProb')!r}]"
+        )
         assert_ok(bool(text), f"expected non-empty transcript for {clip.name} ({lang})")
+        assert_ok("language" in data, f"missing language field for {clip.name}")
+        if lang == "vi":
+            assert_ok(
+                data.get("lidProb") is None,
+                f"vi hint must skip LID (lidProb null), got {data.get('lidProb')}",
+            )
+            assert_ok(data.get("language") == "vi", f"expected vi language, got {data}")
 
     status, data = post_transcribe(FIXTURES / "vi-short.webm", language="fr")
-    assert_ok(status == 400, f"unsupported language expected 400, got {status}")
+    assert_ok(status == 200, f"unsupported UI locale should run LID, got {status} {data}")
+    assert_ok(data.get("language") == "vi", f"expected vi from LID on vi clip, got {data}")
+
+    for label, clip, hint in [
+        ("vi", FIXTURES / "vi-short.webm", "vi"),
+        ("en", FIXTURES / "en-short.webm", "en"),
+        ("es", FIXTURES / "es-short.webm", "es"),
+    ]:
+        status, data = post_transcribe(clip, language=hint)
+        assert_ok(status == 200, f"{label} routing status {status} {data}")
+        print(
+            f"routing {label}: used={data.get('language')!r}, lidProb={data.get('lidProb')!r}, "
+            f"text={(data.get('text') or '')[:40]!r}"
+        )
+        assert_ok(data.get("language") == label, f"expected {label} routing, got {data}")
+        rss = read_health_rss()
+        print(f"VmRSS after {label} transcription: {rss} KiB" if rss else f"VmRSS after {label}: unavailable")
+
+    status, data = post_transcribe(FIXTURES / "silence.wav", language="fr")
+    assert_ok(status == 200, "silence wav should decode")
+    assert_ok(data.get("language") == "en", f"fr hint without speech should fall back to en, got {data}")
+
+    status, data = post_transcribe(FIXTURES / "en-short.webm", language="fr")
+    assert_ok(status == 200, f"low-probability fallback {data}")
+    assert_ok(
+        data.get("language") == "en",
+        f"fr hint with English audio should fall back to en when lidProb < STT_LID_MIN_PROB, got {data}",
+    )
+    prob = data.get("lidProb")
+    assert_ok(
+        prob is not None and prob < LID_MIN_PROB,
+        f"expected lidProb below threshold {LID_MIN_PROB}, got {prob}",
+    )
 
     status, _ = post_transcribe(FIXTURES / "silence.wav", language="vi")
     assert_ok(status == 200, "silence wav should decode")
@@ -284,7 +351,7 @@ def main() -> None:
     test_concurrency_cap()
 
     rss_after = read_health_rss()
-    print(f"VmRSS after vi+en transcriptions: {rss_after} KiB" if rss_after else "VmRSS after traffic: unavailable")
+    print(f"VmRSS after all transcriptions: {rss_after} KiB" if rss_after else "VmRSS after traffic: unavailable")
 
     print("All STT contract checks passed.")
 

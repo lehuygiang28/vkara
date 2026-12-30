@@ -12,9 +12,15 @@ Server-side speech-to-text for voice search is optional and reached only through
 
 ### Language selection
 
-- **WHEN** the user runs voice search
-- **THEN** the client MUST send `language` matching the UI locale (`vi` or `en`)
-- **AND** the STT service MUST reject unsupported language codes with HTTP 400
+- **WHEN** the user runs voice search with server STT
+- **THEN** the client MUST send `language` as a UI locale hint (`vi`, `en`, or other app locale codes mapped to a base language; omit or `auto` for automatic detection)
+- **AND** the web `/api/speech/transcribe` route MUST forward that hint to the STT service unchanged
+- **WHEN** the hint base language is `vi`
+- **THEN** the STT service MUST transcribe with the Vietnamese pack and MUST NOT run spoken-language identification (`lidProb` is null)
+- **WHEN** the hint is any other value or `auto`
+- **THEN** the STT service MUST run tinylid over the languages available from loaded packs (`STT_PACKS`, default `vi,en-es-it-pt`)
+- **AND** when the detected probability is below `STT_LID_MIN_PROB` (default `0.5`), it MUST fall back to the hint language pack when loaded, otherwise English
+- **AND** the transcription response MUST include `language` (language used) and `lidProb` (probability when LID ran, otherwise null)
 
 ### Engine selection
 

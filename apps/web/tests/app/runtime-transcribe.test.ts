@@ -118,11 +118,17 @@ it.each([
         env.STT_URL = url;
         env.STT_API_KEY = sttApiKey;
         env.HF_TOKEN = hfToken;
-        upstream.mockResolvedValue(Response.json({ text: 'hello karaoke' }));
+        upstream.mockResolvedValue(
+            Response.json({ text: 'hello karaoke', language: 'en', lidProb: 0.88 }),
+        );
 
         const response = await POST(upload(audio(), language));
         expect(response.status).toBe(200);
-        expect(await response.json()).toEqual({ text: 'hello karaoke' });
+        expect(await response.json()).toEqual({
+            text: 'hello karaoke',
+            language: 'en',
+            lidProb: 0.88,
+        });
         expect(upstream).toHaveBeenCalledTimes(1);
         const call = upstream.mock.calls[0];
         if (!call) throw new Error('Expected a transcription request');
@@ -146,6 +152,39 @@ it('rejects prompts larger than 4 KiB before contacting the STT service', async 
     expect(response.status).toBe(400);
     expect(await response.json()).toEqual({ error: 'Prompt is too long' });
     expect(upstream).not.toHaveBeenCalled();
+});
+
+it('does not forward a whitespace-only language field', async () => {
+    upstream.mockResolvedValue(Response.json({ text: 'ok' }));
+    await POST(upload(audio(), '   '));
+    const form = await new Request(...(upstream.mock.calls[0] ?? [])).formData();
+    expect(form.has('language')).toBe(false);
+});
+
+it('returns plain upstream text when language metadata is omitted', async () => {
+    upstream.mockResolvedValue(Response.json({ text: 'only text' }));
+    const response = await POST(upload(audio(), 'vi'));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ text: 'only text' });
+});
+
+it('drops a prompt that normalizes to empty phrases', async () => {
+    upstream.mockResolvedValue(Response.json({ text: 'ok' }));
+    const response = await POST(upload(audio(), 'vi', '  \n| '));
+    expect(response.status).toBe(200);
+    const call = upstream.mock.calls[0];
+    if (!call) throw new Error('Expected upstream call');
+    const form = await new Request(...call).formData();
+    expect(form.has('prompt')).toBe(false);
+});
+
+it('passes through upstream language metadata when present', async () => {
+    upstream.mockResolvedValue(
+        Response.json({ text: 'hola', language: 'es', lidProb: null }),
+    );
+    const response = await POST(upload(audio(), 'es'));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ text: 'hola', language: 'es', lidProb: null });
 });
 
 it('forwards and normalizes prompt phrases to the STT service', async () => {

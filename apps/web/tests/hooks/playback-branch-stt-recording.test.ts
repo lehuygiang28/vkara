@@ -45,8 +45,8 @@ const onError = vi.fn();
 let root: Root;
 let recording: ReturnType<typeof useSttRecording>;
 
-function Probe({ enabled = true }: { enabled?: boolean }) {
-    recording = useSttRecording({ locale: 'vi', enabled, onTranscript, onError });
+function Probe({ enabled = true, locale = 'vi' }: { enabled?: boolean; locale?: 'vi' | 'en' }) {
+    recording = useSttRecording({ locale, enabled, onTranscript, onError });
     return null;
 }
 
@@ -69,6 +69,20 @@ afterEach(() => {
     act(() => root.unmount());
     vi.useRealTimers();
     vi.unstubAllGlobals();
+});
+
+it('sends the English UI locale hint when locale is en', async () => {
+    Recorder.isTypeSupported.mockImplementation((type) => type === 'audio/webm');
+    const response = Promise.withResolvers<Response>();
+    fetchAudio.mockReturnValue(response.promise);
+    act(() => root.render(createElement(Probe, { locale: 'en' })));
+    await toggle();
+    Recorder.instance.emitAudio();
+    await act(async () => Recorder.instance.stop());
+    const [, request] = fetchAudio.mock.calls[0] ?? [];
+    if (!(request?.body instanceof FormData)) throw new Error('Expected multipart upload');
+    expect(request.body.get('language')).toBe('en');
+    await act(async () => response.resolve(Response.json({ text: 'hello', language: 'en' })));
 });
 
 it('auto-stops at 15 seconds, uploads the MP4, and does not restart while transcribing', async () => {

@@ -9,7 +9,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::Serialize;
-use tinyasr::{Models, Transcription, Word};
+use tinyasr::{lid, Models, Transcription, Word};
 use tokio::io::AsyncReadExt;
 use tokio::process::Command;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
@@ -22,19 +22,25 @@ const MAX_AUDIO_SECONDS: f32 = 20.0;
 const DECODE_TIMEOUT_SECS: u64 = 10;
 const MAX_PROMPT_BYTES: usize = 4 * 1024;
 const MAX_CONTEXT_PHRASES: usize = 32;
-const MODEL_VI: &str = "vi";
-const MODEL_EN: &str = "en";
+const DEFAULT_STT_PACKS: &str = "vi,en-es-it-pt";
+const DEFAULT_LID_MIN_PROB: f32 = 0.5;
 
 #[derive(Clone)]
-struct LangModels {
-    vi: Arc<Models>,
-    en: Arc<Models>,
-    threads: usize,
+struct LoadedPack {
+    models: Arc<Models>,
+}
+
+#[derive(Clone)]
+struct SttRegistry {
+    packs: Arc<Vec<LoadedPack>>,
+    lid: Arc<lid::Model>,
+    lid_min_prob: f32,
+    languages: Arc<Vec<String>>,
 }
 
 #[derive(Clone)]
 struct AppState {
-    models: LangModels,
+    registry: SttRegistry,
     api_key: Option<Arc<[u8]>>,
     admission: Arc<Semaphore>,
     inference: Arc<Semaphore>,
@@ -43,13 +49,16 @@ struct AppState {
 #[derive(Serialize)]
 struct HealthResponse {
     status: &'static str,
-    languages: Vec<&'static str>,
+    languages: Vec<String>,
     vm_rss_kib: Option<u64>,
 }
 
 #[derive(Serialize)]
 struct TranscribeResponse {
     text: String,
+    language: String,
+    #[serde(rename = "lidProb", skip_serializing_if = "Option::is_none")]
+    lid_prob: Option<f32>,
 }
 
 struct TempAudioFiles {
@@ -73,6 +82,19 @@ impl Drop for TempAudioFiles {
         let _ = std::fs::remove_file(&self.input);
         let _ = std::fs::remove_file(&self.output);
     }
+}
+
+enum LanguageHint {
+    Vietnamese,
+    Auto,
+    Locale(String),
+}
+
+struct LanguageChoice {
+    transcribe_lang: String,
+    used_language: String,
+    lid_prob: Option<f32>,
+    models: Arc<Models>,
 }
 
 fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
@@ -123,14 +145,121 @@ fn authorize(state: &AppState, headers: &axum::http::HeaderMap) -> Result<(), St
     }
 }
 
-fn normalize_language(raw: Option<&str>) -> Result<&'static str, StatusCode> {
-    let lang = raw.unwrap_or(MODEL_VI).trim().to_ascii_lowercase();
-    let base = lang.split(['-', '_']).next().unwrap_or(&lang);
-    match base {
-        "vi" => Ok(MODEL_VI),
-        "en" => Ok(MODEL_EN),
-        _ => Err(StatusCode::BAD_REQUEST),
+fn parse_language_hint(raw: Option<&str>) -> LanguageHint {
+    let lang = raw.unwrap_or("auto").trim().to_ascii_lowercase();
+    if lang.is_empty() || lang == "auto" {
+        return LanguageHint::Auto;
     }
+    let base = lang
+        .split(['-', '_'])
+        .next()
+        .unwrap_or(lang.as_str())
+        .to_string();
+    if base == "vi" {
+        LanguageHint::Vietnamese
+    } else if base == "auto" {
+        LanguageHint::Auto
+    } else {
+        LanguageHint::Locale(base)
+    }
+}
+
+fn parse_pack_ids(raw: &str) -> Vec<String> {
+    raw.split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned)
+        .collect()
+}
+
+fn tzf_filename(pack_id: &str) -> String {
+    if pack_id.ends_with(".tzf") {
+        pack_id.to_string()
+    } else {
+        format!("{pack_id}.tzf")
+    }
+}
+
+fn collect_pack_languages(packs: &[LoadedPack]) -> Vec<String> {
+    let mut langs = Vec::new();
+    for pack in packs {
+        for lang in pack.models.langs() {
+            let code = lang.to_string();
+            if !langs.iter().any(|existing| existing == &code) {
+                langs.push(code);
+            }
+        }
+    }
+    langs.sort();
+    langs
+}
+
+fn models_for_lang(packs: &[LoadedPack], lang: &str) -> Option<(Arc<Models>, String)> {
+    for pack in packs {
+        if Transcription::new(&pack.models, lang, 4).is_err() {
+            continue;
+        }
+        for available in pack.models.langs() {
+            let base = available.split('-').next().unwrap_or(available);
+            if available.eq_ignore_ascii_case(lang) || base.eq_ignore_ascii_case(lang) {
+                return Some((pack.models.clone(), available.to_string()));
+            }
+        }
+        return Some((pack.models.clone(), lang.to_string()));
+    }
+    None
+}
+
+fn fallback_language(hint: &LanguageHint, packs: &[LoadedPack]) -> String {
+    match hint {
+        LanguageHint::Locale(code) => {
+            if models_for_lang(packs, code).is_some() {
+                code.clone()
+            } else {
+                "en".to_string()
+            }
+        }
+        LanguageHint::Auto | LanguageHint::Vietnamese => "en".to_string(),
+    }
+}
+
+fn choose_language(
+    registry: &SttRegistry,
+    hint: LanguageHint,
+    pcm: &[f32],
+) -> Result<LanguageChoice, StatusCode> {
+    if matches!(hint, LanguageHint::Vietnamese) {
+        let (models, transcribe_lang) = models_for_lang(&registry.packs, "vi")
+            .ok_or(StatusCode::INTERNAL_SERVER_ERROR)?;
+        return Ok(LanguageChoice {
+            transcribe_lang: transcribe_lang.clone(),
+            used_language: "vi".to_string(),
+            lid_prob: None,
+            models,
+        });
+    }
+
+    let candidates = registry.languages.as_slice();
+    let candidate_refs: Vec<&str> = candidates.iter().map(String::as_str).collect();
+    let detect = registry.lid.detect(pcm, &candidate_refs);
+
+    let fallback = fallback_language(&hint, &registry.packs);
+    let (used_language, lid_prob) = match detect {
+        Some((lang, prob)) if prob >= registry.lid_min_prob => (lang, Some(prob)),
+        Some((_, prob)) => (fallback, Some(prob)),
+        None => (fallback, None),
+    };
+
+    let (models, transcribe_lang) = models_for_lang(&registry.packs, &used_language)
+        .or_else(|| models_for_lang(&registry.packs, "en"))
+        .ok_or(StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    Ok(LanguageChoice {
+        transcribe_lang,
+        used_language,
+        lid_prob,
+        models,
+    })
 }
 
 fn parse_context_phrases(prompt: Option<&str>) -> Vec<String> {
@@ -261,10 +390,9 @@ fn transcribe_pcm(
 }
 
 async fn health(State(state): State<AppState>) -> Json<HealthResponse> {
-    let _ = &state.models;
     Json(HealthResponse {
         status: "ok",
-        languages: vec![MODEL_VI, MODEL_EN],
+        languages: state.registry.languages.as_ref().clone(),
         vm_rss_kib: read_vm_rss_kib(),
     })
 }
@@ -342,10 +470,7 @@ async fn transcribe(
     let Some(bytes) = file_bytes else {
         return status_response(StatusCode::BAD_REQUEST);
     };
-    let lang = match normalize_language(language.as_deref()) {
-        Ok(l) => l,
-        Err(code) => return status_response(code),
-    };
+    let hint = parse_language_hint(language.as_deref());
     let phrases = parse_context_phrases(prompt.as_deref());
 
     let suffix = sanitize_upload_suffix(
@@ -366,49 +491,77 @@ async fn transcribe(
         Err(code) => return status_response(code),
     };
 
-    let models = match lang {
-        MODEL_VI => state.models.vi.clone(),
-        MODEL_EN => state.models.en.clone(),
-        _ => return status_response(StatusCode::BAD_REQUEST),
-    };
-
     let inference_guard = match state.inference.acquire().await {
         Ok(guard) => guard,
         Err(_) => return status_response(StatusCode::INTERNAL_SERVER_ERROR),
     };
 
-    let lang_owned = lang.to_string();
+    let registry = state.registry.clone();
     let phrases_owned = phrases.clone();
-    let text_result = tokio::task::spawn_blocking(move || {
-        transcribe_pcm(&models, &lang_owned, &pcm, &phrases_owned)
+    let transcribe_result = tokio::task::spawn_blocking(move || {
+        let choice = choose_language(&registry, hint, &pcm)?;
+        let text = transcribe_pcm(&choice.models, &choice.transcribe_lang, &pcm, &phrases_owned)?;
+        Ok::<_, StatusCode>(TranscribeResponse {
+            text,
+            language: choice.used_language,
+            lid_prob: choice.lid_prob,
+        })
     })
     .await;
 
     drop(inference_guard);
 
-    let text = match text_result {
-        Ok(Ok(t)) => t,
-        Ok(Err(code)) => return status_response(code),
-        Err(_) => return status_response(StatusCode::INTERNAL_SERVER_ERROR),
-    };
-
-    Json(TranscribeResponse { text }).into_response()
+    match transcribe_result {
+        Ok(Ok(response)) => Json(response).into_response(),
+        Ok(Err(code)) => status_response(code),
+        Err(_) => status_response(StatusCode::INTERNAL_SERVER_ERROR),
+    }
 }
 
-fn load_models(models_dir: &Path, threads: usize) -> Result<LangModels, String> {
-    let vi_asr = models_dir.join("vi.tzf");
-    let en_asr = models_dir.join("en-es-it-pt.tzf");
-    let vad = models_dir.join("silero_vad.onnx");
+fn load_registry(models_dir: &Path, threads: usize) -> Result<SttRegistry, String> {
+    let pack_ids = parse_pack_ids(
+        &std::env::var("STT_PACKS").unwrap_or_else(|_| DEFAULT_STT_PACKS.to_string()),
+    );
+    if pack_ids.is_empty() {
+        return Err("STT_PACKS is empty".into());
+    }
 
-    let mut vi = Models::load_file(&vi_asr, &vad).map_err(|e| format!("vi model: {e}"))?;
-    vi.set_threads(threads);
-    let mut en = Models::load_file(&en_asr, &vad).map_err(|e| format!("en model: {e}"))?;
-    en.set_threads(threads);
+    let vad_path = models_dir.join("silero_vad.onnx");
+    let vad_bytes = std::fs::read(&vad_path).map_err(|e| format!("vad read: {e}"))?;
+    let mut packs = Vec::new();
+    for pack_id in pack_ids {
+        let tzf_path = models_dir.join(tzf_filename(&pack_id));
+        let mut models = Models::load_file(&tzf_path, &vad_path)
+            .map_err(|e| format!("pack {pack_id}: {e}"))?;
+        models.set_threads(threads);
+        packs.push(LoadedPack {
+            models: Arc::new(models),
+        });
+    }
 
-    Ok(LangModels {
-        vi: Arc::new(vi),
-        en: Arc::new(en),
-        threads,
+    let lid_path = models_dir.join("tinylid.bin");
+    let lid_bytes = std::fs::read(&lid_path).map_err(|e| format!("tinylid read: {e}"))?;
+    let mut lid_model = lid::Model::from_bytes(&lid_bytes).map_err(|e| format!("tinylid: {e}"))?;
+    lid_model
+        .set_vad(&vad_bytes)
+        .map_err(|e| format!("tinylid vad: {e}"))?;
+    lid_model.set_threads(threads);
+
+    let lid_min_prob = std::env::var("STT_LID_MIN_PROB")
+        .ok()
+        .and_then(|v| v.parse::<f32>().ok())
+        .unwrap_or(DEFAULT_LID_MIN_PROB);
+
+    let languages = collect_pack_languages(&packs);
+    if languages.is_empty() {
+        return Err("no languages loaded from STT_PACKS".into());
+    }
+
+    Ok(SttRegistry {
+        packs: Arc::new(packs),
+        lid: Arc::new(lid_model),
+        lid_min_prob,
+        languages: Arc::new(languages),
     })
 }
 
@@ -439,12 +592,16 @@ async fn main() {
         .filter(|v| !v.is_empty())
         .map(|v| Arc::from(v.into_bytes()));
 
-    info!("loading TinyASR models from {}", models_dir.display());
-    let models = load_models(&models_dir, threads).expect("failed to load models");
-    info!("models loaded (threads={threads})");
+    info!("loading TinyASR packs from {}", models_dir.display());
+    let registry = load_registry(&models_dir, threads).expect("failed to load models");
+    info!(
+        "models loaded (threads={threads}, languages={}, lid_min_prob={})",
+        registry.languages.join(","),
+        registry.lid_min_prob
+    );
 
     let state = AppState {
-        models,
+        registry,
         api_key,
         admission: Arc::new(Semaphore::new(MAX_IN_FLIGHT_REQUESTS)),
         inference: Arc::new(Semaphore::new(1)),

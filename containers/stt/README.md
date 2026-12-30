@@ -23,7 +23,9 @@ STT_API_KEY=your-secret
 | `STT_PORT` | `7860` | HTTP listen port |
 | `STT_THREADS` | `2` | TinyASR worker threads per language model |
 | `STT_API_KEY` | _(empty)_ | Shared secret; clients send `X-STT-API-Key` |
-| `STT_MODELS_DIR` | `/models` | Directory with `vi.tzf`, `en-es-it-pt.tzf`, `silero_vad.onnx` |
+| `STT_MODELS_DIR` | `/models` | Directory with `vi.tzf`, `en-es-it-pt.tzf`, `silero_vad.onnx`, `tinylid.bin` |
+| `STT_PACKS` | `vi,en-es-it-pt` | Comma-separated `.tzf` pack ids to load at startup |
+| `STT_LID_MIN_PROB` | `0.5` | Minimum tinylid confidence before falling back to the UI locale pack (or `en`) |
 
 ## Contract tests
 

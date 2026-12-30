@@ -104,6 +104,8 @@ Optional env for compose (shell or `.env` at repo root):
 | `AIO_PORT`    | `3000`   | Host port for aio profile          |
 | `BUNDLE_PORT` | `8000`   | Host port for api-redis bundle API |
 | `STT_PORT`    | `7860`   | Host port for STT (localhost only) |
+| `STT_PACKS`   | `vi,en-es-it-pt` | ASR packs loaded by the STT container |
+| `STT_LID_MIN_PROB` | `0.5` | tinylid confidence floor before UI-locale fallback |
 
 ---
 

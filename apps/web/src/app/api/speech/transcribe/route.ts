@@ -89,7 +89,13 @@ export async function POST(request: Request) {
     }
 
     try {
-        return NextResponse.json(JSON.parse(responseText) as { text: string });
+        return NextResponse.json(
+            JSON.parse(responseText) as {
+                text: string;
+                language?: string;
+                lidProb?: number | null;
+            },
+        );
     } catch {
         return NextResponse.json({ error: 'Invalid upstream response' }, { status: 502 });
     }
