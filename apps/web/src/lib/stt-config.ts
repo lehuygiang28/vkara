@@ -10,3 +10,39 @@ export function sttTranscribeUrl(baseUrl: string): string {
     }
     return `${trimmed}/v1/audio/transcriptions`;
 }
+
+export type SttTranscribeResponse = {
+    text: string;
+    language?: string;
+    lidProb: number | null;
+};
+
+export function normalizeSttTranscribeResponse(payload: unknown): SttTranscribeResponse {
+    if (typeof payload !== 'object' || payload === null) {
+        throw new TypeError('Invalid STT transcribe payload');
+    }
+    const record = payload as Record<string, unknown>;
+    if (typeof record.text !== 'string') {
+        throw new TypeError('Invalid STT transcribe payload');
+    }
+
+    const language =
+        typeof record.language === 'string' && record.language.trim()
+            ? record.language.trim()
+            : undefined;
+
+    let lidProb: number | null = null;
+    if ('lidProb' in record) {
+        const value = record.lidProb;
+        if (value === null) {
+            lidProb = null;
+        } else if (typeof value === 'number' && Number.isFinite(value)) {
+            lidProb = value;
+        }
+    }
+
+    if (language === undefined) {
+        return { text: record.text, lidProb };
+    }
+    return { text: record.text, language, lidProb };
+}

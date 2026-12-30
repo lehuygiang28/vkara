@@ -6,6 +6,7 @@ import {
     STT_MAX_PROMPT_BYTES,
     STT_MAX_PROMPT_PHRASES,
     STT_TRANSCRIBE_TIMEOUT_MS,
+    normalizeSttTranscribeResponse,
     sttTranscribeUrl,
 } from '@/lib/stt-config';
 
@@ -89,13 +90,8 @@ export async function POST(request: Request) {
     }
 
     try {
-        return NextResponse.json(
-            JSON.parse(responseText) as {
-                text: string;
-                language?: string;
-                lidProb?: number | null;
-            },
-        );
+        const payload = JSON.parse(responseText) as unknown;
+        return NextResponse.json(normalizeSttTranscribeResponse(payload));
     } catch {
         return NextResponse.json({ error: 'Invalid upstream response' }, { status: 502 });
     }

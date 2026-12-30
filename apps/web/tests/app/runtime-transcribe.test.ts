@@ -161,11 +161,18 @@ it('does not forward a whitespace-only language field', async () => {
     expect(form.has('language')).toBe(false);
 });
 
-it('returns plain upstream text when language metadata is omitted', async () => {
+it('returns lidProb null when upstream omits language metadata', async () => {
     upstream.mockResolvedValue(Response.json({ text: 'only text' }));
     const response = await POST(upload(audio(), 'vi'));
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ text: 'only text' });
+    expect(await response.json()).toEqual({ text: 'only text', lidProb: null });
+});
+
+it('returns 502 when upstream JSON is not a transcribe payload', async () => {
+    upstream.mockResolvedValue(Response.json({ language: 'vi' }));
+    const response = await POST(upload(audio()));
+    expect(response.status).toBe(502);
+    expect(await response.json()).toEqual({ error: 'Invalid upstream response' });
 });
 
 it('drops a prompt that normalizes to empty phrases', async () => {

@@ -287,6 +287,7 @@ def main() -> None:
         assert_ok(bool(text), f"expected non-empty transcript for {clip.name} ({lang})")
         assert_ok("language" in data, f"missing language field for {clip.name}")
         if lang == "vi":
+            assert_ok("lidProb" in data, "vi hint response must include lidProb key")
             assert_ok(
                 data.get("lidProb") is None,
                 f"vi hint must skip LID (lidProb null), got {data.get('lidProb')}",

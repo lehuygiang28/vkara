@@ -57,7 +57,7 @@ struct HealthResponse {
 struct TranscribeResponse {
     text: String,
     language: String,
-    #[serde(rename = "lidProb", skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "lidProb")]
     lid_prob: Option<f32>,
 }
 
