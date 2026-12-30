@@ -83,7 +83,7 @@ function searchOverlay() {
             isProcessing: false,
             voiceOverlayOpen: false,
             overlayTranscript: '',
-            useWhisperEngine: false,
+            useServerEngine: false,
             startVoiceSession: vi.fn(),
             closeVoiceOverlay: vi.fn(),
             handleVoiceMicPress: vi.fn(),
@@ -243,7 +243,7 @@ it('exposes recording, transcript and processing states with the right mic and d
         isRecording: false,
         isProcessing: false,
         liveTranscript: '   ',
-        useWhisperEngine: false,
+        useServerEngine: false,
         onCloseAction: vi.fn(),
         onMicPressAction: vi.fn(),
     };
@@ -261,24 +261,24 @@ it('exposes recording, transcript and processing states with the right mic and d
     click('voiceStartRecording');
     render({ isRecording: true });
     expect(headline()).toBe('voiceListening');
-    expect(document.body.textContent).not.toContain('voiceWhisperListening');
-    render({ isRecording: true, useWhisperEngine: true });
-    expect(document.body.textContent).toContain('voiceWhisperListening');
+    expect(document.body.textContent).not.toContain('voiceServerListening');
+    render({ isRecording: true, useServerEngine: true });
+    expect(document.body.textContent).toContain('voiceServerListening');
     expect(document.body.textContent).toContain('voiceTapToStopAndSearch');
     expect(find('[aria-label="voiceStopAndSearch"]').getAttribute('aria-pressed')).toBe('true');
     click('voiceStopAndSearch');
     expect(props.onMicPressAction).toHaveBeenCalledTimes(2);
 
-    render({ isRecording: true, useWhisperEngine: true, liveTranscript: ' blue moon ' });
+    render({ isRecording: true, useServerEngine: true, liveTranscript: ' blue moon ' });
     expect(headline()).toBe(' blue moon ');
-    expect(document.body.textContent).not.toContain('voiceWhisperListening');
+    expect(document.body.textContent).not.toContain('voiceServerListening');
     render({ liveTranscript: 'blue moon' });
     expect(document.body.textContent).not.toContain('voiceExampleQuery');
-    render({ isProcessing: true, useWhisperEngine: true });
+    render({ isProcessing: true, useServerEngine: true });
     expect(headline()).toBe('voiceProcessing');
     render({ isProcessing: true, liveTranscript: ' blue moon ' });
     expect(headline()).toBe('voiceProcessing');
-    render({ isProcessing: true, useWhisperEngine: true, liveTranscript: ' blue moon ' });
+    render({ isProcessing: true, useServerEngine: true, liveTranscript: ' blue moon ' });
     expect(headline()).toBe('blue moon');
     expect(find<HTMLButtonElement>('[aria-label="voiceProcessing"]').disabled).toBe(true);
     click('voiceProcessing');

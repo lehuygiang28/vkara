@@ -6,19 +6,23 @@ import { createMigratingPersistStorage } from '@/lib/persisted-storage';
 import { isExperimentsEnabled } from '@/lib/experiments';
 
 interface AppSettingsState {
-    useWhisperVoiceSearch: boolean;
+    useServerSttVoiceSearch: boolean;
     videoProvider: VideoSource;
-    setUseWhisperVoiceSearch: (enabled: boolean) => void;
+    setUseServerSttVoiceSearch: (enabled: boolean) => void;
     setVideoProvider: (provider: VideoSource) => void;
     getEffectiveVideoProvider: () => VideoSource;
 }
 
+type LegacyAppSettingsState = AppSettingsState & {
+    useWhisperVoiceSearch?: boolean;
+};
+
 export const useAppSettingsStore = create<AppSettingsState>()(
     persist(
         (set, get) => ({
-            useWhisperVoiceSearch: false,
+            useServerSttVoiceSearch: false,
             videoProvider: 'youtube',
-            setUseWhisperVoiceSearch: (enabled) => set({ useWhisperVoiceSearch: enabled }),
+            setUseServerSttVoiceSearch: (enabled) => set({ useServerSttVoiceSearch: enabled }),
             setVideoProvider: (provider) => {
                 if (provider === 'tiktok' && !isExperimentsEnabled()) {
                     set({ videoProvider: 'youtube' });
@@ -35,21 +39,32 @@ export const useAppSettingsStore = create<AppSettingsState>()(
         }),
         {
             name: 'vkara-app-settings',
-            version: 2,
+            version: 3,
             storage: createJSONStorage(() => createMigratingPersistStorage()),
             partialize: (state) => ({
-                useWhisperVoiceSearch: state.useWhisperVoiceSearch,
+                useServerSttVoiceSearch: state.useServerSttVoiceSearch,
                 videoProvider: state.videoProvider,
             }),
             migrate: (persisted, version) => {
-                const state = persisted as Partial<AppSettingsState>;
-                if (version < 2) {
-                    return {
-                        ...state,
-                        videoProvider: state.videoProvider ?? 'youtube',
-                    } as AppSettingsState;
+                const state = persisted as LegacyAppSettingsState;
+                const { useWhisperVoiceSearch, ...rest } = state;
+                const videoProvider = rest.videoProvider ?? 'youtube';
+                let useServerSttVoiceSearch = rest.useServerSttVoiceSearch;
+                if (typeof useServerSttVoiceSearch !== 'boolean') {
+                    useServerSttVoiceSearch = Boolean(useWhisperVoiceSearch);
                 }
-                return persisted as AppSettingsState;
+                const migrated = {
+                    ...rest,
+                    useServerSttVoiceSearch,
+                    videoProvider,
+                } as AppSettingsState;
+                if (version < 2) {
+                    return migrated;
+                }
+                if (version < 3) {
+                    return migrated;
+                }
+                return migrated;
             },
         },
     ),

@@ -76,15 +76,16 @@ export function VideoSearch() {
     const renderActions = useVideoSearchListActions();
 
     const handleSearch = useCallback(
-        (query: string) => {
+        (query: string, voiceMatchVideoId?: string | null) => {
             setSearchOverlayOpen(false);
-            void performSearch(query);
+            void performSearch(query, null, voiceMatchVideoId);
         },
         [performSearch],
     );
 
     const voiceSession = useVoiceSearchSession({
         locale,
+        isKaraoke,
         onSearchAction: handleSearch,
         onClearSuggestionsAction: clearSuggestions,
         suspendWhen: isLoading,
@@ -145,7 +146,7 @@ export function VideoSearch() {
                 isRecording={voiceSession.isRecording}
                 isProcessing={voiceSession.isProcessing}
                 liveTranscript={voiceSession.overlayTranscript}
-                useWhisperEngine={voiceSession.useWhisperEngine}
+                useServerEngine={voiceSession.useServerEngine}
                 onCloseAction={voiceSession.closeVoiceOverlay}
                 onMicPressAction={voiceSession.handleVoiceMicPress}
             />

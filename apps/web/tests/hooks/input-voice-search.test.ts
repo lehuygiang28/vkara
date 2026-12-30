@@ -65,6 +65,7 @@ let voice: ReturnType<typeof useVoiceSearch>;
 const transcript = vi.fn();
 const listeningEnd = vi.fn();
 const error = vi.fn();
+const serverFallback = vi.fn();
 const stopTrack = vi.fn();
 const getUserMedia = vi.fn();
 const fetchSpeech = vi.fn<typeof fetch>();
@@ -75,13 +76,14 @@ function Probe() {
         onTranscriptAction: transcript,
         onListeningEndAction: listeningEnd,
         onErrorAction: error,
+        onServerFallbackAction: serverFallback,
     });
     return null;
 }
 
 beforeEach(() => {
     vi.clearAllMocks();
-    fetchSpeech.mockReset().mockResolvedValue(Response.json({ whisperAvailable: true }));
+    fetchSpeech.mockReset().mockResolvedValue(Response.json({ sttAvailable: true }));
     getUserMedia.mockReset().mockResolvedValue({ getTracks: () => [{ stop: stopTrack }] });
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     vi.stubGlobal('SpeechRecognition', BrowserRecognition);
@@ -102,7 +104,7 @@ afterEach(() => {
 it('uses browser speech by default, reports interim and final text, and aborts on unmount', async () => {
     await act(() => root.render(createElement(Probe)));
     expect(voice.voiceEngine).toBe('webspeech');
-    expect(voice.whisperAvailable).toBe(true);
+    expect(voice.sttAvailable).toBe(true);
     expect(BrowserRecognition.instance.lang).toBe('vi-VN');
 
     act(() => voice.toggleListening());
@@ -133,12 +135,12 @@ it('uploads recorded audio at the time limit and keeps voice search busy until t
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const pending = Promise.withResolvers<Response>();
     fetchSpeech
-        .mockResolvedValueOnce(Response.json({ whisperAvailable: true }))
+        .mockResolvedValueOnce(Response.json({ sttAvailable: true }))
         .mockReturnValueOnce(pending.promise);
-    useAppSettingsStore.getState().setUseWhisperVoiceSearch(true);
+    useAppSettingsStore.getState().setUseServerSttVoiceSearch(true);
 
     await act(() => root.render(createElement(Probe)));
-    expect(voice.voiceEngine).toBe('whisper');
+    expect(voice.voiceEngine).toBe('server-stt');
     await act(async () => voice.toggleListening());
     expect(getUserMedia).toHaveBeenCalledExactlyOnceWith({ audio: true });
     expect(voice.isRecording).toBe(true);
@@ -174,17 +176,56 @@ it('uploads recorded audio at the time limit and keeps voice search busy until t
     expect(error).not.toHaveBeenCalled();
 });
 
-it('falls back to Whisper without browser speech and does not upload an empty recording', async () => {
+it('does not enable server STT when the status endpoint reports unavailable', async () => {
+    fetchSpeech.mockResolvedValue(Response.json({ sttAvailable: false }));
+    await act(() => root.render(createElement(Probe)));
+    expect(voice).toMatchObject({ sttAvailable: false, voiceEngine: 'webspeech' });
+    act(() => BrowserRecognition.instance.onerror?.({ error: 'network' }));
+    expect(serverFallback).not.toHaveBeenCalled();
+    expect(error).toHaveBeenCalledWith('network');
+});
+
+it('falls back once to server STT after a Web Speech network error', async () => {
+    await act(() => root.render(createElement(Probe)));
+    act(() => voice.toggleListening());
+    act(() => BrowserRecognition.instance.onerror?.({ error: 'network' }));
+    expect(serverFallback).toHaveBeenCalledTimes(1);
+    expect(error).not.toHaveBeenCalled();
+    await act(async () => {
+        await Promise.resolve();
+    });
+    expect(voice.voiceEngine).toBe('server-stt');
+    expect(getUserMedia).toHaveBeenCalled();
+    act(() => BrowserRecognition.instance.onend?.());
+    expect(listeningEnd).not.toHaveBeenCalled();
+});
+
+it('falls back on service-not-allowed when server STT can take over', async () => {
+    await act(() => root.render(createElement(Probe)));
+    act(() => voice.toggleListening());
+    act(() => BrowserRecognition.instance.onerror?.({ error: 'service-not-allowed' }));
+    expect(serverFallback).toHaveBeenCalledTimes(1);
+});
+
+it('falls back on audio-capture errors from Web Speech', async () => {
+    await act(() => root.render(createElement(Probe)));
+    act(() => voice.toggleListening());
+    act(() => BrowserRecognition.instance.onerror?.({ error: 'audio-capture' }));
+    expect(serverFallback).toHaveBeenCalledTimes(1);
+    expect(error).not.toHaveBeenCalled();
+});
+
+it('falls back to server STT without browser speech and does not upload an empty recording', async () => {
     vi.stubGlobal('SpeechRecognition', undefined);
     await act(() => root.render(createElement(Probe)));
-    expect(voice.voiceEngine).toBe('whisper');
+    expect(voice.voiceEngine).toBe('server-stt');
 
     await act(async () => voice.toggleListening());
     expect(voice.isRecording).toBe(true);
     act(() => voice.stopListening());
     expect(stopTrack).toHaveBeenCalledTimes(1);
     expect(error).toHaveBeenCalledExactlyOnceWith('no-speech');
-    expect(fetchSpeech.mock.calls).toEqual([['/api/speech/status']]);
+    expect(fetchSpeech.mock.calls).toEqual([['/api/speech/status', { cache: 'no-store' }]]);
     expect(transcript).not.toHaveBeenCalled();
     expect(voice.isListening).toBe(false);
 });

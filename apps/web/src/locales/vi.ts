@@ -148,12 +148,12 @@ export default {
 
     'voiceSearchSettings.title': 'Tìm kiếm bằng giọng nói',
     'voiceSearchSettings.descriptionWithBrowser':
-        'Mặc định trình duyệt chuyển giọng nói thành chữ. Bật Whisper để nhận diện chính xác hơn (qua model bạn host).',
+        'Mặc định trình duyệt chuyển giọng nói thành chữ. Bật nhận diện trên máy chủ để chính xác hơn (dịch vụ STT bạn host).',
     'voiceSearchSettings.descriptionFallback':
-        'Trình duyệt không hỗ trợ nhận diện giọng nói sẵn có. Sẽ tự dùng Whisper khi đã cấu hình.',
-    'voiceSearchSettings.useWhisper': 'Dùng Whisper (AI)',
-    'voiceSearchSettings.useWhisperHint':
-        'Tốt cho tiếng Việt; sau khi nói xong có thể chờ vài giây.',
+        'Trình duyệt không hỗ trợ nhận diện giọng nói sẵn có. Sẽ tự dùng STT trên máy chủ khi đã cấu hình.',
+    'voiceSearchSettings.useServerStt': 'Dùng nhận diện giọng nói trên máy chủ',
+    'voiceSearchSettings.useServerSttHint':
+        'Sau khi dừng nói có thể chờ vài giây; dùng dịch vụ STT bạn host.',
 
     'experimentsSettings.sectionTitle': 'Thử nghiệm',
     'experimentsSettings.sectionHint': 'Tính năng chưa ổn định, chỉ để test',
@@ -343,7 +343,9 @@ export default {
     'videoSearch.voiceTapToStopAndSearch': 'Chạm dừng để tìm với nội dung đã nói',
     'videoSearch.voiceStartRecording': 'Bắt đầu tìm bằng giọng nói',
     'videoSearch.voiceStopAndSearch': 'Dừng và tìm kiếm',
-    'videoSearch.voiceWhisperListening': 'Đang ghi âm… chữ sẽ hiện sau khi bạn dừng',
+    'videoSearch.voiceServerListening': 'Đang ghi âm… chữ sẽ hiện sau khi bạn dừng',
+    'videoSearch.voiceServerFallback':
+        'Đã chuyển sang nhận diện trên máy chủ — vui lòng nói lại.',
     'videoSearch.voiceListening': 'Đang nghe…',
     'videoSearch.voiceStop': 'Dừng nghe',
     'videoSearch.voiceNotSupported': 'Trình duyệt không hỗ trợ tìm kiếm bằng giọng nói',

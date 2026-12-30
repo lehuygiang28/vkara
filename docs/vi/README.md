@@ -206,7 +206,7 @@ bun run dev:api
 | `lehuygiang28/vkara-api` | 8000 | Chỉ API, cần tự chuẩn bị Redis |
 | `lehuygiang28/vkara-api-redis` | 8000 | API + Redis trong cùng container; Redis không publish ra ngoài |
 
-Compose profiles: `aio`, `web`, `api`, `bundle`, `whisper`.
+Compose profiles: `aio`, `web`, `api`, `bundle`, `stt`.
 
 Chi tiết xem tại [containers/README.md](../../containers/README.md).
 
@@ -222,7 +222,7 @@ Chi tiết xem tại [containers/README.md](../../containers/README.md).
 | State | Redis |
 | Repo | Bun workspaces, Turborepo |
 
-Tìm kiếm bằng giọng nói, nếu cần: [Whisper STT](../../containers/whisper-stt/README.md).
+Tìm kiếm bằng giọng nói, nếu cần: [server STT](../../containers/stt/README.md).
 
 </details>
 
@@ -243,7 +243,7 @@ vkara/
 ├── containers/
 │   ├── aio/                 all-in-one Docker image
 │   ├── api-redis/           API + Redis bundle
-│   └── whisper-stt/         optional voice search
+│   └── stt/                 optional server speech-to-text
 └── docker-compose.yml
 ```
 

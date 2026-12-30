@@ -1,16 +1,20 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 
+import { createRecordingVad } from '@/lib/recording-vad';
+import { STT_MAX_PROMPT_BYTES, STT_MAX_PROMPT_PHRASES } from '@/lib/stt-config';
+import { collectVoiceContextPhrases } from '@/lib/voice-search-candidates';
 import { localeToSpeechLanguage } from '@/lib/speech-recognition';
 
 const MAX_RECORDING_MS = 15_000;
 
-type UseWhisperRecordingOptions = {
+type UseSttRecordingOptions = {
     locale: string;
     onTranscript: (transcript: string) => void;
     onError?: (message: string) => void;
     enabled?: boolean;
+    cancelledRef?: RefObject<boolean>;
 };
 
 function pickMimeType(): string | undefined {
@@ -22,18 +26,40 @@ function pickMimeType(): string | undefined {
     return candidates.find((type) => MediaRecorder.isTypeSupported(type));
 }
 
-export function useWhisperRecording({
+function buildPromptField(): string {
+    const phrases = collectVoiceContextPhrases(STT_MAX_PROMPT_PHRASES);
+  const joined = phrases.join('\n');
+    if (joined.length <= STT_MAX_PROMPT_BYTES) {
+        return joined;
+    }
+    let size = 0;
+    const limited: string[] = [];
+    for (const phrase of phrases) {
+        const next = size === 0 ? phrase.length : size + 1 + phrase.length;
+        if (next > STT_MAX_PROMPT_BYTES) {
+            break;
+        }
+        limited.push(phrase);
+        size = next;
+    }
+    return limited.join('\n');
+}
+
+export function useSttRecording({
     locale,
     onTranscript,
     onError,
     enabled = true,
-}: UseWhisperRecordingOptions) {
+    cancelledRef,
+}: UseSttRecordingOptions) {
     const [isListening, setIsListening] = useState(false);
     const [isProcessing, setIsProcessing] = useState(false);
     const mediaRecorderRef = useRef<MediaRecorder | null>(null);
     const mediaStreamRef = useRef<MediaStream | null>(null);
     const chunksRef = useRef<Blob[]>([]);
     const stopTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const vadRef = useRef<ReturnType<typeof createRecordingVad> | null>(null);
+    const discardRecordingRef = useRef(false);
     const onTranscriptRef = useRef(onTranscript);
     const onErrorRef = useRef(onError);
 
@@ -46,6 +72,8 @@ export function useWhisperRecording({
     }, [onError]);
 
     const releaseStream = useCallback(() => {
+        vadRef.current?.dispose();
+        vadRef.current = null;
         mediaStreamRef.current?.getTracks().forEach((track) => track.stop());
         mediaStreamRef.current = null;
     }, []);
@@ -65,6 +93,10 @@ export function useWhisperRecording({
                 const extension = blob.type.includes('mp4') ? 'm4a' : 'webm';
                 formData.append('file', blob, `recording.${extension}`);
                 formData.append('language', localeToSpeechLanguage(locale));
+                const prompt = buildPromptField();
+                if (prompt) {
+                    formData.append('prompt', prompt);
+                }
 
                 const response = await fetch('/api/speech/transcribe', {
                     method: 'POST',
@@ -113,11 +145,27 @@ export function useWhisperRecording({
             return;
         }
 
+        discardRecordingRef.current = false;
         chunksRef.current = [];
 
         try {
             const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
             mediaStreamRef.current = stream;
+
+            const vad = createRecordingVad();
+            vadRef.current = vad;
+            if (vad) {
+                vad.attach(stream);
+                vad.onSilenceAfterSpeech(() => {
+                    if (!discardRecordingRef.current) {
+                        stopListening();
+                    }
+                });
+                vad.onNoSpeechTimeout(() => {
+                    discardRecordingRef.current = true;
+                    stopListening();
+                });
+            }
 
             const mimeType = pickMimeType();
             const recorder = mimeType
@@ -140,6 +188,11 @@ export function useWhisperRecording({
                 setIsListening(false);
                 releaseStream();
                 mediaRecorderRef.current = null;
+
+                if (cancelledRef?.current || discardRecordingRef.current) {
+                    chunksRef.current = [];
+                    return;
+                }
 
                 const blob = new Blob(chunksRef.current, {
                     type: recorder.mimeType || mimeType || 'audio/webm',
@@ -165,7 +218,7 @@ export function useWhisperRecording({
             releaseStream();
             onErrorRef.current?.('not-allowed');
         }
-    }, [enabled, isListening, isProcessing, releaseStream, stopListening, transcribeBlob]);
+    }, [cancelledRef, enabled, isListening, isProcessing, releaseStream, stopListening, transcribeBlob]);
 
     const toggleListening = useCallback(() => {
         if (isListening) {

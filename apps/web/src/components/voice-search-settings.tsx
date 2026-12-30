@@ -1,46 +1,40 @@
 'use client';
 
 import { useScopedI18n } from '@/locales/client';
-import { useAppSettingsStore } from '@/store/appSettingsStore';
-import { useWhisperAvailable } from '@/hooks/use-whisper-available';
-import { isWebSpeechRecognitionSupported } from '@/lib/speech-recognition';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
+import { useSttAvailable } from '@/hooks/use-stt-available';
+import { useAppSettingsStore } from '@/store/appSettingsStore';
 
 export function VoiceSearchSettings() {
     const t = useScopedI18n('voiceSearchSettings');
-    const { whisperAvailable, checked } = useWhisperAvailable();
-    const useWhisperVoiceSearch = useAppSettingsStore((state) => state.useWhisperVoiceSearch);
-    const setUseWhisperVoiceSearch = useAppSettingsStore((state) => state.setUseWhisperVoiceSearch);
+    const { sttAvailable, checked } = useSttAvailable();
+    const useServerSttVoiceSearch = useAppSettingsStore((state) => state.useServerSttVoiceSearch);
+    const setUseServerSttVoiceSearch = useAppSettingsStore(
+        (state) => state.setUseServerSttVoiceSearch,
+    );
 
-    if (!checked || !whisperAvailable) {
+    if (!checked || !sttAvailable) {
         return null;
     }
 
-    const webSpeechSupported = isWebSpeechRecognitionSupported();
-
     return (
-        <Card>
-            <CardHeader>
-                <CardTitle>{t('title')}</CardTitle>
-                <CardDescription>
-                    {webSpeechSupported ? t('descriptionWithBrowser') : t('descriptionFallback')}
-                </CardDescription>
-            </CardHeader>
-            <CardContent>
-                <div className="flex items-center justify-between gap-4">
-                    <div className="space-y-1">
-                        <Label htmlFor="use-whisper-voice-search">{t('useWhisper')}</Label>
-                        <p className="text-xs text-muted-foreground">{t('useWhisperHint')}</p>
-                    </div>
-                    <Switch
-                        id="use-whisper-voice-search"
-                        checked={useWhisperVoiceSearch}
-                        onCheckedChange={setUseWhisperVoiceSearch}
-                    />
+        <section className="space-y-4">
+            <div>
+                <h2 className="text-lg font-semibold">{t('title')}</h2>
+                <p className="text-sm text-muted-foreground">{t('descriptionWithBrowser')}</p>
+            </div>
+            <div className="flex items-center justify-between gap-3">
+                <div className="space-y-1">
+                    <Label htmlFor="use-server-stt-voice-search">{t('useServerStt')}</Label>
+                    <p className="text-xs text-muted-foreground">{t('useServerSttHint')}</p>
                 </div>
-            </CardContent>
-        </Card>
+                <Switch
+                    id="use-server-stt-voice-search"
+                    checked={useServerSttVoiceSearch}
+                    onCheckedChange={setUseServerSttVoiceSearch}
+                />
+            </div>
+        </section>
     );
 }

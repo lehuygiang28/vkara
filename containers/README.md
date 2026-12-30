@@ -14,8 +14,8 @@ vkara/
 ├── containers/
 │   ├── aio/                 # All-in-one: Redis + API + Web + Caddy (:3000)
 │   ├── api-redis/           # API + Redis (no web)
-│   └── whisper-stt/         # Optional Whisper STT (:7860), HF Space or self-host
-└── docker-compose.yml       # Profiles: api | web | bundle | aio | whisper
+│   └── stt/                 # Optional server STT (:7860), TinyASR self-host
+└── docker-compose.yml       # Profiles: api | web | bundle | aio | stt
 ```
 
 | Image                          | Dockerfile                          | Exposed ports | Use when                                                         |
@@ -24,9 +24,9 @@ vkara/
 | `lehuygiang28/vkara-web`       | `apps/web/Dockerfile`               | `3000`        | Frontend only; point env at external API                         |
 | `lehuygiang28/vkara-api-redis` | `containers/api-redis/Dockerfile`   | `8000`        | Backend bundle without Next.js; Redis stays inside the container |
 | `lehuygiang28/vkara-aio`       | `containers/aio/Dockerfile`         | `3000`        | Single container, one public port                                |
-| _(local / HF Space)_           | `containers/whisper-stt/Dockerfile` | `7860`        | Optional voice search STT (build context = that folder)          |
+| _(local)_                      | `containers/stt/Dockerfile`         | `7860`        | Optional voice search STT (build context = repository root)      |
 
-Build context is the **repository root** (`.`) for vkara app/bundle images, including monorepo `packages/*`. **Exception:** `whisper-stt` builds from `containers/whisper-stt/` only.
+Build context is the **repository root** (`.`) for vkara app/bundle images, including monorepo `packages/*`. The `stt` image also builds from the repository root.
 
 ---
 
@@ -68,18 +68,19 @@ docker compose --profile bundle up --build
 # API → localhost:8000 (Redis is not exposed)
 ```
 
-### Optional Whisper STT
+### Optional server STT
 
 ```bash
-docker compose --profile whisper up --build
+docker compose --profile stt up --build
 # → http://localhost:7860/health
 
 # apps/web/.env.local or containers/aio/.env:
-# WHISPER_URL=http://host.docker.internal:7860   (web in Docker)
-# WHISPER_URL=http://localhost:7860              (web on host)
+# STT_URL=http://host.docker.internal:7860   (web in Docker)
+# STT_URL=http://localhost:7860              (web on host)
+# STT_API_KEY=your-shared-secret
 ```
 
-Hugging Face deployment: [whisper-stt/README.md](./whisper-stt/README.md).
+See [stt/README.md](./stt/README.md). Contract tests: `bun run test:stt`.
 
 ---
 
@@ -91,7 +92,8 @@ Hugging Face deployment: [whisper-stt/README.md](./whisper-stt/README.md).
 | `web`     | `vkara_web`   | `docker compose --profile web up`     |
 | `bundle`  | `api_redis`   | `docker compose --profile bundle up`  |
 | `aio`     | `vkara_aio`   | `docker compose --profile aio up`     |
-| `whisper` | `whisper_stt` | `docker compose --profile whisper up` |
+| `stt`     | `stt`         | `docker compose --profile stt up`     |
+| `stt-test`| `stt`, `stt-test` | `bun run test:stt`                |
 
 Optional env for compose (shell or `.env` at repo root):
 
@@ -101,6 +103,9 @@ Optional env for compose (shell or `.env` at repo root):
 | `WEB_PORT`    | `3000`   | Host port for web profile          |
 | `AIO_PORT`    | `3000`   | Host port for aio profile          |
 | `BUNDLE_PORT` | `8000`   | Host port for api-redis bundle API |
+| `STT_PORT`    | `7860`   | Host port for STT (localhost only) |
+| `STT_PACKS`   | `vi,en-es-it-pt` | ASR packs loaded by the STT container |
+| `STT_LID_MIN_PROB` | `0.5` | tinylid confidence floor before UI-locale fallback |
 
 ---
 
@@ -113,7 +118,7 @@ docker build -f apps/api/Dockerfile -t vkara-api:local .
 docker build -f apps/web/Dockerfile -t vkara-web:local .
 docker build -f containers/api-redis/Dockerfile -t vkara-api-redis:local .
 docker build -f containers/aio/Dockerfile -t vkara-aio:local .
-docker build -t vkara-whisper-stt:local containers/whisper-stt
+docker build -f containers/stt/Dockerfile -t vkara-stt:local .
 ```
 
 Pull published images:
@@ -202,7 +207,7 @@ See `apps/web/.env.example`. Client vars must be set **at build time** for produ
 | `NEXT_PUBLIC_WS_URL`         | `ws://localhost:8000/`               | _(empty → same-origin `/ws`)_ |
 | `NEXT_PUBLIC_APP_URL`        | Public site URL                      | Same as `PUBLIC_APP_URL`      |
 
-Server-only (optional): `WHISPER_URL`, `HF_TOKEN` for speech routes under `/api/speech/*`.
+Server-only (optional): `STT_URL`, `STT_API_KEY`, and `HF_TOKEN` for speech routes under `/api/speech/*`.
 
 ### `containers/api-redis`
 

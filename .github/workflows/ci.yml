@@ -58,6 +58,17 @@ jobs:
                   NEXT_PUBLIC_API_URL: https://api.example.com
                   NEXT_PUBLIC_TIKTOK_API_URL: https://api.example.com
 
+    stt:
+        runs-on: ubuntu-latest
+        steps:
+            - name: Checkout code
+              uses: actions/checkout@v7
+
+            - name: Run STT container contract tests
+              run: docker compose --profile stt-test up --build --abort-on-container-exit --exit-code-from stt-test
+              env:
+                  STT_API_KEY: test-stt-key
+
     runtime-images:
         runs-on: ubuntu-latest
         steps:

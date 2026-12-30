@@ -148,12 +148,12 @@ export default {
 
     'voiceSearchSettings.title': 'Voice search',
     'voiceSearchSettings.descriptionWithBrowser':
-        'By default, your browser converts speech to text. Enable Whisper for higher-quality recognition (uses your hosted model).',
+        'By default, your browser converts speech to text. Enable server recognition for higher quality (uses your hosted STT service).',
     'voiceSearchSettings.descriptionFallback':
-        'Your browser does not support built-in voice search. Whisper is used automatically when available.',
-    'voiceSearchSettings.useWhisper': 'Use Whisper (AI)',
-    'voiceSearchSettings.useWhisperHint':
-        'Better for Vietnamese; may take a few seconds after you stop speaking.',
+        'Your browser does not support built-in voice search. Server recognition is used automatically when available.',
+    'voiceSearchSettings.useServerStt': 'Use server voice recognition',
+    'voiceSearchSettings.useServerSttHint':
+        'May take a few seconds after you stop speaking; uses your hosted STT service.',
 
     'experimentsSettings.sectionTitle': 'Experiments',
     'experimentsSettings.sectionHint': 'Unstable features for testing only',
@@ -345,7 +345,9 @@ export default {
     'videoSearch.voiceTapToStopAndSearch': 'Tap stop to search with what you said',
     'videoSearch.voiceStartRecording': 'Start voice search',
     'videoSearch.voiceStopAndSearch': 'Stop and search',
-    'videoSearch.voiceWhisperListening': 'Recording… text will appear after you stop',
+    'videoSearch.voiceServerListening': 'Recording… text will appear after you stop',
+    'videoSearch.voiceServerFallback':
+        'Switched to server recognition — please repeat your request.',
     'videoSearch.voiceListening': 'Listening…',
     'videoSearch.voiceStop': 'Stop listening',
     'videoSearch.voiceNotSupported': 'Voice search is not supported in this browser',
